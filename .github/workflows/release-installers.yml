@@ -80,12 +80,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${CSC_LINK:-}" ]; then
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             export CSC_IDENTITY_AUTO_DISCOVERY=false
-            echo "No CSC_LINK configured — using scripts/mac-after-pack.cjs inside-out ad-hoc signing."
+            echo "No CSC_LINK configured — unset empty signing envs, passing -c.mac.identity=null, using scripts/mac-after-pack.cjs inside-out ad-hoc signing."
+            npx electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never -c.mac.identity=null
           else
             echo "CSC_LINK configured — using electron-builder Apple Developer signing."
+            npx electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never
           fi
-          npx electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never
 
       - name: Verify mounted DMG signature & packaged backend runtime
         shell: bash
