@@ -32,8 +32,15 @@
 ### 1. 直接下载桌面安装包与开源插件（推荐）
 在 GitHub Releases 页面下载或运行 GitHub Actions `Release Panlema Studio Installers & Extension` 工作流，即可一键获取全套成品：
 - **Windows 安装包**：`Panlema-Studio-1.0.0-Windows-Setup.exe`（NSIS 安装向导，支持自定义安装路径与系统托盘）
-- **macOS 安装包**：`Panlema-Studio-1.0.0-macOS-arm64.dmg`（Apple Silicon 原生构建，拖拽至 Applications 即可运行）
+- **macOS 安装包**：`Panlema-Studio-1.0.0-macOS-arm64.dmg`（Apple Silicon 原生构建，已完成完整递归 ad-hoc 签名并通过 `codesign --verify --deep --strict` 校验，拖拽至 Applications 即可运行）
 - **开源浏览器插件**：`panlema-assistant-extension.zip`（Edge / Chrome 开启开发者模式后拖入 30 秒直装）
+
+> **🍎 macOS 首次打开提示（1 秒放行）**：  
+> 当前开源版本尚未接入 Apple Developer 付费公证，拖拽到「应用程序（Applications）」后首次双击如遇 macOS 安全拦截提示，打开「终端」执行以下命令即可 1 秒放行：
+> ```bash
+> xattr -cr /Applications/盘了嘛工作台.app
+> ```
+> （也可在「系统设置 → 隐私与安全性」底部点击「仍要打开」。）
 
 > 推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或在 GitHub Actions 页面点击 **Run workflow** 即可自动云端出包并发布 Release，不污染本机环境。
 

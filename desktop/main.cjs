@@ -71,24 +71,47 @@ async function findAvailablePort(startPort = DEFAULT_PORT, maxAttempts = 50) {
 function resolveRuntimePaths() {
   const appRoot = app.getAppPath();
   const resRoot = app.isPackaged ? process.resourcesPath : appRoot;
+  const unpackedRoot = path.join(resRoot, 'app.asar.unpacked');
 
-  const serverCandidates = [
-    path.join(appRoot, 'dist-server', 'server', 'index.js'),
-    path.join(resRoot, 'dist-server', 'server', 'index.js'),
-  ];
+  const serverCandidates = app.isPackaged
+    ? [
+        path.join(unpackedRoot, 'dist-server', 'server', 'index.js'),
+        path.join(appRoot, 'dist-server', 'server', 'index.js'),
+        path.join(resRoot, 'dist-server', 'server', 'index.js'),
+      ]
+    : [
+        path.join(appRoot, 'dist-server', 'server', 'index.js'),
+        path.join(resRoot, 'dist-server', 'server', 'index.js'),
+      ];
   const serverEntry = serverCandidates.find((p) => fs.existsSync(p)) || serverCandidates[0];
 
   const staticCandidates = [
     path.join(resRoot, 'dist'),
     path.join(appRoot, 'dist'),
   ];
-  const staticDir = staticCandidates.find((p) => fs.existsSync(p)) || staticCandidates[0];
+  const staticDir =
+    staticCandidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) ||
+    staticCandidates.find((p) => fs.existsSync(p)) ||
+    staticCandidates[0];
 
   const artifactsCandidates = [
     path.join(resRoot, 'artifacts'),
     path.join(appRoot, 'artifacts'),
   ];
-  const artifactsDir = artifactsCandidates.find((p) => fs.existsSync(p)) || artifactsCandidates[0];
+  const artifactsDir =
+    artifactsCandidates.find((p) =>
+      fs.existsSync(path.join(p, 'panlema-assistant-extension.zip'))
+    ) ||
+    artifactsCandidates.find((p) => fs.existsSync(p)) ||
+    artifactsCandidates[0];
+
+  const extensionZipCandidates = [
+    path.join(resRoot, 'artifacts', 'panlema-assistant-extension.zip'),
+    path.join(artifactsDir, 'panlema-assistant-extension.zip'),
+    path.join(appRoot, 'artifacts', 'panlema-assistant-extension.zip'),
+  ];
+  const extensionZip =
+    extensionZipCandidates.find((p) => fs.existsSync(p)) || extensionZipCandidates[0];
 
   const iconCandidates = [
     path.join(resRoot, 'icon.png'),
@@ -101,7 +124,17 @@ function resolveRuntimePaths() {
   fs.mkdirSync(userDataDir, { recursive: true });
   const dbPath = path.join(userDataDir, 'panlema-studio.db');
 
-  return { appRoot, resRoot, userDataDir, serverEntry, staticDir, artifactsDir, iconPath, dbPath };
+  return {
+    appRoot,
+    resRoot,
+    userDataDir,
+    serverEntry,
+    staticDir,
+    artifactsDir,
+    extensionZip,
+    iconPath,
+    dbPath,
+  };
 }
 
 function waitForBackendHealth(port, child, getLogs, timeoutMs = 20000) {
@@ -193,6 +226,7 @@ async function startBackendServer() {
     PANLEMA_DB_PATH: paths.dbPath,
     PANLEMA_STATIC_DIR: paths.staticDir,
     PANLEMA_ARTIFACTS_DIR: paths.artifactsDir,
+    PANLEMA_EXTENSION_ZIP: paths.extensionZip,
     NODE_ENV: 'production',
   };
 

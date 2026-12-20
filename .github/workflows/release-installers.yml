@@ -14,9 +14,6 @@ on:
 permissions:
   contents: write
 
-env:
-  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-
 jobs:
   build-windows:
     name: Build Windows Setup (.exe)
@@ -40,6 +37,8 @@ jobs:
           npm run build:extension
 
       - name: Package Windows NSIS installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --win nsis --x64 --config electron-builder.yml --publish never
 
       - name: Upload Windows installer artifact
@@ -71,9 +70,170 @@ jobs:
           npm run build:extension
 
       - name: Package macOS arm64 DMG
+        shell: bash
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            echo "No CSC_LINK configured — using scripts/mac-after-pack.cjs inside-out ad-hoc signing."
+          else
+            echo "CSC_LINK configured — using electron-builder Apple Developer signing."
+          fi
+          npx electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never
+
+      - name: Verify mounted DMG signature & packaged backend runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DMG_PATH="$(ls release/Panlema-Studio-*-macOS-arm64.dmg | head -n 1)"
+          if [ -z "$DMG_PATH" ] || [ ! -f "$DMG_PATH" ]; then
+            echo "❌ 未找到已打包的 macOS arm64 DMG"
+            exit 1
+          fi
+          echo "📦 Mounting DMG: $DMG_PATH"
+
+          MOUNT_DIR="$(mktemp -d /tmp/panlema-dmg.XXXXXX)"
+          TMP_USER_DATA="$(mktemp -d /tmp/panlema-userdata.XXXXXX)"
+          BACKEND_PID=""
+
+          cleanup() {
+            if [ -n "$BACKEND_PID" ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
+              kill "$BACKEND_PID" 2>/dev/null || true
+              wait "$BACKEND_PID" 2>/dev/null || true
+            fi
+            if mount | grep -q "$MOUNT_DIR"; then
+              hdiutil detach "$MOUNT_DIR" -force || true
+            fi
+            rm -rf "$MOUNT_DIR" "$TMP_USER_DATA"
+          }
+          trap cleanup EXIT
+
+          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          APP_PATH="$MOUNT_DIR/盘了嘛工作台.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "❌ DMG 中未找到 盘了嘛工作台.app"
+            ls -la "$MOUNT_DIR"
+            exit 1
+          fi
+
+          echo "=== Gate 1: codesign --verify --deep --strict --verbose=2 ==="
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+          echo "=== Gate 1b: codesign -dv --verbose=2 ==="
+          SIGN_INFO="$(codesign -dv --verbose=2 "$APP_PATH" 2>&1)"
+          echo "$SIGN_INFO"
+
+          echo "$SIGN_INFO" | grep -q "Identifier=cn.panlema.studio" || {
+            echo "❌ 签名 Identifier 不是 cn.panlema.studio"
+            exit 1
+          }
+          if echo "$SIGN_INFO" | grep -q "Info.plist=not bound"; then
+            echo "❌ 签名异常：Info.plist=not bound"
+            exit 1
+          fi
+          if echo "$SIGN_INFO" | grep -q "Sealed Resources=none"; then
+            echo "❌ 签名异常：Sealed Resources=none"
+            exit 1
+          fi
+          echo "$SIGN_INFO" | grep -qE "Info\.plist entries=[0-9]+" || {
+            echo "❌ 签名异常：缺少 Info.plist entries"
+            exit 1
+          }
+          echo "$SIGN_INFO" | grep -qE "Sealed Resources version=[0-9]+" || {
+            echo "❌ 签名异常：缺少 Sealed Resources"
+            exit 1
+          }
+          echo "✅ Gate 1 passed: macOS bundle signature is valid and complete."
+
+          echo "=== Gate 2: Packaged Electron Node 22 Backend & Static SPA Smoke Test ==="
+          RES_DIR="$APP_PATH/Contents/Resources"
+          SERVER_ENTRY="$RES_DIR/app.asar.unpacked/dist-server/server/index.js"
+          STATIC_DIR="$RES_DIR/dist"
+          ARTIFACTS_DIR="$RES_DIR/artifacts"
+          EXT_ZIP="$ARTIFACTS_DIR/panlema-assistant-extension.zip"
+          ELECTRON_BIN="$APP_PATH/Contents/MacOS/盘了嘛工作台"
+
+          test -f "$RES_DIR/app.asar"
+          test -f "$SERVER_ENTRY"
+          test -f "$STATIC_DIR/index.html"
+          test -f "$EXT_ZIP"
+          test -x "$ELECTRON_BIN"
+
+          TEST_PORT=3305
+          BACKEND_LOG="$TMP_USER_DATA/backend.log"
+          (
+            cd "$TMP_USER_DATA"
+            exec env \
+              ELECTRON_RUN_AS_NODE=1 \
+              PORT="$TEST_PORT" \
+              HOST="127.0.0.1" \
+              PANLEMA_DB_PATH="$TMP_USER_DATA/panlema-studio.db" \
+              PANLEMA_STATIC_DIR="$STATIC_DIR" \
+              PANLEMA_ARTIFACTS_DIR="$ARTIFACTS_DIR" \
+              PANLEMA_EXTENSION_ZIP="$EXT_ZIP" \
+              NODE_ENV="production" \
+              "$ELECTRON_BIN" "$SERVER_ENTRY"
+          ) >"$BACKEND_LOG" 2>&1 &
+          BACKEND_PID=$!
+
+          READY=0
+          for i in $(seq 1 40); do
+            if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+              echo "❌ 打包态后端提前退出："
+              cat "$BACKEND_LOG"
+              exit 1
+            fi
+            if curl -fsS "http://127.0.0.1:${TEST_PORT}/api/health" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "❌ 打包态后端 20 秒内未就绪："
+            cat "$BACKEND_LOG"
+            exit 1
+          fi
+
+          HEALTH_JSON="$(curl -fsS "http://127.0.0.1:${TEST_PORT}/api/health")"
+          echo "Health response: $HEALTH_JSON"
+          echo "$HEALTH_JSON" | node -e '
+            const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (!data.ok) { console.error("Health check ok !== true"); process.exit(1); }
+          '
+
+          INDEX_HTML="$(curl -fsS "http://127.0.0.1:${TEST_PORT}/")"
+          echo "$INDEX_HTML" | grep -qiE "<!doctype html>" || {
+            echo "❌ GET / 未返回完整 HTML"
+            echo "$INDEX_HTML" | head -n 20
+            exit 1
+          }
+          echo "$INDEX_HTML" | grep -q 'id="app"' || {
+            echo "❌ GET / 缺少 Vue 挂载点 id=\"app\""
+            exit 1
+          }
+
+          EXT_INFO="$(curl -fsS "http://127.0.0.1:${TEST_PORT}/api/downloads/extension-info")"
+          echo "Extension info: $EXT_INFO"
+          echo "$EXT_INFO" | node -e '
+            const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (!data.available || !data.sizeBytes) {
+              console.error("Extension zip unavailable in packaged mode!");
+              process.exit(1);
+            }
+          '
+
+          echo "=== Backend logs ==="
+          cat "$BACKEND_LOG"
+          echo "✅ Gate 2 passed: Packaged backend + static SPA + extension bundle all verified!"
 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
@@ -154,8 +314,15 @@ jobs:
             > 官方网站：[panlama.com](https://panlama.com) · 开源仓库：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio)
 
             - **Windows 安装包**：`Panlema-Studio-*-Windows-Setup.exe`（NSIS 安装向导，支持自定义路径，内置 11 大板块本地后端与 SQLite 持久化）
-            - **macOS 安装包（Apple Silicon）**：`Panlema-Studio-*-macOS-arm64.dmg`（拖拽至 Applications 即可运行；首次打开如遇未签名提示，请在系统设置「隐私与安全性」中点击「仍要打开」）
+            - **macOS 安装包（Apple Silicon）**：`Panlema-Studio-*-macOS-arm64.dmg`（已完成完整递归 ad-hoc 签名并通过 `codesign --verify --deep --strict` 校验，拖拽至 Applications 即可运行）
             - **开源浏览器插件**：`panlema-assistant-extension.zip`（盘了嘛助手 · Panlema Assistant · Chrome / Edge MV3 免翻墙离线包）
             - **校验文件**：`SHA256SUMS.txt`（所有发布包 SHA256 完整性校验和）
+
+            > ### 🍎 macOS 首次打开提示（1 秒放行）
+            > 当前开源版本尚未接入 Apple Developer 付费公证，拖拽到「应用程序（Applications）」后首次双击如遇到 macOS 安全拦截弹窗，打开「终端」执行下面这行命令即可 1 秒放行：
+            > ```bash
+            > xattr -cr /Applications/盘了嘛工作台.app
+            > ```
+            > （也可在「系统设置 → 隐私与安全性」底部点击「仍要打开」。）
           files: |
             dist-release/*

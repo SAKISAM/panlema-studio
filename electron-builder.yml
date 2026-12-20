@@ -2,6 +2,14 @@ appId: cn.panlema.studio
 productName: 盘了嘛工作台
 copyright: Copyright © 2026 盘了嘛 (Panlema)
 asar: true
+afterPack: scripts/mac-after-pack.cjs
+
+# Unpack compiled ESM backend + backend runtime node_modules so both
+# Electron utilityProcess.fork and ELECTRON_RUN_AS_NODE load native Node 22 ESM cleanly.
+asarUnpack:
+  - dist-server/**/*
+  - package.json
+  - node_modules/**/*
 
 directories:
   output: release
@@ -11,10 +19,13 @@ files:
   - desktop/main.cjs
   - desktop/preload.cjs
   - desktop/resources/icon.png
-  - dist/**/*
   - dist-server/**/*
   - package.json
   - "!node_modules/.cache/**"
+  - "!node_modules/vue/**"
+  - "!node_modules/@vue/**"
+  - "!node_modules/lucide-vue-next/**"
+  - "!node_modules/csstype/**"
   - "!artifacts/**"
   - "!data/**"
   - "!docs/**"
@@ -52,7 +63,10 @@ nsis:
 mac:
   icon: desktop/resources/icon.png
   category: public.app-category.productivity
-  identity: null
+  # When CSC_LINK is unset, CSC_IDENTITY_AUTO_DISCOVERY=false disables Apple cert lookup
+  # and scripts/mac-after-pack.cjs applies verified inside-out ad-hoc signing.
+  # Once Apple Developer secrets (CSC_LINK / CSC_KEY_PASSWORD / APPLE_ID) are provided,
+  # electron-builder automatically takes over official signing & notarization.
   hardenedRuntime: false
   gatekeeperAssess: false
   target:

@@ -1,11 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { initDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
 
 initDatabase();
+
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveStaticDir(): string {
+  const candidates: string[] = [];
+  if (process.env.PANLEMA_STATIC_DIR) {
+    candidates.push(path.resolve(process.env.PANLEMA_STATIC_DIR));
+  }
+  candidates.push(
+    path.resolve(process.cwd(), 'dist'),
+    // Packaged Electron app: Contents/Resources/app.asar.unpacked/dist-server/server -> Contents/Resources/dist
+    path.resolve(SERVER_DIR, '..', '..', '..', 'dist'),
+    // Built Node server: <repo>/dist-server/server -> <repo>/dist
+    path.resolve(SERVER_DIR, '..', '..', 'dist'),
+    // Dev tsx server: <repo>/server -> <repo>/dist
+    path.resolve(SERVER_DIR, '..', 'dist')
+  );
+
+  const matchedWithIndex = candidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+  if (matchedWithIndex) return matchedWithIndex;
+
+  const matchedDir = candidates.find((dir) => fs.existsSync(dir));
+  return matchedDir || candidates[0];
+}
 
 export function createApp() {
   const app = express();
@@ -15,11 +40,10 @@ export function createApp() {
   app.use('/api', apiRouter);
 
   // Serve built Vue SPA in production single-port & Electron desktop mode
-  const distDir = process.env.PANLEMA_STATIC_DIR
-    ? path.resolve(process.env.PANLEMA_STATIC_DIR)
-    : path.resolve(process.cwd(), 'dist');
+  const distDir = resolveStaticDir();
+  const indexHtmlPath = path.join(distDir, 'index.html');
 
-  if (fs.existsSync(distDir)) {
+  if (fs.existsSync(indexHtmlPath)) {
     app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {
@@ -33,8 +57,10 @@ export function createApp() {
       })
     );
     app.get(/^(?!\/api).*/, (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(indexHtmlPath);
     });
+  } else {
+    console.warn(`[Panlema Studio] 未找到前端静态入口 (${indexHtmlPath})，仅提供 /api 接口`);
   }
 
   return app;
@@ -46,5 +72,6 @@ const app = createApp();
 
 app.listen(PORT, HOST, () => {
   console.log(`\n🚀 盘了嘛工作台 (Panlema Studio) 服务已启动: http://${HOST}:${PORT}`);
-  console.log(`   - API 健康检查: http://${HOST}:${PORT}/api/health\n`);
+  console.log(`   - API 健康检查: http://${HOST}:${PORT}/api/health`);
+  console.log(`   - 静态资源目录: ${resolveStaticDir()}\n`);
 });

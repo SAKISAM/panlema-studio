@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { BrowserSyncResponse, ExtensionDownloadInfo } from '../../shared/types.js';
 import { db, genId } from '../db.js';
@@ -33,15 +34,50 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const ROUTES_DIR = path.dirname(fileURLToPath(import.meta.url));
+const EXTENSION_ZIP_NAME = 'panlema-assistant-extension.zip';
+
 function getExtensionPaths() {
-  const root = process.cwd();
-  const artifactsDir = process.env.PANLEMA_ARTIFACTS_DIR
-    ? path.resolve(process.env.PANLEMA_ARTIFACTS_DIR)
-    : path.resolve(root, 'artifacts');
+  const cwd = process.cwd();
+  const zipCandidates: string[] = [];
+
+  if (process.env.PANLEMA_EXTENSION_ZIP) {
+    zipCandidates.push(path.resolve(process.env.PANLEMA_EXTENSION_ZIP));
+  }
+  if (process.env.PANLEMA_ARTIFACTS_DIR) {
+    zipCandidates.push(path.resolve(process.env.PANLEMA_ARTIFACTS_DIR, EXTENSION_ZIP_NAME));
+  }
+
+  zipCandidates.push(
+    path.resolve(cwd, 'artifacts', EXTENSION_ZIP_NAME),
+    // Packaged Electron app: Contents/Resources/app.asar.unpacked/dist-server/server/routes -> Contents/Resources/artifacts
+    path.resolve(ROUTES_DIR, '..', '..', '..', '..', 'artifacts', EXTENSION_ZIP_NAME),
+    // Built Node server: <repo>/dist-server/server/routes -> <repo>/artifacts
+    path.resolve(ROUTES_DIR, '..', '..', '..', 'artifacts', EXTENSION_ZIP_NAME),
+    // Dev tsx server: <repo>/server/routes -> <repo>/artifacts
+    path.resolve(ROUTES_DIR, '..', '..', 'artifacts', EXTENSION_ZIP_NAME)
+  );
+
+  const zipPath = zipCandidates.find((p) => fs.existsSync(p)) || zipCandidates[0];
+
+  const rootCandidates = [
+    cwd,
+    path.resolve(ROUTES_DIR, '..', '..', '..'),
+    path.resolve(ROUTES_DIR, '..', '..'),
+  ];
+  const distManifestPath =
+    rootCandidates
+      .map((r) => path.resolve(r, 'extension', 'dist', 'manifest.json'))
+      .find((p) => fs.existsSync(p)) || path.resolve(cwd, 'extension', 'dist', 'manifest.json');
+  const srcManifestPath =
+    rootCandidates
+      .map((r) => path.resolve(r, 'extension', 'manifest.json'))
+      .find((p) => fs.existsSync(p)) || path.resolve(cwd, 'extension', 'manifest.json');
+
   return {
-    zipPath: path.resolve(artifactsDir, 'panlema-assistant-extension.zip'),
-    distManifestPath: path.resolve(root, 'extension', 'dist', 'manifest.json'),
-    srcManifestPath: path.resolve(root, 'extension', 'manifest.json'),
+    zipPath,
+    distManifestPath,
+    srcManifestPath,
   };
 }
 
