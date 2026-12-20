@@ -54,6 +54,21 @@ export const pushApi = {
     return pushReq<{ job: PushJob }>(`/api/push/posts/jobs/${id}`);
   },
 
+  quickLogPost(payload: {
+    title: string;
+    content: string;
+    shareUrl?: string;
+    passcode?: string;
+    platform?: string;
+    platformName: string;
+    editorUrl?: string;
+  }) {
+    return pushReq<{ record: PushRecord; message: string }>('/api/push/posts/quick-log', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   publishPost(payload: {
     title: string;
     content: string;
@@ -366,11 +381,11 @@ export const pushApi = {
     });
   },
 
-  // 7. Platform Accounts & Check-in
+  // 7. Platform Accounts
   getAccounts(platform = 'all') {
     return pushReq<{
       accounts: PushAccount[];
-      summary: { total: number; online: number; expired: number; warning: number; xiuluoCount: number };
+      summary: { total: number; online: number; expired: number; warning: number };
     }>(`/api/push/accounts?platform=${encodeURIComponent(platform)}`);
   },
 
@@ -406,24 +421,7 @@ export const pushApi = {
     });
   },
 
-  checkinAccount(id: string) {
-    return pushReq<{ ok: boolean; points: number; account: PushAccount; message: string }>(
-      `/api/push/accounts/${id}/checkin`,
-      { method: 'POST' }
-    );
-  },
-
-  checkinBatch() {
-    return pushReq<{
-      total: number;
-      successCount: number;
-      failedCount: number;
-      results: Array<{ accountId: string; name: string; ok: boolean; message: string }>;
-      message: string;
-    }>('/api/push/accounts/checkin-batch', { method: 'POST' });
-  },
-
-  // 8. QQ Groups & Scheduled Push
+  // 8. QQ Groups & Simple Quick Send
   getQqGroups(onlyValid = false) {
     return pushReq<{ groups: PushQqGroup[]; summary: { total: number; valid: number } }>(
       `/api/push/qq-groups?onlyValid=${onlyValid ? '1' : '0'}`
@@ -437,9 +435,29 @@ export const pushApi = {
     );
   },
 
-  updateQqGroup(id: string, payload: { enabled?: boolean; isValid?: boolean }) {
+  updateQqGroup(id: string, payload: { enabled?: boolean; isValid?: boolean; groupName?: string }) {
     return pushReq<{ group: PushQqGroup }>(`/api/push/qq-groups/${id}`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  addManualQqGroup(groupName: string, groupId = '') {
+    return pushReq<{ group: PushQqGroup; message: string }>('/api/push/qq-groups/manual', {
+      method: 'POST',
+      body: JSON.stringify({ groupName, groupId }),
+    });
+  },
+
+  deleteQqGroup(id: string) {
+    return pushReq<{ ok: boolean; message: string }>(`/api/push/qq-groups/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  checkinQqGroupSend(payload: { groupId: string; groupName: string; title: string; messagePreview?: string }) {
+    return pushReq<{ log: PushQqGroupLog; todayCount: number; message: string }>('/api/push/qq-groups/checkin-send', {
+      method: 'POST',
       body: JSON.stringify(payload),
     });
   },

@@ -119,6 +119,7 @@ const incomingTransferText = ref('');
 const incomingTextConvert = ref('');
 const incomingPushDraft = ref<PushDraftPayload | null>(null);
 const incomingMobileExpressDraft = ref<PushDraftPayload | null>(null);
+const incomingQqDraft = ref<PushDraftPayload | null>(null);
 const showOnboarding = ref(false);
 const showPwaInstall = ref(false);
 const showRightsModal = ref(false);
@@ -221,19 +222,12 @@ const navGroups: NavGroup[] = [
   },
   {
     id: 'push_group',
-    title: '10. 多平台自动分发（Push）',
+    title: '10. 多平台分发（极简 4 入口）',
     items: [
+      { key: 'push_posts', label: '💻 电脑插件一键发帖', shortLabel: '电脑插件发', icon: Send },
       { key: 'push_mobile_express', label: '📱 手机 2 步极速发', shortLabel: '手机极速发', icon: Smartphone },
-      { key: 'push_dashboard', label: '📊 分发仪表盘', shortLabel: '分发仪表盘', icon: BarChart3 },
-      { key: 'push_posts', label: '🚀 一键发帖与作业控制', shortLabel: '一键发帖', icon: Send },
-      { key: 'push_tasks', label: '🤖 自动发帖任务与轮次池', shortLabel: '自动发帖', icon: ListChecks },
-      { key: 'push_records', label: '🧾 发帖记录明细', shortLabel: '发帖记录', icon: History },
-      { key: 'push_resources', label: '🖼️ 分发资源中心', shortLabel: '分发资源', icon: Images },
+      { key: 'push_qq_groups', label: '💬 QQ 群极速群发', shortLabel: 'QQ群群发', icon: MessageSquare },
       { key: 'push_materials', label: '📚 素材库与合集归并', shortLabel: '素材合集', icon: BookMarked },
-      { key: 'push_accounts', label: '👤 平台账号与自动签到', shortLabel: '平台账号', icon: Users },
-      { key: 'push_qq_groups', label: '💬 QQ 群定时推送', shortLabel: 'QQ群推送', icon: MessageSquare },
-      { key: 'push_bulk_sends', label: '📣 批量群发与记录', shortLabel: '批量群发', icon: Radio },
-      { key: 'push_settings', label: '⚙️ 分发专属设置', shortLabel: '分发设置', icon: SlidersHorizontal },
     ],
   },
   {
@@ -249,22 +243,26 @@ const validPages = new Set<NavPageKey>(navGroups.flatMap((g) => g.items.map((i) 
 
 const PAGE_TO_ROUTE: Partial<Record<NavPageKey, string>> = {
   push_mobile_express: 'push/mobile-express',
-  push_dashboard: 'push/dashboard',
   push_posts: 'push/posts',
-  push_tasks: 'push/tasks',
-  push_records: 'push/records',
-  push_resources: 'push/resources',
   push_materials: 'push/materials',
-  push_accounts: 'push/accounts',
   push_qq_groups: 'push/qq-groups',
-  push_bulk_sends: 'push/bulk-sends',
-  push_settings: 'push/settings',
   client_downloads: 'downloads/client',
 };
 
-const ROUTE_TO_PAGE: Record<string, NavPageKey> = Object.fromEntries(
-  Object.entries(PAGE_TO_ROUTE).map(([k, v]) => [v as string, k as NavPageKey])
-);
+const ROUTE_TO_PAGE: Record<string, NavPageKey> = {
+  'push/mobile-express': 'push_mobile_express',
+  'push/posts': 'push_posts',
+  'push/materials': 'push_materials',
+  'push/qq-groups': 'push_qq_groups',
+  'push/bulk-sends': 'push_qq_groups',
+  'push/dashboard': 'push_posts',
+  'push/tasks': 'push_posts',
+  'push/records': 'push_posts',
+  'push/resources': 'push_materials',
+  'push/accounts': 'push_posts',
+  'push/settings': 'settings',
+  'downloads/client': 'client_downloads',
+};
 
 const mobileBottomItems: Array<{ key: NavPageKey; label: string; icon: any; testId: string }> = [
   { key: 'transfer', label: '⚡ 转链', icon: Zap, testId: 'mobile-tab-transfer' },
@@ -330,6 +328,11 @@ function handleSendToPush(draft: PushDraftPayload) {
 function handleSendToMobileExpress(draft: PushDraftPayload) {
   incomingMobileExpressDraft.value = draft;
   navigate('push_mobile_express');
+}
+
+function handleSendToQqGroups(draft: PushDraftPayload) {
+  incomingQqDraft.value = draft;
+  navigate('push_qq_groups');
 }
 
 function syncRouteFromUrl() {
@@ -641,13 +644,23 @@ onUnmounted(() => {
             v-else-if="activePage === 'push_posts'"
             :incoming-draft="incomingPushDraft"
             @consumed-draft="incomingPushDraft = null"
+            @navigate="navigate"
           />
           <PushTasksView v-else-if="activePage === 'push_tasks'" />
           <PushRecordsView v-else-if="activePage === 'push_records'" />
           <PushResourcesView v-else-if="activePage === 'push_resources'" @send-to-push="handleSendToPush" />
-          <PushMaterialsView v-else-if="activePage === 'push_materials'" @send-to-push="handleSendToPush" />
+          <PushMaterialsView
+            v-else-if="activePage === 'push_materials'"
+            @send-to-push="handleSendToPush"
+            @send-to-mobile-express="handleSendToMobileExpress"
+            @send-to-qq-groups="handleSendToQqGroups"
+          />
           <PushAccountsView v-else-if="activePage === 'push_accounts'" />
-          <PushQqGroupsView v-else-if="activePage === 'push_qq_groups'" />
+          <PushQqGroupsView
+            v-else-if="activePage === 'push_qq_groups'"
+            :incoming-draft="incomingQqDraft"
+            @consumed-draft="incomingQqDraft = null"
+          />
           <PushBulkSendsView v-else-if="activePage === 'push_bulk_sends'" />
           <PushSettingsView v-else-if="activePage === 'push_settings'" />
           <SettingsView

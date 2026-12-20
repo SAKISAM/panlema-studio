@@ -18,25 +18,6 @@ export interface PushPlatformMeta {
 
 export const PUSH_PLATFORM_LIST: PushPlatformMeta[] = [
   {
-    id: 'xiuluo',
-    name: '修罗型论坛',
-    shortName: '修罗论坛',
-    emoji: '🏛️',
-    badgeBg: 'bg-indigo-50 border-indigo-200',
-    badgeText: 'text-indigo-700',
-    accentHex: '#4F46E5',
-    boardLabel: '板块 FID',
-    boardPlaceholder: '例如：2（从论坛网址 ?forum-2.htm 获取）',
-    supportsCheckin: true,
-    deliveryMode: '原生 HTTP 测活 · 签到 · 发帖',
-    guideTitle: '修罗（Xiuno BBS）论坛接入指南',
-    guideSteps: [
-      '填写你的修罗论坛站点首页地址（如 https://bbs.example.com）与发帖板块 FID',
-      '浏览器登录站点后按 F12 → 网络 → 复制任意请求头中的 Cookie 粘贴进来',
-      '支持每日自动/一键批量签到领积分，发帖前建议先点「一键测活」确认登录态有效',
-    ],
-  },
-  {
     id: 'pindao',
     name: 'QQ 频道',
     shortName: 'QQ频道',

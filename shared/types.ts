@@ -433,11 +433,20 @@ export interface RenamePreviewItem {
   matchedRules: string[];
 }
 
+export type PromoAssetType = 'text' | 'image';
+export type PromoInsertMode = 'text' | 'image' | 'both';
+
 export interface PromoTemplate {
   id: string;
   name: string;
+  type?: PromoAssetType;
   fileName: string;
   content: string;
+  imageAssetId?: string;
+  imageUrl?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  isDefault?: boolean;
   position: 'top' | 'recursive';
 }
 
@@ -446,6 +455,8 @@ export interface PanSouSource {
   name: string;
   url: string;
   enabled: boolean;
+  scene?: 'exam' | 'general';
+  description?: string;
   lastStatus?: string;
 }
 
@@ -466,6 +477,7 @@ export interface AppSettings {
   // 3. AdInsert
   promoFileName: string;
   promoFileContent: string;
+  promoInsertMode: PromoInsertMode;
   promoTemplates: PromoTemplate[];
 
   // 4. Rename
@@ -537,6 +549,8 @@ export interface PipelineRunRequest {
   options: {
     cleanAds: boolean;
     insertPromo: boolean;
+    promoMode?: PromoInsertMode;
+    promoImageAssetIds?: string[];
     cleanRename: boolean;
     createShare: boolean;
     sharePasscode?: string;
@@ -604,7 +618,7 @@ export interface QrSessionStatusResponse {
 }
 
 // ── Multi-Platform Distribution Engine Types ─────────────────────────────────
-export type PushPlatform = 'xiuluo' | 'pindao' | 'mp' | 'qq_group' | 'weibo' | 'baiduTieba';
+export type PushPlatform = 'pindao' | 'mp' | 'qq_group' | 'weibo' | 'baiduTieba';
 export type PushRunMode = 'dry_run' | 'real';
 
 export interface PushDraftPayload {

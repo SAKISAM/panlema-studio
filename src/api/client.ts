@@ -167,6 +167,7 @@ export const api = {
       accountName: string;
       previewType: 'text' | 'video' | 'image' | 'pdf' | 'archive' | 'folder' | 'other';
       previewText: string;
+      previewImageUrl?: string;
       sha1Mock: string;
     }>(`/api/accounts/${accountId}/files/${encodeURIComponent(file.id)}/info?${qs}`);
   },
@@ -352,14 +353,45 @@ export const api = {
     });
   },
 
+  uploadPromoImage(payload: {
+    fileName: string;
+    base64: string;
+    mimeType?: string;
+    templateName?: string;
+    saveAsTemplate?: boolean;
+    setAsDefault?: boolean;
+    position?: 'top' | 'recursive';
+  }) {
+    return request<{
+      assetId: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      url: string;
+      template?: AppSettings['promoTemplates'][number];
+      message: string;
+    }>('/api/promo/upload-image', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deletePromoAsset(filename: string) {
+    return request<{ ok: boolean }>(`/api/promo/assets/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+    });
+  },
+
   executeAdAdd(payload: {
     accountId: string;
     targetFolderIds: string[];
-    fileName: string;
-    content: string;
+    mode?: 'text' | 'image' | 'both';
+    fileName?: string;
+    content?: string;
+    imageAssets?: Array<{ assetId: string; fileName?: string; mimeType?: string }>;
     recursive: boolean;
   }) {
-    return request<{ insertedCount: number; insertedPaths: string[]; message: string }>(
+    return request<{ insertedCount: number; insertedPaths: string[]; insertedFiles?: DriveFileItem[]; message: string }>(
       '/api/tools/ad-add/execute',
       { method: 'POST', body: JSON.stringify(payload) }
     );
@@ -580,13 +612,26 @@ export const api = {
   },
 
   // ── 7. Search, Libraries, Batch Scrape, Subscriptions & PasswordImport ─────
-  searchResources(q = '', category = '全部', drive = 'all') {
-    const qs = new URLSearchParams({ q, category, drive }).toString();
+  searchResources(q = '', category = '全部', drive = 'all', scene = '') {
+    const qs = new URLSearchParams({ q, category, drive, scene }).toString();
     return request<{
       items: ResourceCatalogItem[];
       total: number;
       categories: string[];
       externalNote?: string;
+      activeScene?: 'exam' | 'general';
+      recommendedSource?: {
+        id: string;
+        name: string;
+        url: string;
+        directSearchUrl: string;
+        scene: 'exam' | 'general';
+        badge: string;
+      };
+      defaultSources?: {
+        exam: { name: string; url: string };
+        general: { name: string; url: string; directSearchUrl: string };
+      };
     }>(`/api/search?${qs}`);
   },
 

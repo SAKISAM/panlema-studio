@@ -14,10 +14,14 @@ import {
   Eye,
   Download,
   Sparkles,
+  Smartphone,
+  MessageSquare,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
   (e: 'sendToPush', draft: PushDraftPayload): void;
+  (e: 'sendToMobileExpress', draft: PushDraftPayload): void;
+  (e: 'sendToQqGroups', draft: PushDraftPayload): void;
 }>();
 
 const toast = useToast();
@@ -103,15 +107,24 @@ async function handleCreateMergeGroup() {
   }
 }
 
-async function handlePushGroupToQueue(group: PushMergeGroup) {
+async function handlePushGroupToTarget(group: PushMergeGroup, target: 'desktop' | 'mobile' | 'qq') {
   const res = await pushApi.pushMergeGroupToQueue(group.id);
-  toast.success(res.message);
-  emit('sendToPush', {
+  const draft: PushDraftPayload = {
     title: res.draft.title,
     content: res.draft.content,
     sourceType: 'merge_group',
     sourceId: group.id,
-  });
+  };
+  if (target === 'desktop') {
+    toast.success('合集帖已送往「电脑插件一键发帖」');
+    emit('sendToPush', draft);
+  } else if (target === 'mobile') {
+    toast.success('合集帖已送往「手机 2 步极速发」');
+    emit('sendToMobileExpress', draft);
+  } else {
+    toast.success('合集帖已送往「QQ 群极速群发」');
+    emit('sendToQqGroups', draft);
+  }
 }
 
 async function handleDeleteGroup(id: string) {
@@ -242,14 +255,30 @@ onMounted(() => {
               </button>
             </div>
             <pre class="text-[11px] text-slate-600 whitespace-pre-wrap bg-white rounded-xl border border-[#EAE6DF] p-2.5 max-h-28 overflow-y-auto font-sans">{{ g.mergedContent }}</pre>
-            <button
-              type="button"
-              :data-testid="`push-merge-group-${g.id}`"
-              class="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
-              @click="handlePushGroupToQueue(g)"
-            >
-              <Send class="w-3.5 h-3.5" /> 一键推送至发帖队列
-            </button>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                :data-testid="`push-merge-group-${g.id}`"
+                class="py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
+                @click="handlePushGroupToTarget(g, 'desktop')"
+              >
+                <Send class="w-3.5 h-3.5" /> 电脑插件同步
+              </button>
+              <button
+                type="button"
+                class="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
+                @click="handlePushGroupToTarget(g, 'mobile')"
+              >
+                <Smartphone class="w-3.5 h-3.5" /> 手机 2 步发
+              </button>
+              <button
+                type="button"
+                class="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
+                @click="handlePushGroupToTarget(g, 'qq')"
+              >
+                <MessageSquare class="w-3.5 h-3.5 text-amber-300" /> QQ 群极速群发
+              </button>
+            </div>
           </div>
         </section>
       </div>

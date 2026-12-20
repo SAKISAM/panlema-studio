@@ -1,6 +1,6 @@
 // 盘了嘛助手 (Panlema Assistant) Content Script
 // 1. Current webpage cloud drive link sniffer (Quark/Baidu/Alipan/Xunlei/UC/189/CMCC/115)
-// 2. 7-platform publishing editor auto-fill + floating ready guide bar
+// 2. 6-platform publishing editor auto-fill + floating ready guide bar
 
 (() => {
   if (window.__PANLEMA_ASSISTANT_CONTENT_LOADED__) return;
@@ -193,11 +193,10 @@
           title: ['input[placeholder*="标题"]', '.c-input_inner'],
           body: ['#post-textarea', '.ql-editor', '.ProseMirror', '[contenteditable="true"]'],
         };
-      case 'xiuluo':
       default:
         return {
-          title: ['#subject', 'input[name="subject"]', 'input[placeholder*="标题"]'],
-          body: ['#message', 'textarea[name="message"]', '.ProseMirror', '[contenteditable="true"]', 'textarea'],
+          title: ['input[placeholder*="标题"]', 'textarea[placeholder*="标题"]'],
+          body: ['.ProseMirror', '[contenteditable="true"]', 'textarea'],
         };
     }
   }

@@ -121,7 +121,7 @@ onMounted(() => {
           盘了嘛多平台分发引擎 · 6 大渠道自动推发大盘
         </div>
         <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">分发仪表盘</h1>
-        <p class="text-sm text-slate-500 mt-1">实时汇总修罗论坛、QQ 频道、微信公众号、微博、百度贴吧与 QQ 群的分发产出与健康度。</p>
+        <p class="text-sm text-slate-500 mt-1">实时汇总 QQ 频道、微信公众号、微博、百度贴吧与 QQ 群的分发产出与健康度。</p>
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
@@ -157,7 +157,7 @@ onMounted(() => {
             未配置真实发帖平台账号（已自动隐藏演练演示数据）
           </div>
           <p class="text-xs text-slate-600 leading-relaxed">
-            6 大分发平台（修罗论坛 / QQ 频道 / 微信公众号 / QQ 群 / 微博 / 百度贴吧）目前均未填入真实 Cookie / AppSecret / Token，因此不会将演练沙盒统计数据混充真实运营数据。
+            各分发平台（QQ 频道 / 微信公众号 / QQ 群 / 微博 / 百度贴吧）目前均未填入真实 AppSecret / Token，因此不会将演练沙盒统计数据混充真实运营数据。
           </p>
         </div>
         <div class="flex items-center gap-2 shrink-0">

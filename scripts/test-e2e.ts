@@ -656,13 +656,108 @@ async function runTests() {
     assert.equal(setRes.data.settings.customShareDomain, 'https://go.panlema.local');
   });
 
-  // ── Part D: Multi-Platform Distribution Engine All 10 Modules E2E ─────────
-  await test('Push 模块1 & 模块7：分发仪表盘 (7/14天) + 6 大平台账号安全脱敏 + 论坛批量签到', async () => {
+  // ── Part D: Multi-Platform Distribution Engine & v1.1 Upgrades E2E ────────
+  await test('v1.1 需求1：图片广告上传（PNG落盘与预览）+ 沙盒图片/图文双插 + 文件在线图片预览 + 流水线携带图片', async () => {
+    // Minimal valid 1x1 PNG binary
+    const samplePngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const pngBuf = Buffer.from(samplePngBase64, 'base64');
+
+    const upRes = await apiJson<any>('/api/promo/upload-image', {
+      method: 'POST',
+      body: JSON.stringify({
+        fileName: '扫码进资源群.png',
+        base64: `data:image/png;base64,${samplePngBase64}`,
+        mimeType: 'image/png',
+        saveAsTemplate: true,
+        setAsDefault: true,
+      }),
+    });
+    assert.equal(upRes.status, 201);
+    assert.ok(upRes.data.assetId);
+    assert.equal(upRes.data.sizeBytes, pngBuf.length);
+    assert.ok(upRes.data.url.startsWith('/api/promo/assets/'));
+
+    // Fetch preview asset via GET /api/promo/assets/:filename
+    const assetFetch = await fetch(`${BASE_URL}${upRes.data.url}`);
+    assert.equal(assetFetch.status, 200);
+    assert.ok((assetFetch.headers.get('content-type') || '').includes('image/png'));
+    const fetchedBuf = Buffer.from(await assetFetch.arrayBuffer());
+    assert.equal(fetchedBuf.length, pngBuf.length);
+
+    // Insert both text & image into sandbox folder via /api/tools/ad-add/execute
+    const adAddRes = await apiJson<any>('/api/tools/ad-add/execute', {
+      method: 'POST',
+      body: JSON.stringify({
+        accountId: 'acc_sandbox_quark',
+        targetFolderIds: ['dir_q_promo_202612'],
+        mode: 'both',
+        fileName: '防失联文本说明.txt',
+        content: '图文双插测试文本',
+        imageAssets: [{ assetId: upRes.data.assetId, fileName: '扫码进资源群.png', mimeType: 'image/png' }],
+        recursive: false,
+      }),
+    });
+    assert.equal(adAddRes.status, 200);
+    assert.equal(adAddRes.data.insertedCount, 2);
+    const insertedImg = (adAddRes.data.insertedFiles || []).find((f: any) => f.name === '扫码进资源群.png');
+    assert.ok(insertedImg, 'Expected inserted image file in sandbox');
+
+    // Verify sandbox file manager online preview returns real previewImageUrl
+    const infoRes = await apiJson<any>(
+      `/api/accounts/acc_sandbox_quark/files/${encodeURIComponent(insertedImg.id)}/info`
+    );
+    assert.equal(infoRes.status, 200);
+    assert.equal(infoRes.data.previewType, 'image');
+    assert.equal(infoRes.data.previewImageUrl, upRes.data.url);
+
+    // Verify 4-in-1 pipeline inserts image when promoMode='both'
+    const pipeImgRes = await apiJson<any>('/api/pipeline/run', {
+      method: 'POST',
+      body: JSON.stringify({
+        rawText: '图文广告流水线测试 https://pan.quark.cn/s/e2ePromoImg1 提取码：6688',
+        targetAccountId: 'acc_sandbox_quark',
+        targetDirPath: '/我的推广资源/图文植入流水线',
+        options: { cleanAds: true, insertPromo: true, promoMode: 'both', cleanRename: true, createShare: true },
+      }),
+    });
+    assert.equal(pipeImgRes.status, 200);
+    assert.ok(String(pipeImgRes.data.items[0]?.promoInsertedName || '').includes('扫码进资源群.png'));
+  });
+
+  await test('v1.1 需求2：全网盘搜默认真实双源（考试日历 + KK小站）场景分流与零500优雅降级', async () => {
+    const setRes = await apiJson<any>('/api/settings');
+    assert.equal(setRes.status, 200);
+    const sources: any[] = setRes.data.settings.pansouSources || [];
+    assert.ok(
+      sources.some((s) => s.url === 'https://www.examcalenders.com/calendar'),
+      'Default PanSou sources must include examcalenders.com'
+    );
+    assert.ok(
+      sources.some((s) => s.url === 'https://www.pioz.cn/'),
+      'Default PanSou sources must include pioz.cn'
+    );
+
+    // Exam scene routing
+    const examSearch = await apiJson<any>(`/api/search?category=${encodeURIComponent('考试资料')}`);
+    assert.equal(examSearch.status, 200);
+    assert.equal(examSearch.data.activeScene, 'exam');
+    assert.equal(examSearch.data.recommendedSource.url, 'https://www.examcalenders.com/calendar');
+
+    // General scene routing (must gracefully handle live fetch or fallback with HTTP 200)
+    const genSearch = await apiJson<any>(`/api/search?q=${encodeURIComponent('4K电影')}&scene=general`);
+    assert.equal(genSearch.status, 200);
+    assert.equal(genSearch.data.activeScene, 'general');
+    assert.equal(genSearch.data.recommendedSource.url, 'https://www.pioz.cn/');
+    assert.ok(genSearch.data.items.length >= 1);
+  });
+
+  await test('Push 模块1 & 模块7：分发仪表盘 (7/14天) + 平台账号安全脱敏 + 0 遗留平台校验', async () => {
     const dash7 = await apiJson<any>('/api/push/dashboard?days=7');
     assert.equal(dash7.status, 200);
     assert.equal(dash7.data.trend.length, 7);
-    assert.equal(dash7.data.platformStats.length, 6);
-    assert.ok(dash7.data.totalPosts >= 10);
+    assert.equal(dash7.data.platformStats.length, 5);
+    assert.ok(dash7.data.totalPosts >= 8);
 
     const dash14 = await apiJson<any>('/api/push/dashboard?days=14');
     assert.equal(dash14.status, 200);
@@ -672,34 +767,29 @@ async function runTests() {
     const accAdd = await apiJson<any>('/api/push/accounts', {
       method: 'POST',
       body: JSON.stringify({
-        name: 'E2E测试修罗论坛号',
-        platform: 'xiuluo',
+        name: 'E2E测试公众号',
+        platform: 'mp',
         mode: 'sandbox',
-        targetChannel: 'fid=9',
-        siteUrl: 'https://bbs.e2e-test.local',
-        credentials: { siteUrl: 'https://bbs.e2e-test.local', fid: '9', cookie: 'SUPER_SECRET_COOKIE_XYZ987654' },
+        targetChannel: '官方草稿箱',
+        siteUrl: 'https://api.weixin.qq.com',
+        credentials: { appId: 'wx_e2e_123', appSecret: 'SUPER_SECRET_APPSECRET_XYZ987654' },
       }),
     });
     assert.equal(accAdd.status, 201);
     assert.equal(accAdd.data.account.hasCredentials, true);
-    assert.ok(!JSON.stringify(accAdd.data.account).includes('SUPER_SECRET_COOKIE_XYZ987654'));
+    assert.ok(!JSON.stringify(accAdd.data.account).includes('SUPER_SECRET_APPSECRET_XYZ987654'));
 
     const accList = await apiJson<any>('/api/push/accounts');
     assert.equal(accList.status, 200);
-    assert.ok(!JSON.stringify(accList.data).includes('SUPER_SECRET_COOKIE_XYZ987654'));
-    assert.ok(accList.data.summary.total >= 7);
+    assert.ok(!JSON.stringify(accList.data).includes('SUPER_SECRET_APPSECRET_XYZ987654'));
+    assert.ok(accList.data.summary.total >= 5);
 
-    // Single verify + batch Xiuluo forum check-in
     const verRes = await apiJson<any>(`/api/push/accounts/${accAdd.data.account.id}/verify`, { method: 'POST' });
     assert.equal(verRes.status, 200);
     assert.equal(verRes.data.ok, true);
-
-    const checkinBatch = await apiJson<any>('/api/push/accounts/checkin-batch', { method: 'POST' });
-    assert.equal(checkinBatch.status, 200);
-    assert.ok(checkinBatch.data.successCount >= 2);
   });
 
-  await test('Push 模块2 & 模块4 & 全链路闭环：一键转链 → 送去多平台发帖 → 暂停/恢复 → check-post → 记录重发', async () => {
+  await test('Push 模块2 & 模块4 & 电脑插件快捷记录闭环：一键转链 → 送去发帖 → 暂停/恢复 → check-post → 记录重发', async () => {
     // 1. Transfer pipeline generates a brand-new clean share link
     const pipeRes = await apiJson<any>('/api/pipeline/run', {
       method: 'POST',
@@ -714,6 +804,22 @@ async function runTests() {
     const newItem = pipeRes.data.items[0];
     assert.ok(newItem.newShareUrl);
 
+    // Quick log from desktop browser plugin flow
+    const qLog = await apiJson<any>('/api/push/posts/quick-log', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: newItem.title,
+        content: `🔥 纯净分享：${newItem.newShareUrl}`,
+        shareUrl: newItem.newShareUrl,
+        passcode: newItem.newPasscode,
+        platform: 'mp',
+        platformName: '微信公众号',
+        editorUrl: 'https://mp.weixin.qq.com/',
+      }),
+    });
+    assert.equal(qLog.status, 201);
+    assert.equal(qLog.data.record.status, 'success');
+
     // 2. Publish that newly created share to 3 platforms with step-pause control
     const pubRes = await apiJson<any>('/api/push/posts/publish', {
       method: 'POST',
@@ -727,9 +833,9 @@ async function runTests() {
         sourceType: 'transfer',
         startPaused: true,
         targets: [
-          { accountId: 'pacc_xiuluo_1', targetBoard: 'fid=2' },
           { accountId: 'pacc_pindao_1', targetBoard: 'channel_4k_8821' },
           { accountId: 'pacc_mp_1', targetBoard: '官方草稿箱' },
+          { accountId: 'pacc_weibo_1', targetBoard: '#夸克网盘资源分享#' },
         ],
       }),
     });
@@ -752,7 +858,7 @@ async function runTests() {
     assert.equal(chkRes.data.aliveCount, 3);
 
     // 5. Filter records + republish one
-    const recRes = await apiJson<any>('/api/push/records?platform=xiuluo&status=success');
+    const recRes = await apiJson<any>('/api/push/records?platform=mp&status=success');
     assert.equal(recRes.status, 200);
     assert.ok(recRes.data.records.length >= 1);
     const repRes = await apiJson<any>(`/api/push/records/${recRes.data.records[0].id}/republish`, {
@@ -768,7 +874,7 @@ async function runTests() {
       method: 'POST',
       body: JSON.stringify({
         name: 'E2E快捷预设组',
-        accountIds: ['pacc_xiuluo_1', 'pacc_pindao_1'],
+        accountIds: ['pacc_pindao_1', 'pacc_mp_1'],
       }),
     });
     assert.equal(preRes.status, 201);
@@ -862,7 +968,33 @@ async function runTests() {
     assert.equal(mgPush.data.group.pushedCount, 1);
   });
 
-  await test('Push 模块8 & 模块9 & 模块10：QQ群定时轮发 + 批量群发与来源追溯 + 分发设置/片段/环境探针', async () => {
+  await test('v1.1 需求4：极简 QQ 群备忘录群名 + 一键打卡记录 + 进阶机器人推送', async () => {
+    // Zero-config memo group creation (only groupName!)
+    const memoAdd = await apiJson<any>('/api/push/qq-groups/manual', {
+      method: 'POST',
+      body: JSON.stringify({ groupName: '2026考研资料1群' }),
+    });
+    assert.equal(memoAdd.status, 201);
+    assert.equal(memoAdd.data.group.groupName, '2026考研资料1群');
+
+    // Manual "✓ 已发" check-in log
+    const checkinRes = await apiJson<any>('/api/push/qq-groups/checkin-send', {
+      method: 'POST',
+      body: JSON.stringify({
+        groupId: memoAdd.data.group.groupId,
+        groupName: memoAdd.data.group.groupName,
+        title: '2027 考研核心资料大礼包',
+        messagePreview: '📢 群友福利上新啦！',
+      }),
+    });
+    assert.equal(checkinRes.status, 201);
+    assert.ok(checkinRes.data.todayCount >= 1);
+
+    // Delete memo group cleanly
+    const delMemo = await apiJson<any>(`/api/push/qq-groups/${memoAdd.data.group.id}`, { method: 'DELETE' });
+    assert.equal(delMemo.status, 200);
+
+    // Collapsed advanced bot APIs remain intact
     const syncQq = await apiJson<any>('/api/push/qq-groups/sync', { method: 'POST', body: JSON.stringify({}) });
     assert.equal(syncQq.status, 200);
     assert.ok(syncQq.data.syncedCount >= 4);
@@ -970,7 +1102,7 @@ async function runTests() {
     assert.equal(infoRes.data.fileName, 'panlema-assistant-extension.zip');
     assert.ok(infoRes.data.name.includes('盘了嘛助手'));
     assert.ok(infoRes.data.sizeBytes > 1000);
-    assert.ok(Array.isArray(infoRes.data.supportedPlatforms) && infoRes.data.supportedPlatforms.length === 7);
+    assert.ok(Array.isArray(infoRes.data.supportedPlatforms) && infoRes.data.supportedPlatforms.length === 6);
 
     const zipRes = await fetch(`${BASE_URL}/api/downloads/extension`);
     assert.equal(zipRes.status, 200);
@@ -1042,29 +1174,29 @@ async function runTests() {
     assert.equal(JSON.stringify(allAcc.data).includes(secretToken), false);
   });
 
-  await test('手机 2 步极速发云端直发闭环（公众号草稿箱 / QQ频道 / QQ群 / 修罗论坛）', async () => {
+  await test('手机 2 步极速发与极简分发闭环（无遗留论坛通道）', async () => {
     const accs = await apiJson<any>('/api/push/accounts');
-    const cloudTargets = accs.data.accounts
-      .filter((a: any) => ['mp', 'pindao', 'qq_group', 'xiuluo'].includes(a.platform) && a.status === 'online')
+    const targets = accs.data.accounts
+      .filter((a: any) => ['mp', 'pindao', 'qq_group'].includes(a.platform) && a.status === 'online')
       .slice(0, 3)
       .map((a: any) => ({ accountId: a.id }));
-    assert.ok(cloudTargets.length >= 2, 'Expected at least 2 online cloud-direct push accounts');
+    assert.ok(targets.length >= 2, 'Expected at least 2 online push accounts');
 
     const pub = await apiJson<any>('/api/push/posts/publish', {
       method: 'POST',
       body: JSON.stringify({
-        title: '手机极速发云端直发验收资源',
+        title: '手机极速发验收资源',
         content: '🔥 纯净无广告资源直达：https://pan.quark.cn/s/mobileexpress99 提取码：8866',
         shareUrl: 'https://pan.quark.cn/s/mobileexpress99',
         passcode: '8866',
         driveType: 'quark',
         mode: 'dry_run',
-        targets: cloudTargets,
+        targets,
         sourceType: 'manual',
       }),
     });
     assert.equal(pub.status, 201);
-    assert.equal(pub.data.job.successCount, cloudTargets.length);
+    assert.equal(pub.data.job.successCount, targets.length);
   });
 
   console.log(`\n🎉 全部 ${passed} 项 E2E 与适配器自动化测试全部通过！\n`);

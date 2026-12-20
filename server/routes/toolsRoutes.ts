@@ -1,11 +1,18 @@
+import fs from 'node:fs';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import type { DriveFileItem } from '../../shared/types.js';
+import type { DriveFileItem, PromoInsertMode } from '../../shared/types.js';
 import { db, getSettings, writeSystemLog } from '../db.js';
 import { applyAdvancedRename, detectAdFile } from '../utils/adCleaner.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
+import {
+  getMimeByFilename,
+  resolvePromoAssetFilePath,
+  resolvePromoItemsToInsert,
+  saveUploadedPromoImage,
+} from '../services/promoAssets.js';
 
 export const toolsRouter = Router();
 
@@ -104,7 +111,58 @@ toolsRouter.post(
   })
 );
 
-// ── 2. Standalone AdAdd: Multi-Folder Promo Insertion ────────────────────────
+// ── 2. Promo Image Asset Upload & Static Serving ─────────────────────────────
+toolsRouter.post(
+  '/promo/upload-image',
+  wrap(async (req, res) => {
+    const fileName = String(req.body?.fileName || '扫码进资源群.png').trim();
+    const base64 = String(req.body?.base64 || req.body?.dataUrl || '').trim();
+    const mimeType = String(req.body?.mimeType || '').trim();
+    const templateName = String(req.body?.templateName || '').trim();
+    const saveAsTemplate = req.body?.saveAsTemplate !== false;
+    const setAsDefault = Boolean(req.body?.setAsDefault);
+    const position = req.body?.position === 'recursive' ? 'recursive' : 'top';
+
+    const saved = saveUploadedPromoImage({
+      fileName,
+      base64,
+      mimeType,
+      templateName,
+      saveAsTemplate,
+      setAsDefault,
+      position,
+    });
+
+    writeSystemLog('info', 'ad_add', `上传推广图片素材：${saved.fileName} (${Math.round(saved.sizeBytes / 1024)} KB)`);
+    res.status(201).json({
+      ...saved,
+      message: `推广图片「${saved.fileName}」上传成功，可直接用于广告植入与一键转链！`,
+    });
+  })
+);
+
+toolsRouter.get('/promo/assets/:filename', (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  const fullPath = resolvePromoAssetFilePath(filename);
+  if (!fullPath) {
+    res.status(404).json({ error: '找不到该推广图片素材' });
+    return;
+  }
+  res.setHeader('Content-Type', getMimeByFilename(fullPath));
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(fullPath);
+});
+
+toolsRouter.delete('/promo/assets/:filename', (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  const fullPath = resolvePromoAssetFilePath(filename);
+  if (fullPath && fs.existsSync(fullPath)) {
+    fs.unlinkSync(fullPath);
+  }
+  res.json({ ok: true });
+});
+
+// ── 2b. Standalone AdAdd: Multi-Folder Text / Image / Both Promo Insertion ───
 toolsRouter.post(
   '/tools/ad-add/execute',
   wrap(async (req, res) => {
@@ -112,16 +170,39 @@ toolsRouter.post(
     const targetFolderIds: string[] = Array.isArray(req.body?.targetFolderIds)
       ? req.body.targetFolderIds
       : ['root'];
+    const mode: PromoInsertMode =
+      req.body?.mode === 'image' || req.body?.mode === 'both' ? req.body.mode : 'text';
     const fileName = String(req.body?.fileName || '').trim();
-    const content = String(req.body?.content || '');
+    const content = req.body?.content !== undefined ? String(req.body.content) : undefined;
+    const imageAssets: Array<{ assetId: string; fileName?: string; mimeType?: string }> = Array.isArray(
+      req.body?.imageAssets
+    )
+      ? req.body.imageAssets
+      : [];
     const recursive = Boolean(req.body?.recursive);
 
     const account = getAccountRow(accountId);
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
-    if (!fileName) throw new FriendlyError('请先填写或选择一个推广模板文件名', 400);
     if (targetFolderIds.length === 0) throw new FriendlyError('请至少选择一个目标文件夹', 400);
     if (account.mode !== 'sandbox' && account.drive_type !== 'quark') {
-      throw new FriendlyError('真实网盘批量植入文本推广文件目前支持夸克真实账号，其他网盘请通过官方客户端放置推广模板', 400);
+      throw new FriendlyError('真实网盘批量植入推广文件目前支持夸克真实账号，其他网盘请通过官方客户端放置推广模板', 400);
+    }
+
+    const settings = getSettings();
+    const promoItems = resolvePromoItemsToInsert(settings, {
+      mode,
+      fileName: fileName || undefined,
+      content,
+      imageAssets: imageAssets.length > 0 ? imageAssets : undefined,
+    });
+
+    if (promoItems.length === 0) {
+      throw new FriendlyError(
+        mode === 'image'
+          ? '请先上传或勾选至少一张推广图片（支持 PNG/JPG/WebP）'
+          : '请先填写推广文件名或上传推广图片',
+        400
+      );
     }
 
     const targetFolders = new Map<string, { id: string; path: string }>();
@@ -159,52 +240,58 @@ toolsRouter.post(
     }
 
     const insertedPaths: string[] = [];
+    const insertedFiles: DriveFileItem[] = [];
     for (const folder of targetFolders.values()) {
-      if (account.mode === 'sandbox') {
-        const created = sandbox.createSandboxFile({
-          accountId: account.id,
-          parentId: folder.id,
-          parentPath: folder.path,
-          name: fileName,
-          sizeBytes: Math.max(64, Buffer.byteLength(content, 'utf8')),
-          mimeType: 'text/plain',
-          content,
-        });
-        insertedPaths.push(created.path);
-      } else {
-        const uploaded = await quarkAdapter.uploadSmallFile(
-          account.cookie,
-          account.id,
-          folder.id,
-          folder.path,
-          fileName,
-          content || '感谢保存本资源！',
-          'text/plain'
-        );
-        insertedPaths.push(uploaded.path);
+      for (const promo of promoItems) {
+        if (account.mode === 'sandbox') {
+          const created = sandbox.createSandboxFile({
+            accountId: account.id,
+            parentId: folder.id,
+            parentPath: folder.path,
+            name: promo.fileName,
+            sizeBytes: Math.max(1, promo.buffer.length),
+            mimeType: promo.mimeType,
+            content: promo.textContent,
+          });
+          insertedPaths.push(created.path);
+          insertedFiles.push(created);
+        } else {
+          const uploaded = await quarkAdapter.uploadBuffer(
+            account.cookie,
+            folder.id,
+            promo.fileName,
+            promo.buffer,
+            promo.mimeType,
+            { accountId: account.id, parentPath: folder.path }
+          );
+          insertedPaths.push(uploaded.path);
+          insertedFiles.push(uploaded);
+        }
       }
     }
 
-    const summary = `广告植入完成！已将「${fileName}」批量植入到 ${insertedPaths.length} 个目录`;
+    const insertedNamesSummary = promoItems.map((p) => p.fileName).join(' + ');
+    const summary = `广告植入完成！已将「${insertedNamesSummary}」批量植入到 ${targetFolders.size} 个目录（共写入 ${insertedPaths.length} 个文件）`;
     saveTaskRecord({
       type: 'ad_insert',
-      title: `批量广告植入：${fileName} (${insertedPaths.length} 个目录)`,
+      title: `批量广告植入：${insertedNamesSummary} (${targetFolders.size} 个目录)`,
       status: 'success',
       summary,
       steps: [
         {
           title: recursive ? '递归遍历子目录并植入' : '顶层目录批量植入',
           status: 'done',
-          detail: insertedPaths.slice(0, 5).join('、'),
+          detail: insertedPaths.slice(0, 6).join('、'),
           timestamp: new Date().toISOString(),
         },
       ],
-      stats: { insertedCount: insertedPaths.length, fileName },
+      stats: { insertedCount: insertedPaths.length, mode, fileName: insertedNamesSummary },
     });
     writeSystemLog('success', 'ad_add', summary);
     res.json({
       insertedCount: insertedPaths.length,
       insertedPaths,
+      insertedFiles,
       message: summary,
     });
   })

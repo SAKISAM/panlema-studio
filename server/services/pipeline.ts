@@ -17,6 +17,7 @@ import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import * as baiduAdapter from '../adapters/baidu.js';
 import { FriendlyError } from '../adapters/types.js';
+import { resolvePromoItemsToInsert } from './promoAssets.js';
 
 export interface AccountRow {
   id: string;
@@ -304,24 +305,37 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
         itemSteps.push(makeStep('清理他人广告', 'skipped', '已按开关关闭，跳过广告清理'));
       }
 
-      // Step 3: Insert user's own promo file
+      // Step 3: Insert user's own promo files (text / image / both)
       let promoInsertedName: string | null = null;
-      if (req.options.insertPromo && settings.promoFileName) {
+      const insertedPromoFileNames = new Set<string>();
+      const promoItems = req.options.insertPromo
+        ? resolvePromoItemsToInsert(settings, {
+            mode: req.options.promoMode,
+            promoImageAssetIds: req.options.promoImageAssetIds,
+          })
+        : [];
+
+      if (req.options.insertPromo && promoItems.length > 0) {
         if (isSandbox) {
-          const promoFile = sandbox.createSandboxFile({
-            accountId: account.id,
-            parentId: savedFolderId,
-            parentPath: savedFolderPath,
-            name: settings.promoFileName,
-            sizeBytes: Buffer.byteLength(settings.promoFileContent, 'utf8'),
-            mimeType: 'text/plain',
-            content: settings.promoFileContent,
-          });
-          savedFiles.push(promoFile);
-          allTransferredItems.push(promoFile);
-          promoInsertedName = promoFile.name;
+          const names: string[] = [];
+          for (const promo of promoItems) {
+            const promoFile = sandbox.createSandboxFile({
+              accountId: account.id,
+              parentId: savedFolderId,
+              parentPath: savedFolderPath,
+              name: promo.fileName,
+              sizeBytes: Math.max(1, promo.buffer.length),
+              mimeType: promo.mimeType,
+              content: promo.textContent,
+            });
+            savedFiles.push(promoFile);
+            allTransferredItems.push(promoFile);
+            names.push(promoFile.name);
+            insertedPromoFileNames.add(promoFile.name);
+          }
+          promoInsertedName = names.join(' + ');
           itemSteps.push(
-            makeStep('塞进我的推广文件', 'done', `已自动放入「${promoFile.name}」`)
+            makeStep('塞进我的推广文件', 'done', `已自动放入「${promoInsertedName}」`)
           );
         } else if (account.drive_type === 'quark') {
           try {
@@ -329,26 +343,30 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
             const singleDir = savedFiles.length === 1 && savedFiles[0].isDir ? savedFiles[0] : null;
             const promoParentFid = singleDir ? singleDir.id : savedFolderId;
             const promoParentPath = singleDir ? singleDir.path : savedFolderPath;
-            const uploadedPromo = await quarkAdapter.uploadSmallFile(
-              account.cookie,
-              account.id,
-              promoParentFid,
-              promoParentPath,
-              settings.promoFileName,
-              settings.promoFileContent || '感谢保存本资源！',
-              'text/plain'
-            );
-            if (!singleDir) {
-              savedFiles.push(uploadedPromo);
-              savedTopFids.push(uploadedPromo.id);
+            const names: string[] = [];
+            for (const promo of promoItems) {
+              const uploadedPromo = await quarkAdapter.uploadBuffer(
+                account.cookie,
+                promoParentFid,
+                promo.fileName,
+                promo.buffer,
+                promo.mimeType,
+                { accountId: account.id, parentPath: promoParentPath }
+              );
+              if (!singleDir) {
+                savedFiles.push(uploadedPromo);
+                savedTopFids.push(uploadedPromo.id);
+              }
+              allTransferredItems.push(uploadedPromo);
+              names.push(uploadedPromo.name);
+              insertedPromoFileNames.add(uploadedPromo.name);
             }
-            allTransferredItems.push(uploadedPromo);
-            promoInsertedName = uploadedPromo.name;
+            promoInsertedName = names.join(' + ');
             itemSteps.push(
               makeStep(
                 '塞进我的推广文件',
                 'done',
-                `已真实上传推广文件「${uploadedPromo.name}」到夸克云端 ${promoParentPath}`
+                `已真实上传推广素材「${promoInsertedName}」到夸克云端 ${promoParentPath}`
               )
             );
           } catch (uploadErr: any) {
@@ -365,12 +383,12 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
             makeStep(
               '塞进我的推广文件',
               'skipped',
-              `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传文本文件，请在网盘客户端自行放置推广说明`
+              `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传推广文件，请在网盘客户端自行放置推广素材`
             )
           );
         }
       } else {
-        itemSteps.push(makeStep('塞进我的推广文件', 'skipped', '已按开关关闭'));
+        itemSteps.push(makeStep('塞进我的推广文件', 'skipped', req.options.insertPromo ? '未配置有效推广素材' : '已按开关关闭'));
       }
 
       // Step 4: Clean watermarks & rename files
@@ -379,7 +397,10 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
 
       if (req.options.cleanRename) {
         const preview = buildRenamePreview(allTransferredItems, settings.renameRules).filter(
-          (p) => p.changed && p.originalName !== settings.promoFileName
+          (p) =>
+            p.changed &&
+            p.originalName !== settings.promoFileName &&
+            !insertedPromoFileNames.has(p.originalName)
         );
         for (const item of preview) {
           if (isSandbox) {

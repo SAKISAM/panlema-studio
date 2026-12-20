@@ -231,6 +231,7 @@ filesExtraRouter.get(
 
     let previewType: 'text' | 'video' | 'image' | 'pdf' | 'archive' | 'folder' | 'other' = 'other';
     let previewText = file.content || '';
+    let previewImageUrl = '';
     if (file.isDir) {
       previewType = 'folder';
     } else if (/\.(txt|md|srt|ass|json|csv|url|log)$/i.test(file.name)) {
@@ -242,6 +243,9 @@ filesExtraRouter.get(
       previewType = 'video';
     } else if (/\.(jpg|jpeg|png|gif|webp)$/i.test(file.name)) {
       previewType = 'image';
+      if (file.content && file.content.startsWith('/api/promo/assets/')) {
+        previewImageUrl = file.content;
+      }
     } else if (/\.pdf$/i.test(file.name)) {
       previewType = 'pdf';
     } else if (/\.(zip|rar|7z|tar)$/i.test(file.name)) {
@@ -253,6 +257,7 @@ filesExtraRouter.get(
       accountName: account.name,
       previewType,
       previewText,
+      previewImageUrl,
       sha1Mock: `sha1_${file.id.replace(/[^a-z0-9]/gi, '').slice(0, 12)}`,
     });
   })

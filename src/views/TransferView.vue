@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { DriveAccount, ParsedLink, PipelineItemResult, PipelineRunResult, PushDraftPayload } from '@shared/types';
+import type { DriveAccount, ParsedLink, PipelineItemResult, PipelineRunResult, PromoInsertMode, PromoTemplate, PushDraftPayload } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_MAP, SAMPLE_MESSY_TEXT } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
@@ -62,8 +62,15 @@ const showBindModal = ref(false);
 // Default all ON for zero-config dummy-proof experience
 const cleanAds = ref(true);
 const insertPromo = ref(true);
+const promoMode = ref<PromoInsertMode>('text');
+const promoTemplates = ref<PromoTemplate[]>([]);
 const cleanRename = ref(true);
 const sharePasscode = ref('');
+
+const defaultPromoImage = computed(() => {
+  const imgs = promoTemplates.value.filter((t) => t.type === 'image' && t.imageAssetId);
+  return imgs.find((t) => t.isDefault) || imgs[0] || null;
+});
 
 const running = ref(false);
 const activeStepIdx = ref(0);
@@ -143,6 +150,8 @@ async function loadInitialData() {
     const [, setRes] = await Promise.all([refreshWorkspaceMode(), api.getSettings()]);
     savedAccFromSettings.value = setRes.settings.lastTargetAccountId || '';
     savedDirFromSettings.value = setRes.settings.lastTargetDir || '';
+    promoMode.value = setRes.settings.promoInsertMode || 'text';
+    promoTemplates.value = setRes.settings.promoTemplates || [];
     const preferred = pickPreferredAccount(visibleAccounts.value, savedAccFromSettings.value);
     if (preferred) {
       targetAccountId.value = preferred.id;
@@ -231,6 +240,7 @@ async function handleRunPipeline() {
       options: {
         cleanAds: cleanAds.value,
         insertPromo: insertPromo.value,
+        promoMode: promoMode.value,
         cleanRename: cleanRename.value,
         createShare: true,
         sharePasscode: sharePasscode.value.trim(),
@@ -515,9 +525,8 @@ onMounted(() => {
         </button>
 
         <!-- Switch 2 -->
-        <button
-          type="button"
-          class="text-left rounded-2xl p-4 border-2 transition flex flex-col justify-between gap-3"
+        <div
+          class="text-left rounded-2xl p-4 border-2 transition flex flex-col justify-between gap-3 cursor-pointer"
           :class="
             insertPromo
               ? 'border-blue-500 bg-blue-50/50 shadow-xs'
@@ -536,13 +545,47 @@ onMounted(() => {
               {{ insertPromo ? '已开启' : '已关闭' }}
             </span>
           </div>
-          <div>
+          <div class="space-y-2">
             <div class="font-bold text-slate-900 text-base">📢 自动塞进我的推广文件</div>
-            <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-              自动往每个文件夹里放入你预设的「防失联·免费领更多好资源.txt」引流卡片。
+            <p class="text-xs text-slate-600 leading-relaxed">
+              支持文本说明、真实二维码/海报图片或图文双插（自动直传云端）。
             </p>
+            <div v-if="insertPromo" class="flex flex-wrap gap-1 pt-0.5" @click.stop>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
+                :class="promoMode === 'text' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
+                @click="promoMode = 'text'"
+              >
+                文本
+              </button>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
+                :class="promoMode === 'image' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-600 border-[#DFDBD2]'"
+                @click="promoMode = 'image'"
+              >
+                图片{{ defaultPromoImage ? '' : '(未传)' }}
+              </button>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
+                :class="promoMode === 'both' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
+                @click="promoMode = 'both'"
+              >
+                图文双插
+              </button>
+            </div>
+            <div v-if="insertPromo && (promoMode === 'image' || promoMode === 'both') && defaultPromoImage" class="flex items-center gap-2 pt-1" @click.stop>
+              <img
+                :src="defaultPromoImage.imageUrl || `/api/promo/assets/${defaultPromoImage.imageAssetId}`"
+                :alt="defaultPromoImage.fileName"
+                class="w-8 h-8 rounded-lg object-cover border border-amber-300 bg-white shrink-0"
+              />
+              <span class="text-[11px] font-bold text-amber-900 truncate">{{ defaultPromoImage.fileName }}</span>
+            </div>
           </div>
-        </button>
+        </div>
 
         <!-- Switch 3 -->
         <button

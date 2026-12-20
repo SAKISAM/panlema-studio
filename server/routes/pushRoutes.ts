@@ -27,7 +27,6 @@ import {
   type PushAccountRow,
 } from '../pushDb.js';
 import {
-  checkinXiuluoAccount,
   checkPublishedPostUrl,
   probeRuntimeEnvironment,
   publishToPlatform,
@@ -288,7 +287,7 @@ pushRouter.get('/dashboard', (req, res) => {
     trend.push({ date: isoDate, label, total: dayRecs.length, success: succ, failed: fail });
   }
 
-  const platforms: PushPlatform[] = ['xiuluo', 'pindao', 'mp', 'qq_group', 'weibo', 'baiduTieba'];
+  const platforms: PushPlatform[] = ['pindao', 'mp', 'qq_group', 'weibo', 'baiduTieba'];
   const platformStats = platforms.map((p) => {
     const pRecs = allRecords.filter((r) => r.platform === p);
     return {
@@ -331,6 +330,49 @@ pushRouter.get('/posts/jobs/:id', (req, res) => {
     return;
   }
   res.json({ job: rowToPushJob(row) });
+});
+
+pushRouter.post('/posts/quick-log', (req, res) => {
+  const title = String(req.body?.title || '').trim();
+  const content = String(req.body?.content || '').trim();
+  const shareUrl = String(req.body?.shareUrl || '').trim();
+  const passcode = String(req.body?.passcode || '').trim();
+  const platformName = String(req.body?.platformName || '浏览器插件同步').trim();
+  const platformRaw = String(req.body?.platform || 'mp').trim();
+  const postUrl = String(req.body?.editorUrl || '').trim();
+  const validPlatforms: PushPlatform[] = ['pindao', 'mp', 'qq_group', 'weibo', 'baiduTieba'];
+  const mappedPlatform: PushPlatform = validPlatforms.includes(platformRaw as PushPlatform)
+    ? (platformRaw as PushPlatform)
+    : 'mp';
+
+  if (!title && !content) {
+    res.status(400).json({ error: '缺少发帖标题或正文' });
+    return;
+  }
+  const id = genId('prec');
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO push_records (
+      id, job_id, task_id, account_id, account_name, platform, target_board,
+      title, content_preview, share_url, passcode, post_url, mode, status,
+      error_message, check_status, check_message, last_checked_at, created_at
+    ) VALUES (?, 'ext_sync', '', 'browser_ext', ?, ?, ?, ?, ?, ?, ?, ?, 'real', 'success', '', 'unchecked', '', NULL, ?)
+  `).run(
+    id,
+    `浏览器插件 · ${platformName}`,
+    mappedPlatform,
+    platformName,
+    title || '无标题资源分享',
+    content.slice(0, 140),
+    shareUrl,
+    passcode,
+    postUrl,
+    now
+  );
+  res.status(201).json({
+    record: rowToPushRecord(db.prepare('SELECT * FROM push_records WHERE id = ?').get(id)),
+    message: `已记录分发到「${platformName}」`,
+  });
 });
 
 async function executeJobPendingTargets(jobId: string, maxSteps = 999): Promise<PushJob> {
@@ -1792,7 +1834,7 @@ pushRouter.post('/merge-groups/:id/push-queue', (req, res) => {
   });
 });
 
-// ── 7. Platform Accounts & Forum Check-in (/api/push/accounts) ───────────────
+// ── 7. Platform Accounts (/api/push/accounts) ────────────────────────────────
 pushRouter.get('/accounts', (req, res) => {
   const platform = String(req.query.platform || 'all').trim();
   const rows = db.prepare('SELECT * FROM push_accounts ORDER BY created_at ASC').all() as unknown as PushAccountRow[];
@@ -1808,15 +1850,14 @@ pushRouter.get('/accounts', (req, res) => {
       online: allAccounts.filter((a) => a.status === 'online').length,
       expired: allAccounts.filter((a) => a.status === 'expired').length,
       warning: allAccounts.filter((a) => a.status === 'warning' || a.status === 'offline').length,
-      xiuluoCount: allAccounts.filter((a) => a.platform === 'xiuluo').length,
     },
   });
 });
 
 pushRouter.post('/accounts', (req, res) => {
   const name = String(req.body?.name || '').trim();
-  const platform = String(req.body?.platform || 'xiuluo') as PushPlatform;
-  const validPlatforms: PushPlatform[] = ['xiuluo', 'pindao', 'mp', 'qq_group', 'weibo', 'baiduTieba'];
+  const platform = String(req.body?.platform || 'qq_group') as PushPlatform;
+  const validPlatforms: PushPlatform[] = ['pindao', 'mp', 'qq_group', 'weibo', 'baiduTieba'];
   if (!validPlatforms.includes(platform)) {
     res.status(400).json({ error: '不支持的分发平台类型' });
     return;
@@ -1933,67 +1974,6 @@ pushRouter.post(
       ok: check.ok,
       account: rowToPushAccount(getPushAccountRow(id)!),
       message: check.message,
-    });
-  })
-);
-
-pushRouter.post(
-  '/accounts/:id/checkin',
-  wrap(async (req, res) => {
-    const id = String(req.params.id);
-    const row = getPushAccountRow(id);
-    if (!row) throw new FriendlyError('找不到该论坛账号', 404);
-    const r = await checkinXiuluoAccount(row);
-    const now = new Date().toISOString();
-    if (r.ok) {
-      db.prepare(
-        "UPDATE push_accounts SET last_checkin_at = ?, checkin_streak = checkin_streak + 1, last_checkin_msg = ?, status = 'online', updated_at = ? WHERE id = ?"
-      ).run(now, r.message, now, id);
-    } else {
-      db.prepare('UPDATE push_accounts SET last_checkin_msg = ?, updated_at = ? WHERE id = ?').run(r.message, now, id);
-    }
-    res.json({
-      ok: r.ok,
-      points: r.points || 0,
-      account: rowToPushAccount(getPushAccountRow(id)!),
-      message: r.message,
-    });
-  })
-);
-
-pushRouter.post(
-  '/accounts/checkin-batch',
-  wrap(async (_req, res) => {
-    const forums = db
-      .prepare("SELECT * FROM push_accounts WHERE platform = 'xiuluo' ORDER BY created_at ASC")
-      .all() as unknown as PushAccountRow[];
-    const now = new Date().toISOString();
-    let successCount = 0;
-    let failedCount = 0;
-    const results: Array<{ accountId: string; name: string; ok: boolean; message: string }> = [];
-
-    for (const row of forums) {
-      const r = await checkinXiuluoAccount(row);
-      if (r.ok) {
-        successCount++;
-        db.prepare(
-          "UPDATE push_accounts SET last_checkin_at = ?, checkin_streak = checkin_streak + 1, last_checkin_msg = ?, status = 'online', updated_at = ? WHERE id = ?"
-        ).run(now, r.message, now, row.id);
-      } else {
-        failedCount++;
-        db.prepare('UPDATE push_accounts SET last_checkin_msg = ?, updated_at = ? WHERE id = ?').run(r.message, now, row.id);
-      }
-      results.push({ accountId: row.id, name: row.name, ok: r.ok, message: r.message });
-    }
-
-    const summary = `修罗论坛批量签到完成：成功 ${successCount} 个${failedCount > 0 ? `，失败 ${failedCount} 个` : ''}`;
-    writeSystemLog(failedCount === 0 ? 'success' : 'warn', 'push_checkin', summary);
-    res.json({
-      total: forums.length,
-      successCount,
-      failedCount,
-      results,
-      message: summary,
     });
   })
 );

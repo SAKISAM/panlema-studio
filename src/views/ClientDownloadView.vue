@@ -255,7 +255,7 @@ onMounted(async () => {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <div class="rounded-xl bg-[#EEF4FF] border border-[#BFDBFE] p-2.5 font-bold text-[#1254CC]">🔗 1 键复用夸克/百度登录态（免 F12 抄 Cookie）</div>
                 <div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-2.5 font-bold text-indigo-900">🔍 任意网页一键嗅探网盘链接与提取码</div>
-                <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 font-bold text-emerald-900">🚀 7 大创作平台自动开页填表（0 风控）</div>
+                <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 font-bold text-emerald-900">🚀 6 大主流创作平台自动开页填表（0 风控）</div>
                 <div class="rounded-xl bg-amber-50/70 border border-amber-200 p-2.5 font-bold text-amber-900">⚙️ 自由连本机桌面端或自建小主机后端</div>
               </div>
             </div>

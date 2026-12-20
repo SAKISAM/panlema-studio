@@ -1,6 +1,6 @@
 // 盘了嘛助手 (Panlema Assistant) MV3 Background Service Worker
 // Coordinates SidePanel opening, browser cookie sync (zero cookie leak),
-// 7-platform login status detection, page link sniffing, and multi-platform sync.
+// 6-platform login status detection, page link sniffing, and multi-platform sync.
 
 const DEFAULT_BACKEND_URL = 'http://127.0.0.1:3005';
 
@@ -59,15 +59,6 @@ const PLATFORMS = [
     loginUrl: 'https://creator.xiaohongshu.com/login',
     editorUrl: 'https://creator.xiaohongshu.com/publish/publish',
   },
-  {
-    id: 'xiuluo',
-    name: '修罗论坛',
-    icon: '🏛️',
-    cookieDomains: [],
-    authCookieNames: ['bbs_sid', 'bbs_token', 'PHPSESSID'],
-    loginUrl: 'http://127.0.0.1:3005/#/push/accounts',
-    editorUrl: 'http://127.0.0.1:3005/#/push/posts',
-  },
 ];
 
 async function initSidePanelBehavior() {
@@ -101,10 +92,9 @@ if (chrome.action && chrome.action.onClicked) {
 }
 
 async function getConfig() {
-  const stored = await chrome.storage.local.get(['backendUrl', 'xiuluoUrl']);
+  const stored = await chrome.storage.local.get(['backendUrl']);
   const backendUrl = String(stored.backendUrl || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
-  const xiuluoUrl = String(stored.xiuluoUrl || '').trim();
-  return { backendUrl, xiuluoUrl };
+  return { backendUrl };
 }
 
 async function collectCookiesForDomains(domains) {
@@ -180,28 +170,17 @@ async function handleSyncDriveCookie(provider) {
 }
 
 async function handleCheckPlatformLogins() {
-  const { xiuluoUrl } = await getConfig();
   const results = [];
 
   for (const p of PLATFORMS) {
-    let domains = p.cookieDomains;
-    let editorUrl = p.editorUrl;
-    let loginUrl = p.loginUrl;
-
-    if (p.id === 'xiuluo' && xiuluoUrl && /^https?:\/\//.test(xiuluoUrl)) {
-      const origin = new URL(xiuluoUrl).origin;
-      domains = [origin];
-      editorUrl = xiuluoUrl;
-      loginUrl = origin;
-    }
+    const domains = p.cookieDomains;
+    const editorUrl = p.editorUrl;
+    const loginUrl = p.loginUrl;
 
     let loggedIn = false;
     if (domains.length > 0) {
       const map = await collectCookiesForDomains(domains);
       loggedIn = p.authCookieNames.some((name) => map.has(name));
-    } else if (p.id === 'xiuluo') {
-      // Built-in local Panlema Studio Xiuluo workbench ready
-      loggedIn = true;
     }
 
     results.push({
@@ -304,7 +283,6 @@ function waitForTabComplete(tabId, timeoutMs = 15000) {
 }
 
 async function handleSyncToPlatforms(payload) {
-  const { xiuluoUrl } = await getConfig();
   const selectedIds = Array.isArray(payload?.platforms) ? payload.platforms : [];
   if (selectedIds.length === 0) {
     return { ok: false, message: '请先勾选至少 1 个目标创作平台' };
@@ -316,8 +294,7 @@ async function handleSyncToPlatforms(payload) {
     const meta = PLATFORMS.find((p) => p.id === pid);
     if (!meta) continue;
 
-    const targetUrl =
-      pid === 'xiuluo' && xiuluoUrl && /^https?:\/\//.test(xiuluoUrl) ? xiuluoUrl : meta.editorUrl;
+    const targetUrl = meta.editorUrl;
 
     try {
       const tab = await chrome.tabs.create({ url: targetUrl, active: i === 0 });

@@ -4,6 +4,7 @@ dist-server/
 extension/dist/
 release/
 data/
+promo-assets/
 *.db
 *.db-wal
 *.db-shm

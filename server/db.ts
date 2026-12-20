@@ -12,6 +12,12 @@ const dbPath = process.env.PANLEMA_DB_PATH
 
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
+export function getPromoAssetsDir(): string {
+  const dir = path.join(path.dirname(dbPath), 'promo-assets');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 export const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
@@ -113,19 +119,24 @@ export const DEFAULT_SETTINGS: AppSettings = {
     '👉 每日同步最新 4K 电影 / AI 效率工具 / 学习干货',
     '👉 遇到链接失效，随时私信“补链”秒发最新地址！',
   ].join('\n'),
+  promoInsertMode: 'text',
   promoTemplates: [
     {
       id: 'tpl_promo_default',
       name: '默认防失联说明（推荐）',
+      type: 'text',
       fileName: '防失联·免费领更多好资源.txt',
       content: '🎉 感谢保存本资源！\n\n📌 收藏更新页，每日同步最新 4K 电影 / AI 效率工具 / 学习干货。\n👉 链接失效请随时私信「补链」！',
+      isDefault: true,
       position: 'top',
     },
     {
       id: 'tpl_promo_course',
       name: '考研/学习资料引流卡',
+      type: 'text',
       fileName: '2027备考资料更新群说明.txt',
       content: '📚 本套资料持续更新真题与讲义。\n如遇缺少章节或链接失效，欢迎关注我们的资料库获取最新版本。',
+      isDefault: false,
       position: 'recursive',
     },
   ],
@@ -160,10 +171,30 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pansouApiUrl: '',
   pansouSources: [
     {
+      id: 'ps_exam_calendar',
+      name: '考试日历 · 考试资料源',
+      url: 'https://www.examcalenders.com/calendar',
+      enabled: true,
+      scene: 'exam',
+      description: '默认考试资料源（考研 / 考公 / 考证 / 教资 / 四六级）',
+      lastStatus: '默认考试资料源',
+    },
+    {
+      id: 'ps_kk_pioz',
+      name: 'KK小站 · 全网综合盘搜',
+      url: 'https://www.pioz.cn/',
+      enabled: true,
+      scene: 'general',
+      description: '默认综合资源源（影视 / 短剧 / 动漫 / 软件 / AI工具 / 其他）',
+      lastStatus: '默认综合资源源',
+    },
+    {
       id: 'ps_builtin',
       name: '内置精选聚合源',
       url: 'builtin://catalog',
       enabled: true,
+      scene: 'general',
+      description: '本地内置精选网盘资源库',
       lastStatus: '在线正常',
     },
   ],
@@ -465,7 +496,36 @@ export function initDatabase(): void {
 
   seedInitialDataIfNeeded();
   upgradeLegacyRenameRulesIfUnmodified();
+  upgradeDefaultPanSouSourcesIfNeeded();
   initPushDatabase();
+}
+
+function upgradeDefaultPanSouSourcesIfNeeded(): void {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'pansouSources'").get() as
+    | { value: string }
+    | undefined;
+  if (!row) return;
+  try {
+    const parsed = JSON.parse(row.value);
+    if (!Array.isArray(parsed)) return;
+    let changed = false;
+    const hasExam = parsed.some((s: any) => String(s?.url || '').includes('examcalenders.com'));
+    const hasPioz = parsed.some((s: any) => String(s?.url || '').includes('pioz.cn'));
+    const next = [...parsed];
+    if (!hasPioz) {
+      next.unshift(DEFAULT_SETTINGS.pansouSources[1]);
+      changed = true;
+    }
+    if (!hasExam) {
+      next.unshift(DEFAULT_SETTINGS.pansouSources[0]);
+      changed = true;
+    }
+    if (changed) {
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'pansouSources'").run(JSON.stringify(next));
+    }
+  } catch {
+    // ignore malformed settings
+  }
 }
 
 function upgradeLegacyRenameRulesIfUnmodified(): void {

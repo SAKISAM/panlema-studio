@@ -329,6 +329,16 @@ export function initPushDatabase(): void {
   `);
 
   seedPushDataIfNeeded();
+  cleanupLegacyForumRemnants();
+}
+
+function cleanupLegacyForumRemnants(): void {
+  try {
+    db.prepare("DELETE FROM push_accounts WHERE platform NOT IN ('pindao','mp','qq_group','weibo','baiduTieba')").run();
+    db.prepare("DELETE FROM push_records WHERE platform NOT IN ('pindao','mp','qq_group','weibo','baiduTieba')").run();
+  } catch {
+    // non-fatal
+  }
 }
 
 function countTable(table: string): number {
@@ -344,7 +354,7 @@ function seedPushDataIfNeeded(): void {
     insertSetting.run(`push_${k}`, JSON.stringify(v));
   }
 
-  // 1. Seed 6 platform accounts (sandbox demo accounts so user can test immediately, plus 1 expired alert demo)
+  // 1. Seed platform accounts (sandbox demo accounts so user can test immediately)
   if (countTable('push_accounts') === 0) {
     const ins = db.prepare(`
       INSERT INTO push_accounts (
@@ -354,47 +364,7 @@ function seedPushDataIfNeeded(): void {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const nextMonth = new Date(Date.now() + 25 * 86400_000).toISOString();
-    const expiredDate = new Date(Date.now() - 2 * 86400_000).toISOString();
-    const yesterday = new Date(Date.now() - 86400_000).toISOString();
 
-    ins.run(
-      'pacc_xiuluo_1',
-      '修罗影视资源论坛 · 主力号',
-      'xiuluo',
-      'sandbox',
-      'online',
-      '演练演示账号就绪（填写真实站点与 Cookie 即可实发）',
-      '资源侠_VIP',
-      'fid=2 (4K高清影视区)',
-      'https://bbs.demo-xiuluo.local',
-      JSON.stringify({ siteUrl: 'https://bbs.demo-xiuluo.local', fid: '2', forumName: '4K高清影视区', cookie: 'demo_bbs_sid=sample' }),
-      nextMonth,
-      yesterday,
-      6,
-      '昨日已签到，连续签到 6 天 (+10 积分)',
-      now,
-      now,
-      now
-    );
-    ins.run(
-      'pacc_xiuluo_2',
-      '修罗学习资料论坛 · 考研号',
-      'xiuluo',
-      'sandbox',
-      'expired',
-      '演示过期告警：Cookie 已过期，请重新填写或一键测活刷新',
-      '上岸小助手',
-      'fid=5 (考研公考资料区)',
-      'https://study.demo-xiuluo.local',
-      JSON.stringify({ siteUrl: 'https://study.demo-xiuluo.local', fid: '5', forumName: '考研公考资料区', cookie: '' }),
-      expiredDate,
-      null,
-      0,
-      '尚未签到',
-      now,
-      now,
-      now
-    );
     ins.run(
       'pacc_pindao_1',
       'QQ频道 · 4K影迷放映厅Bot',
@@ -499,16 +469,16 @@ function seedPushDataIfNeeded(): void {
     );
     ins.run(
       'ppreset_all_6',
-      '全平台 6 渠道满发矩阵',
-      '一次勾选修罗论坛 + QQ频道 + 公众号 + QQ群 + 微博 + 贴吧全部在线账号',
-      JSON.stringify(['pacc_xiuluo_1', 'pacc_pindao_1', 'pacc_mp_1', 'pacc_qqgroup_1', 'pacc_weibo_1', 'pacc_tieba_1']),
+      '全平台满发矩阵',
+      '一次勾选 QQ频道 + 公众号 + QQ群 + 微博 + 贴吧全部在线账号',
+      JSON.stringify(['pacc_pindao_1', 'pacc_mp_1', 'pacc_qqgroup_1', 'pacc_weibo_1', 'pacc_tieba_1']),
       now
     );
     ins.run(
       'ppreset_fast_community',
-      '社群极速分发组（论坛+频道+QQ群）',
+      '社群极速分发组（频道+QQ群）',
       '适合高频更新剧集与日更学习资料，30 秒铺满私域社群',
-      JSON.stringify(['pacc_xiuluo_1', 'pacc_pindao_1', 'pacc_qqgroup_1']),
+      JSON.stringify(['pacc_pindao_1', 'pacc_qqgroup_1']),
       now
     );
   }
@@ -715,7 +685,7 @@ function seedPushDataIfNeeded(): void {
       '每 2 小时按分类轮发 1 条',
       'round_robin',
       2,
-      JSON.stringify(['pacc_xiuluo_1', 'pacc_pindao_1', 'pacc_weibo_1']),
+      JSON.stringify(['pacc_pindao_1', 'pacc_weibo_1']),
       'psnip_2',
       'dry_run',
       10,
@@ -751,7 +721,7 @@ function seedPushDataIfNeeded(): void {
         status, round_no, post_url, error_message, posted_at, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insPool.run('ppool_1', 'ptask_1', 'pres_1', '【4K蓝光】沙丘2 + 星际穿越 IMAX 重制合集', 'https://pan.quark.cn/s/studio4k88a1', '8866', 'quark', '4K电影', 'posted', 1, 'https://push-demo.local/xiuluo/thread-1024.htm', '', now, now);
+    insPool.run('ppool_1', 'ptask_1', 'pres_1', '【4K蓝光】沙丘2 + 星际穿越 IMAX 重制合集', 'https://pan.quark.cn/s/studio4k88a1', '8866', 'quark', '4K电影', 'posted', 1, 'https://push-demo.local/weibo/post-1024', '', now, now);
     insPool.run('ppool_2', 'ptask_1', 'pres_4', '2026 全栈 AI 工具箱 + ComfyUI 商业工作流整合包', 'https://pan.quark.cn/s/catAI2026kit', 'ai88', 'quark', '4K电影', 'pending', 0, '', '', null, now);
     insPool.run('ppool_3', 'ptask_2', 'pres_2', '2027 考研政治英语数学全阶段讲义+真题纯净版', 'https://pan.quark.cn/s/studioky2027', '2027', 'quark', '考研资料', 'pending', 0, '', '', null, now);
   }
@@ -814,20 +784,16 @@ function seedPushDataIfNeeded(): void {
       status: 'success' | 'failed';
       err?: string;
     }> = [
-      { daysAgo: 0, platform: 'xiuluo', accId: 'pacc_xiuluo_1', accName: '修罗影视资源论坛 · 主力号', board: 'fid=2', title: '【4K蓝光】沙丘2 + 星际穿越 IMAX 重制合集', status: 'success' },
       { daysAgo: 0, platform: 'pindao', accId: 'pacc_pindao_1', accName: 'QQ频道 · 4K影迷放映厅Bot', board: 'channel_4k_8821', title: '2026 全栈 AI 工具箱 + ComfyUI 商业工作流', status: 'success' },
       { daysAgo: 0, platform: 'mp', accId: 'pacc_mp_1', accName: '微信公众号 · 每日效率与好片', board: '官方草稿箱', title: '周末 4K 科幻影迷必看合集（2部打包）', status: 'success' },
       { daysAgo: 0, platform: 'qq_group', accId: 'pacc_qqgroup_1', accName: 'QQ群引擎 · OneBot/NapCat 本机', board: '88661001', title: '2027 考研核心资料大礼包', status: 'success' },
       { daysAgo: 1, platform: 'weibo', accId: 'pacc_weibo_1', accName: '微博 · 网盘好物情报官', board: '#夸克网盘资源分享#', title: '2026 设计师精选字体与模板包', status: 'success' },
       { daysAgo: 1, platform: 'baiduTieba', accId: 'pacc_tieba_1', accName: '百度贴吧 · 4K影视资源吧', board: '4K电影资源吧', title: '诺兰经典科幻三部曲 4K IMAX 重制', status: 'success' },
-      { daysAgo: 1, platform: 'xiuluo', accId: 'pacc_xiuluo_2', accName: '修罗学习资料论坛 · 考研号', board: 'fid=5', title: '2027 考研政治真题精讲', status: 'failed', err: '站点 Cookie 已失效，请重新登录更新凭证' },
-      { daysAgo: 2, platform: 'xiuluo', accId: 'pacc_xiuluo_1', accName: '修罗影视资源论坛 · 主力号', board: 'fid=2', title: 'BBC 地球脉动 4K 自然纪录片合集', status: 'success' },
       { daysAgo: 2, platform: 'pindao', accId: 'pacc_pindao_1', accName: 'QQ频道 · 4K影迷放映厅Bot', board: 'channel_4k_8821', title: 'BBC 地球脉动 4K 自然纪录片合集', status: 'success' },
       { daysAgo: 3, platform: 'qq_group', accId: 'pacc_qqgroup_1', accName: 'QQ群引擎 · OneBot/NapCat 本机', board: '88661002', title: 'ComfyUI 零基础整合包 + 50套工作流', status: 'success' },
       { daysAgo: 4, platform: 'mp', accId: 'pacc_mp_1', accName: '微信公众号 · 每日效率与好片', board: '官方草稿箱', title: 'ChatGPT / DeepSeek 职场提效提示词宝典', status: 'success' },
       { daysAgo: 5, platform: 'weibo', accId: 'pacc_weibo_1', accName: '微博 · 网盘好物情报官', board: '#夸克网盘资源分享#', title: '奥斯卡高分治愈电影 Top 30 精选', status: 'success' },
       { daysAgo: 6, platform: 'baiduTieba', accId: 'pacc_tieba_1', accName: '百度贴吧 · 4K影视资源吧', board: '4K电影资源吧', title: '三体新编 4K 杜比视界连载 E06', status: 'success' },
-      { daysAgo: 8, platform: 'xiuluo', accId: 'pacc_xiuluo_1', accName: '修罗影视资源论坛 · 主力号', board: 'fid=2', title: '独立开发者全栈实战课程合集', status: 'success' },
       { daysAgo: 10, platform: 'pindao', accId: 'pacc_pindao_1', accName: 'QQ频道 · 4K影迷放映厅Bot', board: 'channel_4k_8821', title: '2026 商用免费中英文字体精选包', status: 'success' },
     ];
 

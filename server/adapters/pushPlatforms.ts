@@ -57,14 +57,6 @@ export async function verifyPlatformAccount(row: PushAccountRow): Promise<Platfo
   const creds = parseCreds(row);
 
   if (row.mode === 'sandbox') {
-    if (row.status === 'expired' && !creds.cookie && row.platform === 'xiuluo') {
-      return {
-        ok: true,
-        status: 'online',
-        nickname: row.nickname || '演练演示账号',
-        message: '体验演练模式测活通过！账号已恢复在线状态（如需真实发帖，请编辑账号填入真实凭证并切换真实模式）',
-      };
-    }
     return {
       ok: true,
       status: 'online',
@@ -74,47 +66,6 @@ export async function verifyPlatformAccount(row: PushAccountRow): Promise<Platfo
   }
 
   switch (row.platform) {
-    case 'xiuluo': {
-      const siteUrl = normalizeUrl(creds.siteUrl || row.site_url);
-      const cookie = String(creds.cookie || '').trim();
-      if (!siteUrl || !cookie) {
-        return { ok: false, status: 'expired', message: '请先填写修罗论坛站点 URL 和登录 Cookie' };
-      }
-      try {
-        const res = await fetchWithTimeout(`${siteUrl}/?my.htm`, {
-          headers: {
-            Cookie: cookie,
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) PanlemaStudio/1.0',
-          },
-          redirect: 'manual',
-        });
-        const html = await res.text().catch(() => '');
-        const loggedOut =
-          res.status === 302 ||
-          /user-login\.htm|请先登录|立即登录/i.test(html);
-        if (res.ok && !loggedOut) {
-          const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
-          return {
-            ok: true,
-            status: 'online',
-            nickname: row.nickname || titleMatch?.[1]?.trim() || '修罗坛友',
-            message: `修罗论坛 HTTP 测活成功（${siteUrl} · 登录态有效）`,
-          };
-        }
-        return {
-          ok: false,
-          status: 'expired',
-          message: `修罗论坛返回未登录状态（HTTP ${res.status}），Cookie 可能已失效，请重新登录站点并复制 Cookie`,
-        };
-      } catch (err: any) {
-        return {
-          ok: false,
-          status: 'offline',
-          message: `无法连接修罗论坛站点 ${siteUrl}（${err?.name === 'AbortError' ? '连接超时' : '网络不可达'}）`,
-        };
-      }
-    }
-
     case 'pindao': {
       const appId = String(creds.appId || '').trim();
       const token = String(creds.token || '').trim();
@@ -235,51 +186,7 @@ export async function verifyPlatformAccount(row: PushAccountRow): Promise<Platfo
   }
 }
 
-// ── 2. Xiuluo Forum Daily Check-in ───────────────────────────────────────────
-export async function checkinXiuluoAccount(row: PushAccountRow): Promise<PlatformCheckinResult> {
-  if (row.platform !== 'xiuluo') {
-    return { ok: false, message: '仅修罗型论坛账号支持每日签到领积分功能' };
-  }
-  const creds = parseCreds(row);
-  if (row.mode === 'sandbox') {
-    const pts = 5 + (crypto.randomBytes(1)[0] % 12);
-    return {
-      ok: true,
-      points: pts,
-      message: `签到成功！获得 +${pts} 论坛积分（演练模式），连续签到天数已 +1`,
-    };
-  }
-
-  const siteUrl = normalizeUrl(creds.siteUrl || row.site_url);
-  const cookie = String(creds.cookie || '').trim();
-  if (!siteUrl || !cookie) {
-    return { ok: false, message: '缺少站点 URL 或 Cookie，无法执行真实签到' };
-  }
-
-  try {
-    const res = await fetchWithTimeout(`${siteUrl}/?sg_sign.htm`, {
-      method: 'POST',
-      headers: {
-        Cookie: cookie,
-        'X-Requested-With': 'XMLHttpRequest',
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      },
-      body: 'sign=1',
-    });
-    const text = await res.text().catch(() => '');
-    if (res.ok && /成功|已签到|积分|code":\s*"?0/i.test(text)) {
-      return { ok: true, points: 10, message: `真实站点签到完成（${siteUrl}）` };
-    }
-    return {
-      ok: false,
-      message: `签到请求已发送，但站点返回异常（HTTP ${res.status}），请确认站点安装了 sg_sign 插件且 Cookie 未过期`,
-    };
-  } catch {
-    return { ok: false, message: `连接修罗站点 ${siteUrl} 失败，请检查网络或切换演练模式` };
-  }
-}
-
-// ── 3. Publish Post Across All 6 Platforms ───────────────────────────────────
+// ── 2. Publish Post Across Supported Platforms ───────────────────────────────
 export async function publishToPlatform(params: {
   account: PushAccountRow;
   title: string;
@@ -295,7 +202,6 @@ export async function publishToPlatform(params: {
   if (mode === 'dry_run' || account.mode === 'sandbox') {
     const slug = crypto.randomBytes(4).toString('hex');
     const urlMap: Record<PushPlatform, string> = {
-      xiuluo: `https://push-demo.local/xiuluo/thread-${slug}.htm`,
       pindao: `https://push-demo.local/pindao/channels/${encodeURIComponent(board)}/msg-${slug}`,
       mp: `https://push-demo.local/mp/draft/media_${slug}`,
       qq_group: `https://push-demo.local/qq-group/${encodeURIComponent(board)}/msg-${slug}`,
@@ -313,46 +219,6 @@ export async function publishToPlatform(params: {
 
   // Real sending mode for real accounts
   switch (account.platform) {
-    case 'xiuluo': {
-      const siteUrl = normalizeUrl(creds.siteUrl || account.site_url);
-      const cookie = String(creds.cookie || '').trim();
-      const fid = String(params.targetBoard || creds.fid || '1').replace(/[^0-9]/g, '') || '1';
-      if (!siteUrl || !cookie) {
-        return { ok: false, postUrl: '', targetBoard: board, message: '修罗论坛缺少站点 URL 或 Cookie' };
-      }
-      try {
-        const body = new URLSearchParams({
-          fid,
-          subject: title,
-          message: content,
-          doctype: '1',
-        });
-        const res = await fetchWithTimeout(`${siteUrl}/?thread-create-${fid}.htm`, {
-          method: 'POST',
-          headers: {
-            Cookie: cookie,
-            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          body: body.toString(),
-        });
-        const text = await res.text().catch(() => '');
-        const tidMatch = text.match(/thread-(\d+)\.htm/i);
-        if (res.ok && (tidMatch || /发表成功|发帖成功|code":\s*"?0/i.test(text))) {
-          const postUrl = tidMatch ? `${siteUrl}/?thread-${tidMatch[1]}.htm` : `${siteUrl}/?forum-${fid}.htm`;
-          return { ok: true, postUrl, targetBoard: `fid=${fid}`, message: '修罗论坛真实发帖成功' };
-        }
-        return {
-          ok: false,
-          postUrl: '',
-          targetBoard: `fid=${fid}`,
-          message: `修罗论坛发帖未通过（HTTP ${res.status}），请检查板块权限、每日积分或 Cookie 状态`,
-        };
-      } catch {
-        return { ok: false, postUrl: '', targetBoard: `fid=${fid}`, message: `无法连接修罗论坛站点 ${siteUrl}` };
-      }
-    }
-
     case 'pindao': {
       const appId = String(creds.appId || '').trim();
       const token = String(creds.token || '').trim();

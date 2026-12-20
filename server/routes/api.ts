@@ -29,6 +29,7 @@ import {
   getQrLoginStatus,
 } from '../services/qrLogin.js';
 import { rowToSyncTask, runSyncTaskOnce } from '../services/syncEngine.js';
+import { resolvePromoItemsToInsert } from '../services/promoAssets.js';
 import { filesExtraRouter } from './filesExtra.js';
 import { transferExtraRouter } from './transferExtra.js';
 import { toolsRouter } from './toolsRoutes.js';
@@ -430,42 +431,54 @@ apiRouter.post(
     const parentId = String(req.body?.parentId || 'root');
     const dirPath = String(req.body?.path || '/');
     const settings = getSettings();
-    const fileName = String(req.body?.fileName || settings.promoFileName).trim();
-    const content = String(req.body?.content || settings.promoFileContent);
+    const explicitFileName = String(req.body?.fileName || '').trim();
+    const explicitContent = req.body?.content !== undefined ? String(req.body.content) : undefined;
+    const explicitMode = req.body?.mode as 'text' | 'image' | 'both' | undefined;
 
-    if (!fileName) {
-      throw new FriendlyError('请先在设置里填好推广文件名', 400);
+    const promoItems = resolvePromoItemsToInsert(settings, {
+      mode: explicitMode || (explicitFileName ? 'text' : settings.promoInsertMode),
+      fileName: explicitFileName || undefined,
+      content: explicitContent,
+      imageAssets: Array.isArray(req.body?.imageAssets) ? req.body.imageAssets : undefined,
+    });
+
+    if (promoItems.length === 0) {
+      throw new FriendlyError('请先在设置或广告植入页配置推广文本或上传推广图片', 400);
     }
 
-    let created: DriveFileItem;
-    if (account.mode === 'sandbox') {
-      created = sandbox.createSandboxFile({
-        accountId: account.id,
-        parentId,
-        parentPath: dirPath,
-        name: fileName,
-        sizeBytes: Buffer.byteLength(content, 'utf8'),
-        mimeType: 'text/plain',
-        content,
-      });
-    } else if (account.drive_type === 'quark') {
-      created = await quarkAdapter.uploadSmallFile(
-        account.cookie,
-        account.id,
-        parentId,
-        dirPath,
-        fileName,
-        content || '感谢保存本资源！',
-        'text/plain'
-      );
-    } else {
-      throw new FriendlyError(
-        `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传文本推广文件，请使用夸克真实账号或在网盘客户端手动上传推广模板`,
-        400
-      );
+    const createdFiles: DriveFileItem[] = [];
+    for (const promo of promoItems) {
+      if (account.mode === 'sandbox') {
+        const created = sandbox.createSandboxFile({
+          accountId: account.id,
+          parentId,
+          parentPath: dirPath,
+          name: promo.fileName,
+          sizeBytes: Math.max(1, promo.buffer.length),
+          mimeType: promo.mimeType,
+          content: promo.textContent,
+        });
+        createdFiles.push(created);
+      } else if (account.drive_type === 'quark') {
+        const uploaded = await quarkAdapter.uploadBuffer(
+          account.cookie,
+          parentId,
+          promo.fileName,
+          promo.buffer,
+          promo.mimeType,
+          { accountId: account.id, parentPath: dirPath }
+        );
+        createdFiles.push(uploaded);
+      } else {
+        throw new FriendlyError(
+          `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传推广文件，请使用夸克真实账号或在网盘客户端手动上传推广模板`,
+          400
+        );
+      }
     }
 
-    const summary = `已把你的推广文件「${created.name}」真实放入 ${dirPath}`;
+    const names = createdFiles.map((f) => f.name).join(' + ');
+    const summary = `已把你的推广素材「${names}」真实放入 ${dirPath}`;
     saveTaskRecord({
       type: 'ad_insert',
       title: `植入我的推广文件：${account.name}`,
@@ -479,10 +492,10 @@ apiRouter.post(
           timestamp: new Date().toISOString(),
         },
       ],
-      stats: { fileName: created.name, path: created.path },
+      stats: { fileName: names, path: createdFiles[0].path, count: createdFiles.length },
     });
 
-    res.json({ file: created, message: summary });
+    res.json({ file: createdFiles[0], files: createdFiles, message: summary });
   })
 );
 
@@ -1064,12 +1077,88 @@ apiRouter.delete('/sync-tasks/:id', (req, res) => {
 });
 
 // ── 5. Resource Search, Task Center & Simple Settings ────────────────────────
+const EXAM_CATEGORIES = new Set(['考试资料', '考研资料', '考公', '考证', '考研/考公/考证']);
+
+async function fetchPiozLiveResults(keyword: string): Promise<{
+  items: Array<{
+    id: string;
+    title: string;
+    category: string;
+    driveType: DriveType;
+    shareUrl: string;
+    passcode: string;
+    sizeLabel: string;
+    hotScore: number;
+    tags: string[];
+    description: string;
+    updatedAt: string;
+  }>;
+  note: string;
+}> {
+  if (!keyword) return { items: [], note: '' };
+  const candidates = [
+    `https://www.pioz.cn/?s=${encodeURIComponent(keyword)}`,
+    `https://www.pioz.cn/search?q=${encodeURIComponent(keyword)}`,
+  ];
+  for (const url of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const html = await res.text();
+      const parsedLinks = parseLinksFromText(html);
+      if (parsedLinks.length > 0) {
+        return {
+          items: parsedLinks.slice(0, 8).map((p, i) => ({
+            id: genId(`pioz_${i}`),
+            title: p.label && p.label.length > 3 ? p.label : `${keyword} · KK小站实时结果 #${i + 1}`,
+            category: 'KK小站实时',
+            driveType: p.driveType,
+            shareUrl: p.url,
+            passcode: p.passcode,
+            sizeLabel: '实时抓链',
+            hotScore: 98 - i,
+            tags: ['KK小站', '实时结果'],
+            description: '来自 KK小站 (pioz.cn) 实时检索解析的公开网盘链接',
+            updatedAt: new Date().toISOString(),
+          })),
+          note: `已从 KK小站 (pioz.cn) 实时解析到 ${Math.min(8, parsedLinks.length)} 条公开网盘链接`,
+        };
+      }
+    } catch {
+      // Gracefully degrade below without ever throwing 500
+    }
+  }
+  return {
+    items: [],
+    note: `KK小站 (pioz.cn) 实时页需浏览器访问或动态渲染，已为你匹配本地精选库并生成直达搜索入口`,
+  };
+}
+
 apiRouter.get(
   '/search',
   wrap(async (req, res) => {
-    const q = String(req.query.q || '').trim().toLowerCase();
+    const rawQ = String(req.query.q || '').trim();
+    const q = rawQ.toLowerCase();
     const category = String(req.query.category || '').trim();
     const drive = String(req.query.drive || '').trim();
+    const sceneParam = String(req.query.scene || '').trim();
+
+    const isExamScene =
+      sceneParam === 'exam' ||
+      EXAM_CATEGORIES.has(category) ||
+      (/考研|考公|考证|教资|四六级|公务员|软考|法考|一建|二建|注会|cpa|考试/i.test(rawQ) &&
+        sceneParam !== 'general');
 
     const rows = db
       .prepare('SELECT * FROM resource_catalog ORDER BY hot_score DESC')
@@ -1090,7 +1179,17 @@ apiRouter.get(
     }));
 
     if (category && category !== '全部') {
-      items = items.filter((it) => it.category === category);
+      if (category === '考试资料') {
+        items = items.filter(
+          (it) =>
+            EXAM_CATEGORIES.has(it.category) ||
+            /考研|考公|考证|真题|讲义|408/i.test(it.title + it.description)
+        );
+      } else if (category === '影视/短剧') {
+        items = items.filter((it) => ['4K电影', '热门剧集', '纪录片'].includes(it.category));
+      } else {
+        items = items.filter((it) => it.category === category);
+      }
     }
     if (drive && drive !== 'all') {
       items = items.filter((it) => it.driveType === drive);
@@ -1105,9 +1204,37 @@ apiRouter.get(
       );
     }
 
-    // Optional external Pansou API integration if user configured it in Advanced Settings
     const settings = getSettings();
+    const configuredSources = Array.isArray(settings.pansouSources) ? settings.pansouSources : [];
+    const examSource = configuredSources.find((s) => s.url.includes('examcalenders.com')) || {
+      id: 'ps_exam_calendar',
+      name: '考试日历 · 考试资料源',
+      url: 'https://www.examcalenders.com/calendar',
+      enabled: true,
+      scene: 'exam' as const,
+      description: '默认考试资料源（考研 / 考公 / 考证 / 教资 / 四六级）',
+    };
+    const generalSource = configuredSources.find((s) => s.url.includes('pioz.cn')) || {
+      id: 'ps_kk_pioz',
+      name: 'KK小站 · 全网综合盘搜',
+      url: 'https://www.pioz.cn/',
+      enabled: true,
+      scene: 'general' as const,
+      description: '默认综合资源源（影视 / 短剧 / 动漫 / 软件 / AI工具 / 其他）',
+    };
+
     let externalNote = '';
+
+    // Live attempt on pioz.cn when searching general resources with a keyword
+    if (rawQ && !isExamScene && generalSource.enabled) {
+      const livePioz = await fetchPiozLiveResults(rawQ);
+      if (livePioz.items.length > 0) {
+        items.unshift(...livePioz.items);
+      }
+      externalNote = livePioz.note;
+    }
+
+    // Optional external Pansou API integration if user configured it in Advanced Settings
     if (q && settings.pansouApiUrl && settings.pansouApiUrl.startsWith('http')) {
       try {
         const controller = new AbortController();
@@ -1145,12 +1272,64 @@ apiRouter.get(
           }
         }
       } catch {
-        externalNote = '自定义盘搜接口暂时无响应，已自动展示内置精选资源库';
+        externalNote = externalNote || '自定义盘搜接口暂时无响应，已自动展示内置精选资源库';
       }
     }
 
-    const categories = ['全部', 'AI工具', '4K电影', '考研资料', '设计素材', '纪录片', '编程课程', '办公效率', '剪辑素材'];
-    res.json({ items, total: items.length, categories, externalNote });
+    const piozDirectUrl = rawQ
+      ? `https://www.pioz.cn/?s=${encodeURIComponent(rawQ)}`
+      : 'https://www.pioz.cn/';
+    const activeScene: 'exam' | 'general' = isExamScene ? 'exam' : 'general';
+    const recommendedSource = isExamScene
+      ? {
+          id: examSource.id,
+          name: examSource.name,
+          url: examSource.url,
+          directSearchUrl: examSource.url,
+          scene: 'exam' as const,
+          badge: '默认考试资料源',
+        }
+      : {
+          id: generalSource.id,
+          name: generalSource.name,
+          url: generalSource.url,
+          directSearchUrl: piozDirectUrl,
+          scene: 'general' as const,
+          badge: '默认综合资源源',
+        };
+
+    const categories = [
+      '全部',
+      '考试资料',
+      '影视/短剧',
+      'AI工具',
+      '4K电影',
+      '考研资料',
+      '设计素材',
+      '纪录片',
+      '编程课程',
+      '办公效率',
+      '剪辑素材',
+    ];
+    res.json({
+      items,
+      total: items.length,
+      categories,
+      externalNote,
+      activeScene,
+      recommendedSource,
+      defaultSources: {
+        exam: {
+          name: examSource.name,
+          url: examSource.url,
+        },
+        general: {
+          name: generalSource.name,
+          url: generalSource.url,
+          directSearchUrl: piozDirectUrl,
+        },
+      },
+    });
   })
 );
 

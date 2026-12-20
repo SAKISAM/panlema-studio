@@ -563,24 +563,27 @@ export async function transferShare(
   };
 }
 
-export async function uploadSmallFile(
+const MAX_UPLOAD_BUFFER_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export async function uploadBuffer(
   cookie: string,
-  accountId: string,
-  pdirFid: string,
-  parentPath: string,
+  parentFid: string,
   fileName: string,
-  content: string | Buffer,
-  mimeType = 'text/plain'
+  buffer: Buffer,
+  mimeType = 'application/octet-stream',
+  opts: { accountId?: string; parentPath?: string } = {}
 ): Promise<DriveFileItem> {
-  const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (buf.length === 0) {
     throw new FriendlyError('上传文件内容不能为空', 400);
   }
-  if (buf.length > 4 * 1024 * 1024) {
-    throw new FriendlyError('浏览器直传单文件目前支持 4MB 以内的小文件，大文件请使用夸克官方客户端', 400);
+  if (buf.length > MAX_UPLOAD_BUFFER_BYTES) {
+    throw new FriendlyError('直传单文件最大支持 10 MB（如二维码/宣传海报图片），超大文件请使用夸克官方客户端', 400);
   }
 
-  const targetFid = pdirFid === 'root' || !pdirFid ? '0' : pdirFid;
+  const accountId = opts.accountId || '';
+  const parentPath = opts.parentPath || '/';
+  const targetFid = parentFid === 'root' || !parentFid ? '0' : parentFid;
   const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
   const md5 = crypto.createHash('md5').update(buf).digest('hex');
   const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
@@ -605,13 +608,17 @@ export async function uploadSmallFile(
 
   if (preRes.data?.code !== 0 || !preRes.data?.data?.task_id) {
     throw new FriendlyError(
-      mapQuarkError(preRes.data?.code, `上传「${fileName}」初始化失败`),
+      mapQuarkError(preRes.data?.code, `上传「${fileName}」初始化失败`, preRes.data?.message),
       400
     );
   }
 
   const preData = preRes.data.data;
   const taskId = String(preData.task_id);
+  const partSize = Math.max(
+    1024 * 1024,
+    Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
+  );
 
   // 2. Check rapid-upload via hash
   const hashRes = await fetchJson(`${QUARK_BASE}/file/update/hash?pr=ucpro&fr=pc`, {
@@ -624,41 +631,53 @@ export async function uploadSmallFile(
     throw new FriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
   }
 
-  // 3. If not rapid-uploaded, upload single part to Quark OSS + commit
+  // 3. If not rapid-uploaded, upload parts to Quark OSS + CompleteMultipartUpload with callback
   if (!hashRes.data?.data?.finish) {
     const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
     const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
-    const gmtDate = new Date().toUTCString();
-    const partNumber = 1;
-    const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
 
-    const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
-      method: 'POST',
-      headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
-    });
-    if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
-      throw new FriendlyError('获取夸克上传授权签名失败', 400);
-    }
+    let offset = 0;
+    let partNumber = 1;
+    while (offset < buf.length) {
+      const chunk = buf.subarray(offset, Math.min(buf.length, offset + partSize));
+      const gmtDate = new Date().toUTCString();
+      const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
 
-    const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
-    const putRes = await fetch(putUrl, {
-      method: 'PUT',
-      headers: {
-        Authorization: String(authRes.data.data.auth_key),
-        'Content-Type': mimeType,
-        'x-oss-date': gmtDate,
-        'x-oss-user-agent': OSS_UA,
-      },
-      body: new Uint8Array(buf),
-    });
-    const etag = putRes.headers.get('etag');
-    if (!putRes.ok || !etag) {
-      throw new FriendlyError(`上传「${fileName}」到夸克存储节点失败 (HTTP ${putRes.status})`, 502);
+      const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+        method: 'POST',
+        headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
+      });
+      if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
+        throw new FriendlyError(`获取夸克分片 #${partNumber} 上传授权签名失败`, 400);
+      }
+
+      const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+      const putRes = await fetch(putUrl, {
+        method: 'PUT',
+        headers: {
+          Authorization: String(authRes.data.data.auth_key),
+          'Content-Type': mimeType,
+          'x-oss-date': gmtDate,
+          'x-oss-user-agent': OSS_UA,
+        },
+        body: new Uint8Array(chunk),
+      });
+      const etag = putRes.headers.get('etag');
+      if (!putRes.ok || !etag) {
+        throw new FriendlyError(`上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`, 502);
+      }
+      uploadedParts.push({ partNumber, etag });
+      offset += chunk.length;
+      partNumber++;
     }
 
     // Complete multipart upload with callback
-    const xmlBody = `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>${etag}</ETag></Part></CompleteMultipartUpload>`;
+    const partsXml = uploadedParts
+      .map((p) => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${p.etag}</ETag></Part>`)
+      .join('');
+    const xmlBody = `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>${partsXml}</CompleteMultipartUpload>`;
     const md5Xml = crypto.createHash('md5').update(xmlBody).digest('base64');
     const callbackB64 = Buffer.from(JSON.stringify(callback)).toString('base64');
     const gmtDate2 = new Date().toUTCString();
@@ -715,6 +734,19 @@ export async function uploadSmallFile(
     mimeType: String(fin.format_type || mimeType),
     updatedAt: new Date().toISOString(),
   };
+}
+
+export async function uploadSmallFile(
+  cookie: string,
+  accountId: string,
+  pdirFid: string,
+  parentPath: string,
+  fileName: string,
+  content: string | Buffer,
+  mimeType = 'text/plain'
+): Promise<DriveFileItem> {
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+  return uploadBuffer(cookie, pdirFid, fileName, buf, mimeType, { accountId, parentPath });
 }
 
 export async function moveFiles(

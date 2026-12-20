@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { DriveType, PushAccount, PushDraftPayload, PushRunMode, ShareRecord } from '@shared/types';
+import type { DriveType, PushDraftPayload, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
-import { pushApi } from '@/api/pushClient';
 import { DRIVE_MAP } from '@/constants/drives';
-import { PUSH_PLATFORM_MAP } from '@/constants/pushPlatforms';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -23,9 +21,6 @@ import {
   Copy,
   Sparkles,
   RefreshCw,
-  Send,
-  Loader2,
-  CloudUpload,
   PlusSquare,
   RotateCcw,
 } from 'lucide-vue-next';
@@ -145,13 +140,6 @@ const step1DoneMap = ref<Record<ExpressPlatformId, boolean>>({
 });
 const lastLaunchHint = ref('');
 
-// Cloud direct-publish section (API-backed channels)
-const cloudAccounts = ref<PushAccount[]>([]);
-const selectedCloudIds = ref<string[]>([]);
-const cloudMode = ref<PushRunMode>('dry_run');
-const cloudPublishing = ref(false);
-const cloudResultMsg = ref('');
-
 const driveName = computed(() => DRIVE_MAP[driveType.value]?.name || '夸克网盘');
 const tagsList = computed(() =>
   tagsText.value
@@ -159,10 +147,6 @@ const tagsList = computed(() =>
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 4)
-);
-
-const cloudSupportedAccounts = computed(() =>
-  cloudAccounts.value.filter((a) => ['mp', 'pindao', 'qq_group', 'xiuluo'].includes(a.platform))
 );
 
 function getPlatformCopy(spec: ExpressPlatformSpec): string {
@@ -308,56 +292,16 @@ function handleStep2LaunchApp(spec: ExpressPlatformSpec) {
   }
 }
 
-function toggleCloudAccount(id: string) {
-  if (selectedCloudIds.value.includes(id)) {
-    selectedCloudIds.value = selectedCloudIds.value.filter((x) => x !== id);
-  } else {
-    selectedCloudIds.value.push(id);
-  }
-}
-
-async function handleCloudPublish() {
-  if (selectedCloudIds.value.length === 0) {
-    toast.error('请先勾选至少 1 个云端直发渠道账号');
-    return;
-  }
-  cloudPublishing.value = true;
-  cloudResultMsg.value = '';
-  try {
-    const content = `🔥【纯净无广告】${title.value}\n\n🔗 ${driveName.value}直达：${shareUrl.value}${passcode.value ? `\n🔑 提取码：${passcode.value}` : ''}\n\n💡 建议先转存到自己网盘，防止失效～`;
-    const res = await pushApi.publishPost({
-      title: title.value,
-      content,
-      shareUrl: shareUrl.value,
-      passcode: passcode.value,
-      driveType: driveType.value,
-      mode: cloudMode.value,
-      targets: selectedCloudIds.value.map((accountId) => ({ accountId })),
-      sourceType: 'manual',
-    });
-    cloudResultMsg.value = res.message;
-    toast.success(res.message);
-  } catch (err: any) {
-    toast.error(err.message);
-  } finally {
-    cloudPublishing.value = false;
-  }
-}
-
 async function loadInitialData() {
   const { hideDemoData, refreshWorkspaceMode } = useWorkspaceMode();
   try {
-    const [, sharesRes, pushAccRes] = await Promise.all([
+    const [, sharesRes] = await Promise.all([
       refreshWorkspaceMode(),
       api.getShares(),
-      pushApi.getAccounts(),
     ]);
     const filteredShares = hideDemoData.value
       ? sharesRes.shares.filter((s) => !s.isSandbox)
       : sharesRes.shares;
-    const filteredPushAccounts = hideDemoData.value
-      ? pushAccRes.accounts.filter((a) => a.mode === 'real')
-      : pushAccRes.accounts;
 
     recentShares.value = filteredShares.slice(0, 15);
     if (!props.incomingDraft && recentShares.value.length > 0) {
@@ -368,11 +312,6 @@ async function loadInitialData() {
       passcode.value = latestValid.passcode || '';
       driveType.value = latestValid.driveType;
     }
-    cloudAccounts.value = filteredPushAccounts;
-    selectedCloudIds.value = filteredPushAccounts
-      .filter((a) => ['mp', 'pindao', 'qq_group', 'xiuluo'].includes(a.platform) && a.status === 'online')
-      .slice(0, 3)
-      .map((a) => a.id);
   } catch {
     // non-fatal, fallback defaults already present
   } finally {
@@ -390,8 +329,8 @@ onMounted(() => {
   <div class="space-y-5 max-w-5xl mx-auto" data-testid="mobile-express-view">
     <PageGuideBanner
       page-key="push_mobile_express"
-      purpose="专为手机端打造的 2 步极速社媒分发台：自动生成高清无乱码推广配图 + 5 大平台高转化成品文案，10 秒 0 风控直达小红书/抖音/知乎/微博/微信发布！"
-      :steps="['顶部一键导入刚转链出的新链接（或直接修改标题/标签）', '点每个平台卡的「第 1 步：一键存图 + 复制成品文案」变绿打勾', '点「第 2 步：直达 App 发帖」跳转发布，或下方一键云端直发公众号/QQ群']"
+      purpose="专为手机端打造的 2 步极速社媒分发台：自动生成高清无乱码推广配图 + 5 大平台高转化成品文案，复制完直接跳转对应 App 去发，10 秒 0 风控！"
+      :steps="['顶部一键导入刚转链出的新链接（或直接修改标题/标签）', '点每个平台卡的「第 1 步：一键复制全部文案 + 存图」变绿打勾', '点「第 2 步：直达跳转对应 App 发帖」，切过去直接粘贴发布！']"
     />
 
     <!-- Top Hero Header -->
@@ -658,7 +597,7 @@ onMounted(() => {
             >
               <CheckCircle2 v-if="step1DoneMap[spec.id]" class="w-4 h-4 shrink-0" />
               <Copy v-else class="w-4 h-4 shrink-0" />
-              {{ step1DoneMap[spec.id] ? '✅ 已存图并复制文案' : '第 1 步：一键存图 + 复制文案' }}
+              {{ step1DoneMap[spec.id] ? '✅ 已复制文案并存图' : '第 1 步：复制全部文案 + 存图' }}
             </button>
 
             <button
@@ -668,88 +607,10 @@ onMounted(() => {
               @click="handleStep2LaunchApp(spec)"
             >
               <ExternalLink class="w-4 h-4 shrink-0 text-amber-300" />
-              第 2 步：直达 App 发帖
+              第 2 步：跳转 {{ spec.name }} 发帖
             </button>
           </div>
         </article>
-      </div>
-    </section>
-
-    <!-- Step C: Cloud Direct Publish for API-Supported Platforms -->
-    <section class="studio-card p-5 space-y-4 border-indigo-200" data-testid="express-cloud-publish">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 class="font-extrabold text-base sm:text-lg text-slate-900 flex items-center gap-2">
-            <CloudUpload class="w-5 h-5 text-indigo-600" />
-            ③ 有接口平台云端直发（手机点 1 下后台直接发）
-          </h2>
-          <p class="text-xs text-slate-500 mt-0.5">
-            微信公众号草稿箱 / QQ 频道 / QQ 群 / 修罗论坛均已打通官方或自建接口，勾选后一键后台直发！
-          </p>
-        </div>
-
-        <div class="flex items-center gap-1.5 bg-[#FAF9F6] border border-[#EAE6DF] rounded-xl p-1 shrink-0">
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition"
-            :class="cloudMode === 'dry_run' ? 'bg-blue-600 text-white' : 'text-slate-600'"
-            @click="cloudMode = 'dry_run'"
-          >
-            安全演练
-          </button>
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-lg text-xs font-extrabold transition"
-            :class="cloudMode === 'real' ? 'bg-rose-600 text-white' : 'text-slate-600'"
-            @click="cloudMode = 'real'"
-          >
-            实发直出
-          </button>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <button
-          v-for="acc in cloudSupportedAccounts"
-          :key="acc.id"
-          type="button"
-          class="text-left p-3 rounded-2xl border-2 transition"
-          :class="
-            selectedCloudIds.includes(acc.id)
-              ? 'border-indigo-500 bg-indigo-50/60'
-              : 'border-[#EAE6DF] bg-[#FAF9F6] opacity-80'
-          "
-          @click="toggleCloudAccount(acc.id)"
-        >
-          <div class="flex items-center justify-between gap-1">
-            <span class="text-xs font-extrabold text-slate-900 truncate">{{ acc.name }}</span>
-            <span
-              class="w-2.5 h-2.5 rounded-full shrink-0"
-              :class="acc.status === 'online' ? 'bg-emerald-500' : 'bg-amber-400'"
-            />
-          </div>
-          <div class="text-[11px] text-slate-500 mt-1">
-            {{ PUSH_PLATFORM_MAP[acc.platform]?.name || acc.platform }} · {{ acc.targetChannel || '默认频道' }}
-          </div>
-        </button>
-      </div>
-
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <button
-          type="button"
-          data-testid="express-cloud-publish-btn"
-          :disabled="cloudPublishing || selectedCloudIds.length === 0"
-          class="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-50 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20"
-          @click="handleCloudPublish"
-        >
-          <Loader2 v-if="cloudPublishing" class="w-4 h-4 animate-spin" />
-          <Send v-else class="w-4 h-4" />
-          {{ cloudPublishing ? '云端直发中...' : `☁️ 一键云端直发（已选 ${selectedCloudIds.length} 个渠道）` }}
-        </button>
-
-        <div v-if="cloudResultMsg" data-testid="express-cloud-result" class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl">
-          ✅ {{ cloudResultMsg }}
-        </div>
       </div>
     </section>
 

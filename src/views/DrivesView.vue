@@ -75,6 +75,7 @@ const previewInfo = ref<{
   accountName: string;
   previewType: string;
   previewText: string;
+  previewImageUrl?: string;
   sha1Mock: string;
 } | null>(null);
 
@@ -857,6 +858,15 @@ onMounted(() => {
 
           <div v-if="previewInfo.previewType === 'text'" class="rounded-2xl bg-slate-900 text-emerald-300 p-4 text-xs font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">
             {{ previewInfo.previewText }}
+          </div>
+          <div v-else-if="previewInfo.previewType === 'image' && previewInfo.previewImageUrl" class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 text-center space-y-2">
+            <img
+              :src="previewInfo.previewImageUrl"
+              :alt="previewInfo.file.name"
+              data-testid="file-preview-real-image"
+              class="max-h-72 mx-auto rounded-xl shadow-md object-contain bg-white"
+            />
+            <div class="text-xs font-bold text-emerald-700">✓ 推广图片在线预览（{{ previewInfo.file.name }}）</div>
           </div>
           <div v-else class="rounded-2xl bg-indigo-50/60 border border-indigo-200 p-6 text-center space-y-2">
             <Film v-if="previewInfo.previewType === 'video'" class="w-10 h-10 text-indigo-600 mx-auto" />

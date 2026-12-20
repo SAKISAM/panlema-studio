@@ -236,8 +236,76 @@ pushQqAndBulkRouter.patch('/qq-groups/:id', (req, res) => {
   }
   const enabled = req.body?.enabled !== undefined ? (req.body.enabled ? 1 : 0) : existing.enabled;
   const isValid = req.body?.isValid !== undefined ? (req.body.isValid ? 1 : 0) : existing.is_valid;
-  db.prepare('UPDATE push_qq_groups SET enabled = ?, is_valid = ? WHERE id = ?').run(enabled, isValid, id);
+  const groupName = req.body?.groupName ? String(req.body.groupName).trim() : existing.group_name;
+  db.prepare('UPDATE push_qq_groups SET enabled = ?, is_valid = ?, group_name = ? WHERE id = ?').run(
+    enabled,
+    isValid,
+    groupName,
+    id
+  );
   res.json({ group: rowToQqGroup(db.prepare('SELECT * FROM push_qq_groups WHERE id = ?').get(id)) });
+});
+
+// Zero-config manual QQ group memo (only groupName required!)
+pushQqAndBulkRouter.post('/qq-groups/manual', (req, res) => {
+  const groupName = String(req.body?.groupName || '').trim();
+  if (!groupName) {
+    res.status(400).json({ error: '请填写群名（例如：2026考研资料1群）' });
+    return;
+  }
+  const id = genId('pqqg');
+  const groupId = String(req.body?.groupId || '').trim() || `memo_${Date.now().toString(36)}`;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO push_qq_groups (
+      id, account_id, group_id, group_name, member_count, max_member_count,
+      is_valid, enabled, last_synced_at, created_at
+    ) VALUES (?, 'manual_memo', ?, ?, 0, 500, 1, 1, ?, ?)
+  `).run(id, groupId, groupName, now, now);
+
+  res.status(201).json({
+    group: rowToQqGroup(db.prepare('SELECT * FROM push_qq_groups WHERE id = ?').get(id)),
+    message: `已记住群「${groupName}」，直接勾选即可群发！`,
+  });
+});
+
+pushQqAndBulkRouter.delete('/qq-groups/:id', (req, res) => {
+  db.prepare('DELETE FROM push_qq_groups WHERE id = ?').run(String(req.params.id));
+  res.json({ ok: true, message: '已从群清单移除' });
+});
+
+// Simple manual check-in when user pastes & sends in QQ ("✓ 已发")
+pushQqAndBulkRouter.post('/qq-groups/checkin-send', (req, res) => {
+  const groupId = String(req.body?.groupId || '').trim() || 'manual';
+  const groupName = String(req.body?.groupName || '').trim();
+  const title = String(req.body?.title || 'QQ群资源分享').trim();
+  const messagePreview = String(req.body?.messagePreview || title).slice(0, 180);
+
+  if (!groupName) {
+    res.status(400).json({ error: '缺少群名称' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const logId = genId('pqqlog');
+  db.prepare(`
+    INSERT INTO push_qq_group_logs (
+      id, qq_task_id, group_id, group_name, title, message_preview, mode, status, detail, created_at
+    ) VALUES (?, 'manual_checkin', ?, ?, ?, ?, 'real', 'success', ?, ?)
+  `).run(logId, groupId, groupName, title, messagePreview, '人工极速复制粘贴发送并打卡完成', now);
+
+  const todayPrefix = now.slice(0, 10);
+  const todayCount = (
+    db
+      .prepare("SELECT COUNT(*) as cnt FROM push_qq_group_logs WHERE created_at LIKE ? AND status = 'success'")
+      .get(`${todayPrefix}%`) as { cnt: number }
+  ).cnt;
+
+  res.status(201).json({
+    log: rowToQqLog(db.prepare('SELECT * FROM push_qq_group_logs WHERE id = ?').get(logId)),
+    todayCount,
+    message: `✓ 已打卡「${groupName}」发送完成（今日累计已发 ${todayCount} 次）`,
+  });
 });
 
 // QQ Group Scheduled Tasks

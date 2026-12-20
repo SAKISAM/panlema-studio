@@ -12,12 +12,10 @@
     { id: 'baiduTieba', name: '百度贴吧', icon: '🏷️', loggedIn: true, statusText: '已就绪 · 可同步', editorUrl: 'https://tieba.baidu.com/', loginUrl: 'https://tieba.baidu.com/' },
     { id: 'bilibili', name: 'B站专栏', icon: '📺', loggedIn: false, statusText: '未登录 · 点去登录', editorUrl: 'https://member.bilibili.com/platform/upload/text/edit', loginUrl: 'https://passport.bilibili.com/login' },
     { id: 'xiaohongshu', name: '小红书创作', icon: '📕', loggedIn: true, statusText: '已就绪 · 可同步', editorUrl: 'https://creator.xiaohongshu.com/publish/publish', loginUrl: 'https://creator.xiaohongshu.com/login' },
-    { id: 'xiuluo', name: '修罗论坛', icon: '🏛️', loggedIn: true, statusText: '本地直连可用', editorUrl: 'http://127.0.0.1:3005/#/push/posts', loginUrl: 'http://127.0.0.1:3005/#/push/accounts' },
   ];
 
   const state = {
     backendUrl: DEFAULT_BACKEND_URL,
-    xiuluoUrl: '',
     accounts: [],
     platforms: [...FALLBACK_PLATFORMS],
     selectedPlatforms: new Set(['mp', 'zhihu', 'weibo', 'xiaohongshu']),
@@ -40,35 +38,28 @@
 
   async function loadConfig() {
     if (IS_EXTENSION && chrome.storage && chrome.storage.local) {
-      const stored = await chrome.storage.local.get(['backendUrl', 'xiuluoUrl']);
+      const stored = await chrome.storage.local.get(['backendUrl']);
       state.backendUrl = String(stored.backendUrl || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
-      state.xiuluoUrl = String(stored.xiuluoUrl || '').trim();
     } else {
       try {
         state.backendUrl = (localStorage.getItem('panlema_ext_backend') || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
-        state.xiuluoUrl = localStorage.getItem('panlema_ext_xiuluo') || '';
       } catch {
         // ignore in restricted file:// origins
       }
     }
     const bInput = $('backendUrlInput');
-    const xInput = $('xiuluoUrlInput');
     if (bInput) bInput.value = state.backendUrl;
-    if (xInput) xInput.value = state.xiuluoUrl;
   }
 
   async function saveConfig() {
     const bInput = $('backendUrlInput');
-    const xInput = $('xiuluoUrlInput');
     state.backendUrl = String(bInput?.value || DEFAULT_BACKEND_URL).trim().replace(/\/+$/, '');
-    state.xiuluoUrl = String(xInput?.value || '').trim();
 
     if (IS_EXTENSION && chrome.storage && chrome.storage.local) {
-      await chrome.storage.local.set({ backendUrl: state.backendUrl, xiuluoUrl: state.xiuluoUrl });
+      await chrome.storage.local.set({ backendUrl: state.backendUrl });
     } else {
       try {
         localStorage.setItem('panlema_ext_backend', state.backendUrl);
-        localStorage.setItem('panlema_ext_xiuluo', state.xiuluoUrl);
       } catch {
         // ignore
       }
@@ -445,7 +436,7 @@
 
     $('refreshPlatformsBtn')?.addEventListener('click', () => {
       void refreshPlatformStatuses();
-      showToast('已刷新 7 大平台浏览器登录状态', 'ok');
+      showToast('已刷新 6 大主流创作平台浏览器登录状态', 'ok');
     });
     $('syncSelectedBtn')?.addEventListener('click', handleSyncToSelectedPlatforms);
 

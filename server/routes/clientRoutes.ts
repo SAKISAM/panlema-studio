@@ -24,7 +24,6 @@ const EXTENSION_PLATFORMS = [
   { id: 'baiduTieba', name: '百度贴吧', editorUrl: 'https://tieba.baidu.com/' },
   { id: 'bilibili', name: 'B站专栏', editorUrl: 'https://member.bilibili.com/platform/upload/text/edit' },
   { id: 'xiaohongshu', name: '小红书创作平台', editorUrl: 'https://creator.xiaohongshu.com/publish/publish' },
-  { id: 'xiuluo', name: '修罗论坛', editorUrl: 'http://127.0.0.1:3005/#/push/posts' },
 ];
 
 function formatFileSize(bytes: number): string {

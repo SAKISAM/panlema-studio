@@ -15,7 +15,11 @@ import {
   Info,
   Send,
   Crown,
+  Upload,
+  Star,
+  Image as ImageIcon,
 } from 'lucide-vue-next';
+import { formatBytes } from '@/constants/drives';
 import { usePlanMode } from '@/composables/usePlanMode';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 
@@ -53,6 +57,8 @@ const newCategory = ref('');
 const newPanSouName = ref('');
 const newPanSouUrl = ref('');
 const testingPanSouId = ref('');
+const uploadingPromoImg = ref(false);
+const settingsImgInputRef = ref<HTMLInputElement | null>(null);
 
 const sampleFilename = ref('【关注公众号免费领】[加V:movie888]沙丘2_4K蓝光原盘.mkv');
 const previewResult = ref<{ originalName: string; newName: string; changed: boolean; matchedRules: string[] } | null>(null);
@@ -109,11 +115,64 @@ function addPromoTemplate() {
   if (!settings.value) return;
   settings.value.promoTemplates.push({
     id: `tpl_${Date.now()}`,
-    name: '新推广模板',
+    name: '新文本推广模板',
+    type: 'text',
     fileName: '更多精选资源说明.txt',
     content: '感谢保存！欢迎收藏更新页，失效私信补链。',
+    isDefault: false,
     position: 'top',
   });
+}
+
+async function handleSettingsImageUpload(ev: Event) {
+  if (!settings.value) return;
+  const input = ev.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  if (files.length === 0) return;
+
+  uploadingPromoImg.value = true;
+  try {
+    for (const file of files) {
+      if (!/\.(png|jpe?g|webp)$/i.test(file.name) && !/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+        toast.error(`「${file.name}」仅支持 PNG / JPG / WebP 格式`);
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(`「${file.name}」超过 10 MB，请压缩后再上传`);
+        continue;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('读取图片失败'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.uploadPromoImage({
+        fileName: file.name,
+        base64: dataUrl,
+        mimeType: file.type,
+        saveAsTemplate: true,
+        setAsDefault: !settings.value.promoTemplates.some((t) => t.type === 'image'),
+      });
+      if (res.template) {
+        settings.value.promoTemplates.unshift(res.template);
+      }
+      toast.success(res.message);
+    }
+  } catch (err: any) {
+    toast.error(err.message || '图片上传失败');
+  } finally {
+    uploadingPromoImg.value = false;
+    input.value = '';
+  }
+}
+
+function markDefaultImage(tplId: string) {
+  if (!settings.value) return;
+  for (const t of settings.value.promoTemplates) {
+    if (t.type === 'image') t.isDefault = t.id === tplId;
+  }
+  toast.info('已切换默认推广图，记得点右上角「保存全部设置」生效');
 }
 
 function addPanSouSource() {
@@ -298,28 +357,109 @@ onMounted(() => {
 
         <!-- 3. AdInsert -->
         <div v-else-if="activeTab === 'ad_insert'" class="space-y-4">
-          <div class="flex items-center justify-between">
-            <h2 class="text-lg font-extrabold text-slate-900">3. 广告植入模板（SettingAdInsert）</h2>
-            <button type="button" class="px-3.5 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1" @click="addPromoTemplate">
-              <Plus class="w-3.5 h-3.5" /> 新增推广模板
-            </button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-lg font-extrabold text-slate-900">3. 广告植入模板（文本 + 真实图片）</h2>
+            <div class="flex items-center gap-2">
+              <input
+                ref="settingsImgInputRef"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                multiple
+                class="hidden"
+                @change="handleSettingsImageUpload"
+              />
+              <button
+                type="button"
+                data-testid="settings-upload-promo-img-btn"
+                :disabled="uploadingPromoImg"
+                class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                @click="settingsImgInputRef?.click()"
+              >
+                <Upload class="w-3.5 h-3.5" /> {{ uploadingPromoImg ? '上传中...' : '上传推广图片（≤10MB）' }}
+              </button>
+              <button type="button" class="px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1" @click="addPromoTemplate">
+                <Plus class="w-3.5 h-3.5" /> 新增文本模板
+              </button>
+            </div>
           </div>
+
+          <!-- Default insert mode -->
+          <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
+            <div class="text-xs font-bold text-slate-700">默认植入方式（一键转链与文件管理器自动生效）</div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="button"
+                class="px-3.5 py-2 rounded-xl text-xs font-extrabold border transition"
+                :class="settings.promoInsertMode === 'text' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-[#DFDBD2]'"
+                @click="settings.promoInsertMode = 'text'"
+              >
+                📝 仅文本广告
+              </button>
+              <button
+                type="button"
+                class="px-3.5 py-2 rounded-xl text-xs font-extrabold border transition"
+                :class="settings.promoInsertMode === 'image' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-700 border-[#DFDBD2]'"
+                @click="settings.promoInsertMode = 'image'"
+              >
+                🖼️ 仅图片广告（二维码/海报）
+              </button>
+              <button
+                type="button"
+                class="px-3.5 py-2 rounded-xl text-xs font-extrabold border transition"
+                :class="settings.promoInsertMode === 'both' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-[#DFDBD2]'"
+                @click="settings.promoInsertMode = 'both'"
+              >
+                ✨ 图文同时植入
+              </button>
+            </div>
+          </div>
+
           <div class="grid grid-cols-1 gap-3">
             <div v-for="(tpl, idx) in settings.promoTemplates" :key="tpl.id" class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2.5">
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input v-model="tpl.name" type="text" placeholder="模板名称" class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" />
-                <input v-model="tpl.fileName" type="text" placeholder="植入文件名" class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
-                <div class="flex gap-2">
-                  <select v-model="tpl.position" class="flex-1 px-2.5 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold">
-                    <option value="top">仅顶层目录</option>
-                    <option value="recursive">递归全部子目录</option>
-                  </select>
-                  <button v-if="settings.promoTemplates.length > 1" type="button" class="p-1.5 text-slate-400 hover:text-rose-600" @click="settings.promoTemplates.splice(idx, 1)">
-                    <Trash2 class="w-4 h-4" />
-                  </button>
+              <div v-if="tpl.type === 'image'" class="flex flex-wrap sm:flex-nowrap items-start gap-3.5">
+                <img
+                  :src="tpl.imageUrl || `/api/promo/assets/${tpl.imageAssetId}`"
+                  :alt="tpl.fileName"
+                  class="w-20 h-20 rounded-xl object-cover border border-amber-200 bg-white shrink-0"
+                />
+                <div class="flex-1 min-w-0 space-y-2">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold inline-flex items-center gap-1">
+                      <ImageIcon class="w-3 h-3" /> 图片推广素材
+                    </span>
+                    <span v-if="tpl.isDefault" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">默认推广图</span>
+                    <span class="text-[11px] font-mono text-slate-400">{{ formatBytes(tpl.sizeBytes || 0) }}</span>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input v-model="tpl.name" type="text" placeholder="模板名称" class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" />
+                    <input v-model="tpl.fileName" type="text" placeholder="扫码进资源群.png" class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-semibold" />
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" class="flex-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold inline-flex items-center justify-center gap-1" @click="markDefaultImage(tpl.id)">
+                        <Star class="w-3.5 h-3.5" /> 设为默认
+                      </button>
+                      <button type="button" class="p-1.5 text-slate-400 hover:text-rose-600" @click="settings.promoTemplates.splice(idx, 1)">
+                        <Trash2 class="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <textarea v-model="tpl.content" rows="3" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+              <template v-else>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input v-model="tpl.name" type="text" placeholder="模板名称" class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" />
+                  <input v-model="tpl.fileName" type="text" placeholder="植入文件名" class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+                  <div class="flex gap-2">
+                    <select v-model="tpl.position" class="flex-1 px-2.5 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold">
+                      <option value="top">仅顶层目录</option>
+                      <option value="recursive">递归全部子目录</option>
+                    </select>
+                    <button v-if="settings.promoTemplates.length > 1" type="button" class="p-1.5 text-slate-400 hover:text-rose-600" @click="settings.promoTemplates.splice(idx, 1)">
+                      <Trash2 class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <textarea v-model="tpl.content" rows="3" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+              </template>
             </div>
           </div>
         </div>
@@ -441,7 +581,11 @@ onMounted(() => {
               <div class="flex items-center gap-2 min-w-0 flex-1">
                 <input v-model="src.enabled" type="checkbox" class="rounded text-blue-600" />
                 <div class="min-w-0">
-                  <div class="font-bold text-slate-900">{{ src.name }}</div>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-bold text-slate-900">{{ src.name }}</span>
+                    <span v-if="src.scene === 'exam' || src.url.includes('examcalenders.com')" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">默认考试资料源</span>
+                    <span v-else-if="src.url.includes('pioz.cn')" class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-extrabold">默认综合资源源</span>
+                  </div>
                   <div class="font-mono text-slate-500 truncate">{{ src.url }}</div>
                 </div>
               </div>
@@ -578,18 +722,27 @@ onMounted(() => {
 
         <!-- 12. Push Distribution Exclusive Settings Shortcut -->
         <div v-else class="space-y-4">
-          <h2 class="text-lg font-extrabold text-slate-900">12. 多平台分发专属设置（Push Settings）</h2>
+          <h2 class="text-lg font-extrabold text-slate-900">12. 多平台分发快捷入口</h2>
           <p class="text-xs text-slate-600 leading-relaxed">
-            多平台自动分发引擎（修罗论坛、QQ频道、微信公众号、微博、百度贴吧、QQ群）的防风控发帖间隔、QQ群发送预设、常用文案片段模板（支持 <code>{title}</code> / <code>{url}</code> / <code>{passcode}</code>）、账号快捷预设、合集归并标题规则与本机 Chrome CDP / OneBot 连通探针已独立提供完整工作台。
+            多平台分发已全面重构为 4 大极简零配置工作台：电脑端走「盘了嘛助手」浏览器插件一键同步 6 大主流创作平台（微信公众号、知乎、微博、百度贴吧、B站、小红书），手机端 2 步存图复制跳 App 发帖，QQ 群支持 3 步傻瓜群发（高级自动机器人可选折叠展开）。
           </p>
-          <button
-            type="button"
-            class="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-md"
-            @click="emit('navigate', 'push_settings')"
-          >
-            <Send class="w-4 h-4" />
-            前往「⚙️ 分发专属设置（/push/settings）」完整配置 →
-          </button>
+          <div class="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              class="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-md"
+              @click="emit('navigate', 'push_posts')"
+            >
+              <Send class="w-4 h-4" />
+              电脑插件一键发帖 →
+            </button>
+            <button
+              type="button"
+              class="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-md"
+              @click="emit('navigate', 'push_qq_groups')"
+            >
+              💬 QQ 群极速群发 →
+            </button>
+          </div>
         </div>
       </section>
     </div>

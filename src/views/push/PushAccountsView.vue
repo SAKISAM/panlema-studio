@@ -10,7 +10,6 @@ import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
   Plus,
   ShieldCheck,
-  CalendarCheck2,
   AlertTriangle,
   CheckCircle2,
   Trash2,
@@ -26,7 +25,6 @@ const { hideDemoData, refreshWorkspaceMode, toggleShowDemoSandbox } = useWorkspa
 const rawAccounts = ref<PushAccount[]>([]);
 const platformFilter = ref<'all' | PushPlatform>('all');
 const busyId = ref('');
-const batchCheckinBusy = ref(false);
 
 const accounts = computed(() =>
   hideDemoData.value ? rawAccounts.value.filter((a) => a.mode === 'real') : rawAccounts.value
@@ -41,21 +39,17 @@ const summary = computed(() => ({
   online: accounts.value.filter((a) => a.status === 'online').length,
   expired: accounts.value.filter((a) => a.status === 'expired').length,
   warning: accounts.value.filter((a) => a.status === 'warning' || a.status === 'offline').length,
-  xiuluoCount: accounts.value.filter((a) => a.platform === 'xiuluo').length,
 }));
 
 // Add Account Modal
 const showAddModal = ref(false);
 const form = ref({
   name: '',
-  platform: 'xiuluo' as PushPlatform,
+  platform: 'qq_group' as PushPlatform,
   mode: 'sandbox' as 'sandbox' | 'real',
   nickname: '',
   targetChannel: '',
   siteUrl: '',
-  // Platform-specific credential fields
-  cookie: '',
-  fid: '2',
   appId: '',
   token: '',
   channelId: '',
@@ -87,12 +81,7 @@ async function handleCreateAccount() {
   let targetChannel = form.value.targetChannel;
   let siteUrl = form.value.siteUrl;
 
-  if (p === 'xiuluo') {
-    credentials.siteUrl = form.value.siteUrl;
-    credentials.cookie = form.value.cookie;
-    credentials.fid = form.value.fid;
-    targetChannel = targetChannel || `fid=${form.value.fid}`;
-  } else if (p === 'pindao') {
+  if (p === 'pindao') {
     credentials.appId = form.value.appId;
     credentials.token = form.value.token;
     credentials.channelId = form.value.channelId;
@@ -136,7 +125,6 @@ async function handleCreateAccount() {
     toast.success(res.message);
     showAddModal.value = false;
     form.value.name = '';
-    form.value.cookie = '';
     form.value.token = '';
     form.value.appSecret = '';
     form.value.accessToken = '';
@@ -160,33 +148,6 @@ async function handleVerify(acc: PushAccount) {
   }
 }
 
-async function handleSingleCheckin(acc: PushAccount) {
-  busyId.value = acc.id;
-  try {
-    const res = await pushApi.checkinAccount(acc.id);
-    if (res.ok) toast.success(res.message);
-    else toast.error(res.message);
-    await loadAccounts();
-  } catch (err: any) {
-    toast.error(err.message);
-  } finally {
-    busyId.value = '';
-  }
-}
-
-async function handleBatchCheckin() {
-  batchCheckinBusy.value = true;
-  try {
-    const res = await pushApi.checkinBatch();
-    toast.success(res.message);
-    await loadAccounts();
-  } catch (err: any) {
-    toast.error(err.message);
-  } finally {
-    batchCheckinBusy.value = false;
-  }
-}
-
 async function handleDelete(acc: PushAccount) {
   await pushApi.deleteAccount(acc.id);
   toast.success(`已删除平台账号「${acc.name}」`);
@@ -202,29 +163,18 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="push-accounts-view">
     <PageGuideBanner
       page-key="push_accounts"
-      purpose="6 大平台账号统一管理与自动签到：覆盖修罗论坛、QQ频道、微信公众号、QQ群（OneBot）、微博与百度贴吧（Chrome CDP），所有凭证仅存本机 SQLite 绝不暴露明文！"
-      :steps="['查看顶部「过期账号告警」并点账号卡片上的「一键测活」校验连通状态', '点击「修罗论坛一键批量签到」每天自动签到攒积分保持发帖权限', '点「添加平台账号」按清晰中文 3 步指引绑定真实凭证，或先用演练模式测试']"
+      purpose="进阶通道账号管理（可选）：如需后台自动化对接 QQ频道、微信公众号、QQ群（OneBot）或微博/贴吧，可在此统一维护，所有凭证仅存本机 SQLite 绝不暴露明文！"
+      :steps="['普通用户推荐直接使用电脑端浏览器插件和手机 2 步极速发，无需配置此页', '如需高级自动化推送，点「添加平台账号」填入对应凭证', '随时点击「一键测活」校验连通状态']"
     />
 
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">平台账号与自动签到</h1>
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">进阶平台通道账号管理</h1>
         <p class="text-sm text-slate-500 mt-1">
           共 {{ summary.total }} 个账号（在线 {{ summary.online }} · 过期告警 {{ summary.expired }} · 警告/离线 {{ summary.warning }}）
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2 shrink-0">
-        <button
-          type="button"
-          data-testid="push-batch-checkin-btn"
-          :disabled="batchCheckinBusy"
-          class="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-md"
-          @click="handleBatchCheckin"
-        >
-          <Loader2 v-if="batchCheckinBusy" class="w-4 h-4 animate-spin" />
-          <CalendarCheck2 v-else class="w-4 h-4" />
-          论坛一键批量签到 ({{ summary.xiuluoCount }})
-        </button>
         <button
           type="button"
           data-testid="push-add-account-btn"
@@ -342,9 +292,6 @@ onMounted(() => {
             凭证状态：{{ acc.hasCredentials ? '已加密安全存入本机 SQLite（绝不回传明文）' : '尚未配置真实凭证' }}
           </div>
           <div>{{ acc.statusMessage }}</div>
-          <div v-if="acc.platform === 'xiuluo'" class="text-[11px] text-indigo-700 font-bold pt-0.5">
-            📅 论坛签到：连续 {{ acc.checkinStreak }} 天 · {{ acc.lastCheckinMsg || '今日未签到' }}
-          </div>
           <div class="text-[10px] text-slate-400">上次测活：{{ formatTimeAgo(acc.lastCheckedAt) }}</div>
         </div>
 
@@ -359,18 +306,6 @@ onMounted(() => {
             <Loader2 v-if="busyId === acc.id" class="w-3.5 h-3.5 animate-spin" />
             <ShieldCheck v-else class="w-3.5 h-3.5" />
             一键测活
-          </button>
-
-          <button
-            v-if="acc.platform === 'xiuluo'"
-            type="button"
-            :data-testid="`checkin-pacc-${acc.id}`"
-            :disabled="busyId === acc.id"
-            class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold inline-flex items-center gap-1"
-            @click="handleSingleCheckin(acc)"
-          >
-            <CalendarCheck2 class="w-3.5 h-3.5 text-amber-600" />
-            单号签到领积分
           </button>
         </div>
       </div>
@@ -425,22 +360,7 @@ onMounted(() => {
           </div>
 
           <!-- Platform-Specific Fields -->
-          <div v-if="form.platform === 'xiuluo'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">站点 URL</label>
-              <input v-model="form.siteUrl" type="url" placeholder="https://bbs.example.com" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-mono" />
-            </div>
-            <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">板块 FID</label>
-              <input v-model="form.fid" type="text" placeholder="如 2" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-mono" />
-            </div>
-            <div class="sm:col-span-2">
-              <label class="block text-xs font-bold text-slate-600 mb-1">登录 Cookie（仅存本机 SQLite）</label>
-              <input v-model="form.cookie" type="password" placeholder="bbs_sid=...; bbs_token=..." class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-mono" />
-            </div>
-          </div>
-
-          <div v-else-if="form.platform === 'pindao'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-if="form.platform === 'pindao'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">Bot AppID</label>
               <input v-model="form.appId" type="text" placeholder="1020xxxxx" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-mono" />

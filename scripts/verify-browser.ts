@@ -245,8 +245,8 @@ async function main() {
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '23-api-keys.png') });
     console.log('  📸 08/23 — 板块9 任务中心、系统日志、消息通知与开放 API Key');
 
-    // 10. Multi-Platform Distribution — All 10 Distribution Modules & Cross-Page Linkage
-    // First test live linkage from One-Click Transfer result -> Push Posts
+    // 10. Multi-Platform Distribution — 4 Ultra-Simple Core Entries & Cross-Page Linkage
+    // First test live linkage from One-Click Transfer result -> Desktop Extension Push Posts
     await page.click('[data-testid="nav-transfer"]');
     await page.waitForSelector('[data-testid="fill-sample-btn"]');
     await page.click('[data-testid="fill-sample-btn"]');
@@ -258,80 +258,30 @@ async function main() {
     // Assert form was auto-filled with linked title & URL
     const autoFilledUrl = await page.inputValue('[data-testid="push-post-url-input"]');
     assert.ok(autoFilledUrl.startsWith('https://'), `Expected auto-filled shareUrl in /push/posts, got: ${autoFilledUrl}`);
-    await page.click('[data-testid="push-publish-btn"]');
-    await page.waitForSelector('[data-testid="push-job-control-bar"]', { timeout: 10000 });
-    await page.click('[data-testid="job-check-post-btn"]');
-    await page.waitForTimeout(350);
+    await page.waitForSelector('[data-testid="desktop-platform-list"]');
+    await page.click('[data-testid="copy-all-post-btn"]');
+    await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '25-push-posts.png'), fullPage: true });
-    console.log('  📸 25-push-posts.png — 板块10 一键转链联动送发 + 作业控制与测活');
-
-    // 24. Push Dashboard (/push/dashboard)
-    await page.click('[data-testid="nav-push_dashboard"]');
-    await page.waitForSelector('[data-testid="push-dashboard-view"]');
-    await page.click('[data-testid="trend-14d-btn"]');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '24-push-dashboard.png'), fullPage: true });
-    console.log('  📸 24-push-dashboard.png — 板块10 分发仪表盘（7/14天趋势图与时间线）');
-
-    // 26. Push Auto Tasks & Round-Robin Pool (/push/tasks)
-    await page.click('[data-testid="nav-push_tasks"]');
-    await page.waitForSelector('[data-testid="push-tasks-view"]');
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '26-push-tasks.png'), fullPage: true });
-    console.log('  📸 26-push-tasks.png — 板块10 自动发帖任务与轮次资源池');
-
-    // 27. Push Records (/push/records)
-    await page.click('[data-testid="nav-push_records"]');
-    await page.waitForSelector('[data-testid="push-records-view"]');
-    await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '27-push-records.png') });
-    console.log('  📸 27-push-records.png — 板块10 全平台发帖记录明细');
-
-    // 28. Push Resources Poster Wall (/push/resources)
-    await page.click('[data-testid="nav-push_resources"]');
-    await page.waitForSelector('[data-testid="push-resources-view"]');
-    await page.click('[data-testid="sync-local-shares-btn"]');
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '28-push-resources.png'), fullPage: true });
-    console.log('  📸 28-push-resources.png — 板块10 分发资源中心海报墙');
+    console.log('  📸 25-push-posts.png — 板块10 电脑端浏览器插件一键同步发帖（6大主流平台）');
 
     // 29. Push Materials & Merge Groups (/push/materials)
     await page.click('[data-testid="nav-push_materials"]');
     await page.waitForSelector('[data-testid="push-materials-view"]');
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '29-push-materials.png'), fullPage: true });
-    console.log('  📸 29-push-materials.png — 板块10 已验证素材库与合集归并');
+    console.log('  📸 29-push-materials.png — 板块10 素材库与合集归并');
 
-    // 30. Push Accounts & Forum Batch Check-in (/push/accounts)
-    await page.click('[data-testid="nav-push_accounts"]');
-    await page.waitForSelector('[data-testid="push-accounts-view"]');
-    await page.click('[data-testid="push-batch-checkin-btn"]');
-    await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '30-push-accounts.png'), fullPage: true });
-    console.log('  📸 30-push-accounts.png — 板块10 6大平台账号与修罗论坛批量签到');
-
-    // 31. Push QQ Groups Scheduled Push (/push/qq-groups)
+    // 31. Ultra-Simple 3-Step QQ Group Sender (/push/qq-groups)
     await page.click('[data-testid="nav-push_qq_groups"]');
     await page.waitForSelector('[data-testid="push-qq-groups-view"]');
-    await page.click('[data-testid="qq-send-one-pqqtask_1"]');
-    await page.waitForTimeout(350);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '31-push-qq-groups.png'), fullPage: true });
-    console.log('  📸 31-push-qq-groups.png — 板块10 QQ群定时推送、资源池与日志');
-
-    // 32. Push Bulk Sends Workbench (/push/bulk-sends)
-    await page.click('[data-testid="nav-push_bulk_sends"]');
-    await page.waitForSelector('[data-testid="push-bulk-sends-view"]');
+    await page.click('[data-testid="qq-add-memo-group-toggle"]');
+    await page.fill('[data-testid="qq-memo-group-name-input"]', '2026考研资料1群');
+    await page.click('[data-testid="qq-memo-group-save-btn"]');
+    await page.waitForTimeout(300);
+    await page.click('[data-testid="qq-step1-copy-btn"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '32-push-bulk-sends.png'), fullPage: true });
-    console.log('  📸 32-push-bulk-sends.png — 板块10 批量群发工作台与来源追溯');
-
-    // 33. Push Exclusive Settings (/push/settings)
-    await page.click('[data-testid="nav-push_settings"]');
-    await page.waitForSelector('[data-testid="push-settings-view"]');
-    await page.click('[data-testid="probe-runtime-btn"]');
-    await page.waitForSelector('[data-testid="runtime-probe-result"]', { timeout: 10000 });
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '33-push-settings.png'), fullPage: true });
-    console.log('  📸 33-push-settings.png — 板块10 分发专属设置与运行环境探针');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '31-push-qq-groups.png'), fullPage: true });
+    console.log('  📸 31-push-qq-groups.png — 板块10 极致简单 3 步 QQ 群群发（高级机器人默认折叠）');
 
     // 11. Complete 12-Tab Settings Center & Open-Core Rights Modal Check
     await page.click('[data-testid="nav-settings"]');
@@ -391,16 +341,16 @@ async function main() {
     await mobilePage.click('[data-testid="express-step1-xiaohongshu"]');
     await mobilePage.waitForTimeout(250);
     const step1Text = await mobilePage.textContent('[data-testid="express-step1-xiaohongshu"]');
-    assert.ok(step1Text?.includes('已存图并复制文案'), `Expected green check on step 1 button, got: ${step1Text}`);
+    assert.ok(step1Text?.includes('已复制文案并存图'), `Expected green check on step 1 button, got: ${step1Text}`);
     await mobilePage.screenshot({ path: path.join(SCREENSHOT_DIR, '34-mobile-express.png'), fullPage: true });
     console.log('  📸 34-mobile-express.png — 手机端 2 步极速发社媒（Canvas 配图 + 2 步大按钮）');
 
     // Open 📋 全部功能 drawer to verify all 11 sections are preserved on mobile
     await mobilePage.click('[data-testid="mobile-tab-all"]');
     await mobilePage.waitForSelector('[data-testid="mobile-all-drawer"]');
-    await mobilePage.waitForTimeout(250);
+    await page.waitForTimeout(250);
     const drawerText = (await mobilePage.textContent('[data-testid="mobile-all-drawer"]')) || '';
-    assert.ok(drawerText.includes('10. 多平台自动分发') && drawerText.includes('11. 专业设置中心'), 'Mobile drawer must preserve all 11 sections');
+    assert.ok(drawerText.includes('10. 多平台分发') && drawerText.includes('11. 专业设置中心'), 'Mobile drawer must preserve all 11 sections');
     await mobilePage.screenshot({ path: path.join(SCREENSHOT_DIR, '35-mobile-nav-drawer.png') });
     console.log('  📸 35-mobile-nav-drawer.png — 手机端完整 11 大板块抽屉（零精简）');
 
@@ -424,13 +374,13 @@ async function main() {
     await extPage.click('[data-testid="ext-tab-sync"]');
     await extPage.waitForSelector('[data-testid="ext-platform-grid"]');
     const platformCount = await extPage.locator('[data-testid="ext-platform-grid"] .sp-platform-item').count();
-    assert.equal(platformCount, 7, `Expected 7 creative platforms in extension sync tab, got ${platformCount}`);
+    assert.equal(platformCount, 6, `Expected 6 creative platforms in extension sync tab, got ${platformCount}`);
     await extPage.click('[data-testid="ext-tab-sniff"]');
     await extPage.click('[data-testid="ext-tab-settings"]');
     await extPage.click('[data-testid="ext-tab-sync"]');
     await extPage.waitForTimeout(250);
     await extPage.screenshot({ path: path.join(SCREENSHOT_DIR, '37-extension-sidepanel.png'), fullPage: true });
-    console.log('  📸 37-extension-sidepanel.png — Chrome / Edge MV3 插件侧边栏（7 大平台文章同步助手）');
+    console.log('  📸 37-extension-sidepanel.png — Chrome / Edge MV3 插件侧边栏（6 大主流创作平台文章同步助手）');
 
     await browser.close();
 

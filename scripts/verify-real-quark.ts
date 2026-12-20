@@ -19,37 +19,53 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { spawn, type ChildProcess } from 'node:child_process';
 
-const ACCOUNT_ID = (process.env.REAL_QUARK_ACCOUNT_ID || '').trim();
+const IMAGE_ONLY_MODE = process.argv.includes('--image-only');
+const SOURCE_DB_PATH = path.resolve(process.cwd(), 'data', 'studio.db');
+
+function resolveRealQuarkAccountId(): string {
+  const fromEnv = (process.env.REAL_QUARK_ACCOUNT_ID || '').trim();
+  if (fromEnv) return fromEnv;
+  if (!fs.existsSync(SOURCE_DB_PATH)) return '';
+  try {
+    const roDb = new DatabaseSync(SOURCE_DB_PATH, { readOnly: true });
+    const row = roDb
+      .prepare("SELECT id FROM accounts WHERE drive_type = 'quark' AND mode = 'real' ORDER BY updated_at DESC LIMIT 1")
+      .get() as { id: string } | undefined;
+    roDb.close();
+    return row?.id || '';
+  } catch {
+    return '';
+  }
+}
+
+const ACCOUNT_ID = resolveRealQuarkAccountId();
 if (!ACCOUNT_ID) {
   console.error(
     [
-      '❌ 缺少环境变量 REAL_QUARK_ACCOUNT_ID（本脚本不会内置任何个人真实账号 ID）。',
-      '请按如下方式指定本地数据库中已绑定的真实夸克账号 ID 后再运行：',
-      '  REAL_QUARK_ACCOUNT_ID=acc_xxxxxxxxxxxx \\',
-      '  REAL_QUARK_EXTERNAL_SHARE_URL=https://pan.quark.cn/s/xxxxxxxxxxxx \\',
-      '  npx tsx scripts/verify-real-quark.ts',
+      '❌ 未检测到真实夸克账号（未传 REAL_QUARK_ACCOUNT_ID 且本地 data/studio.db 中无 mode=real 夸克号）。',
+      '请先绑定真实夸克账号或传入环境变量后再运行：',
+      '  REAL_QUARK_ACCOUNT_ID=acc_xxxxxxxxxxxx npx tsx scripts/verify-real-quark.ts --image-only',
     ].join('\n')
   );
   process.exit(1);
 }
 
-const SOURCE_DB_PATH = path.resolve(process.cwd(), 'data', 'studio.db');
 const VERIFY_PORT = 3415;
 const BASE_URL = `http://127.0.0.1:${VERIFY_PORT}`;
 
 const ISOLATED_SRC_DIR = '_盘了嘛真机验收_可删';
 const ISOLATED_DST_DIR = '_盘了嘛真机转存目标_可删';
+const ISOLATED_IMG_DIR = '_盘了嘛图片植入验收_可删';
 const EXTERNAL_PUBLIC_SHARE_URL = (process.env.REAL_QUARK_EXTERNAL_SHARE_URL || '').trim();
-if (!EXTERNAL_PUBLIC_SHARE_URL) {
+if (!IMAGE_ONLY_MODE && !EXTERNAL_PUBLIC_SHARE_URL) {
   console.error(
     [
       '❌ 缺少环境变量 REAL_QUARK_EXTERNAL_SHARE_URL（用于测试第三方公开分享转存闭环）。',
-      '请传入任意非本账号创建的有效夸克公开分享链接后重试：',
-      '  REAL_QUARK_ACCOUNT_ID=acc_xxxxxxxxxxxx \\',
-      '  REAL_QUARK_EXTERNAL_SHARE_URL=https://pan.quark.cn/s/xxxxxxxxxxxx \\',
-      '  npx tsx scripts/verify-real-quark.ts',
+      '如果只需验收真实图片二进制直传夸克云端，可加 --image-only 参数：',
+      '  npx tsx scripts/verify-real-quark.ts --image-only',
     ].join('\n')
   );
   process.exit(1);
@@ -136,7 +152,7 @@ async function main() {
 
     // Pre-check: ensure no leftover isolated test folders from any aborted run
     const leftover = rootFiles.filter(
-      (f) => f.name === ISOLATED_SRC_DIR || f.name === ISOLATED_DST_DIR
+      (f) => f.name === ISOLATED_SRC_DIR || f.name === ISOLATED_DST_DIR || f.name === ISOLATED_IMG_DIR
     );
     if (leftover.length > 0) {
       await apiJson(`/api/accounts/${ACCOUNT_ID}/files/delete`, {
@@ -165,9 +181,104 @@ async function main() {
     assert.equal(s2Sub.status, 200, `Step 2 subdir HTTP ${s2Sub.status}`);
     console.log(
       `[Step 2 ✅] 真实根目录 + 子目录列举:\n` +
-        `   根目录基线条目数: ${baselineRootEntries.length} (${baselineRootEntries.map((x) => x.name).join(' | ')})\n` +
-        `   只读抽检子目录「/${firstExistingDir.name}」: ${s2Sub.data.files.length} 项`
+        `   根目录基线条目数: ${baselineRootEntries.length}\n` +
+        `   只读抽检子目录: ${s2Sub.data.files.length} 项`
     );
+
+    // ── Step 2b: 真实 PNG 二进制图片直传夸克云端验收 (/_盘了嘛图片植入验收_可删) ─
+    const imgFolderRes = await apiJson(`/api/accounts/${ACCOUNT_ID}/mkdir`, {
+      method: 'POST',
+      body: JSON.stringify({ parentId: '0', parentPath: '/', name: ISOLATED_IMG_DIR }),
+    });
+    assert.equal(imgFolderRes.status, 201, `Step 2b mkdir image dir failed: ${JSON.stringify(imgFolderRes.data)}`);
+    const imgDirFid = String(imgFolderRes.data.folder.id);
+    createdRootFids.add(imgDirFid);
+
+    // Use a real valid PNG image (public/icons/icon-192.png if present, else valid embedded PNG)
+    const iconFile = path.resolve(process.cwd(), 'public', 'icons', 'icon-192.png');
+    const pngBuffer = fs.existsSync(iconFile)
+      ? fs.readFileSync(iconFile)
+      : Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          'base64'
+        );
+
+    const promoUp = await apiJson('/api/promo/upload-image', {
+      method: 'POST',
+      body: JSON.stringify({
+        fileName: '扫码进资源群_真机验收.png',
+        base64: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+        mimeType: 'image/png',
+        saveAsTemplate: true,
+        setAsDefault: true,
+      }),
+    });
+    assert.equal(promoUp.status, 201, `Upload promo image failed: ${JSON.stringify(promoUp.data)}`);
+    assert.equal(promoUp.data.sizeBytes, pngBuffer.length);
+
+    const adImgExec = await apiJson('/api/tools/ad-add/execute', {
+      method: 'POST',
+      body: JSON.stringify({
+        accountId: ACCOUNT_ID,
+        targetFolderIds: [imgDirFid],
+        mode: 'image',
+        imageAssets: [
+          {
+            assetId: promoUp.data.assetId,
+            fileName: '扫码进资源群_真机验收.png',
+            mimeType: 'image/png',
+          },
+        ],
+        recursive: false,
+      }),
+    });
+    assert.equal(adImgExec.status, 200, `Real Quark image ad-add failed: ${JSON.stringify(adImgExec.data)}`);
+    assert.equal(adImgExec.data.insertedCount, 1);
+
+    await new Promise((r) => setTimeout(r, 800));
+    const imgDirListing = await apiJson(
+      `/api/accounts/${ACCOUNT_ID}/files?parentId=${encodeURIComponent(imgDirFid)}&path=${encodeURIComponent('/' + ISOLATED_IMG_DIR)}`
+    );
+    assert.equal(imgDirListing.status, 200);
+    const cloudPng = (imgDirListing.data.files || []).find((f: any) => f.name === '扫码进资源群_真机验收.png');
+    assert.ok(cloudPng, `Expected PNG in Quark cloud /${ISOLATED_IMG_DIR}, got: ${JSON.stringify(imgDirListing.data.files)}`);
+    assert.equal(
+      Number(cloudPng.sizeBytes),
+      pngBuffer.length,
+      `Cloud PNG size mismatch! expected=${pngBuffer.length}, actual=${cloudPng.sizeBytes}`
+    );
+    console.log(
+      `[Step 2b ✅] 真实夸克 OSS 二进制图片直传验收:\n` +
+        `   隔离目录: /${ISOLATED_IMG_DIR} (fid=${imgDirFid})\n` +
+        `   云端实锤图片: ${cloudPng.name} (fid=${cloudPng.id}) | 体积核对: ${cloudPng.sizeBytes} === ${pngBuffer.length} bytes`
+    );
+
+    if (IMAGE_ONLY_MODE) {
+      const delImgDir = await apiJson(`/api/accounts/${ACCOUNT_ID}/files/delete`, {
+        method: 'POST',
+        body: JSON.stringify({ fileIds: [imgDirFid] }),
+      });
+      assert.equal(delImgDir.status, 200);
+      createdRootFids.delete(imgDirFid);
+
+      await new Promise((r) => setTimeout(r, 600));
+      const finalRootRes = await apiJson(`/api/accounts/${ACCOUNT_ID}/files?parentId=0&path=/`);
+      const finalRootEntries = (finalRootRes.data.files || []).map((f: any) => ({
+        id: f.id,
+        name: f.name,
+        isDir: f.isDir,
+      }));
+      assert.equal(finalRootEntries.length, baselineRootEntries.length, '根目录条目数不一致！');
+      assert.deepEqual(
+        finalRootEntries.map((x: any) => `${x.id}:${x.name}`).sort(),
+        baselineRootEntries.map((x) => `${x.id}:${x.name}`).sort(),
+        '根目录条目与基线不一致！'
+      );
+      console.log(
+        `[Cleanup ✅] 已删除隔离目录 /${ISOLATED_IMG_DIR}，根目录复原校验 ${finalRootEntries.length}/${baselineRootEntries.length} 条 100% 一致，0 残留！\n`
+      );
+      return;
+    }
 
     // ── Step 3: 真实新建隔离测试文件夹 (+ 水印子目录 + 测试广告文件) ──────────
     const s3Parent = await apiJson(`/api/accounts/${ACCOUNT_ID}/mkdir`, {
@@ -481,7 +592,7 @@ async function main() {
     try {
       const sweepRes = await apiJson(`/api/accounts/${ACCOUNT_ID}/files?parentId=0&path=/`);
       const leftovers = (sweepRes.data?.files || []).filter(
-        (f: any) => f.name === ISOLATED_SRC_DIR || f.name === ISOLATED_DST_DIR
+        (f: any) => f.name === ISOLATED_SRC_DIR || f.name === ISOLATED_DST_DIR || f.name === ISOLATED_IMG_DIR
       );
       for (const lf of leftovers) createdRootFids.add(lf.id);
     } catch {
