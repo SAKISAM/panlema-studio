@@ -6,8 +6,8 @@ import type { AppSettings, RenameRule } from '../shared/types.js';
 import { initPushDatabase } from './pushDb.js';
 
 const DEFAULT_DB_PATH = path.resolve(process.cwd(), 'data', 'studio.db');
-const dbPath = process.env.PANLEME_DB_PATH
-  ? path.resolve(process.env.PANLEME_DB_PATH)
+const dbPath = process.env.PANLEMA_DB_PATH
+  ? path.resolve(process.env.PANLEMA_DB_PATH)
   : DEFAULT_DB_PATH;
 
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -834,8 +834,8 @@ function seedExtendedTablesIfNeeded(now: string): void {
         addedAt: now,
       },
     ];
-    ins.run('lib_movies', '4K 蓝光精选影视库', '高码率无水印电影与纪录片海报库，持续补链维护', '4K电影', 'linear-gradient(135deg,#1769F5,#1E3A8A)', 1, 'PANLEME-MOV-4K88', movieItems.length, JSON.stringify(movieItems), now, now);
-    ins.run('lib_study', 'AI 提效与考研干货库', '精选工具箱、课程讲义与商业模板资源库', 'AI工具', 'linear-gradient(135deg,#0F766E,#1769F5)', 1, 'PANLEME-AI-2026', studyItems.length, JSON.stringify(studyItems), now, now);
+    ins.run('lib_movies', '4K 蓝光精选影视库', '高码率无水印电影与纪录片海报库，持续补链维护', '4K电影', 'linear-gradient(135deg,#1769F5,#1E3A8A)', 1, 'PANLEMA-MOV-4K88', movieItems.length, JSON.stringify(movieItems), now, now);
+    ins.run('lib_study', 'AI 提效与考研干货库', '精选工具箱、课程讲义与商业模板资源库', 'AI工具', 'linear-gradient(135deg,#0F766E,#1769F5)', 1, 'PANLEMA-AI-2026', studyItems.length, JSON.stringify(studyItems), now, now);
   }
 
   if (countOf('subscriptions') === 0) {
@@ -901,7 +901,7 @@ function seedExtendedTablesIfNeeded(now: string): void {
   }
 
   if (countOf('system_logs') === 0) {
-    writeSystemLog('success', 'system', '盘了嘛工作台（Panleme Studio）完整专业版已初始化完成', '11 大功能板块、SQLite 持久化存储与实时适配器全部就绪');
+    writeSystemLog('success', 'system', '盘了嘛工作台（Panlema Studio）完整专业版已初始化完成', '11 大功能板块、SQLite 持久化存储与实时适配器全部就绪');
     writeSystemLog('info', 'transfer', '四合一流水线引擎已加载 5 条内置水印清洗规则与 22 个广告关键词', '默认开启保守防封策略');
     writeSystemLog('warn', 'monitor', '分享数据监控发现 1 条演示链接处于失效状态', '建议前往「分享与链接测活」一键补链');
   }

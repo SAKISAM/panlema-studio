@@ -1,10 +1,10 @@
-// 盘了嘛助手 (Panleme Assistant) Content Script
+// 盘了嘛助手 (Panlema Assistant) Content Script
 // 1. Current webpage cloud drive link sniffer (Quark/Baidu/Alipan/Xunlei/UC/189/CMCC/115)
 // 2. 7-platform publishing editor auto-fill + floating ready guide bar
 
 (() => {
-  if (window.__PANLEME_ASSISTANT_CONTENT_LOADED__) return;
-  window.__PANLEME_ASSISTANT_CONTENT_LOADED__ = true;
+  if (window.__PANLEMA_ASSISTANT_CONTENT_LOADED__) return;
+  window.__PANLEMA_ASSISTANT_CONTENT_LOADED__ = true;
 
   const DRIVE_PATTERNS = [
     { type: 'quark', name: '夸克网盘', regex: /https?:\/\/pan\.quark\.cn\/s\/[A-Za-z0-9_-]+(?:\?[^\s"'<>）)]*)?/gi },
@@ -203,11 +203,11 @@
   }
 
   function showFloatingGuideBar({ platformName, title, content, filledTitle, filledBody }) {
-    const existing = document.getElementById('panleme-sync-guide-bar');
+    const existing = document.getElementById('panlema-sync-guide-bar');
     if (existing) existing.remove();
 
     const bar = document.createElement('div');
-    bar.id = 'panleme-sync-guide-bar';
+    bar.id = 'panlema-sync-guide-bar';
     bar.setAttribute(
       'style',
       [
@@ -317,7 +317,7 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type === 'PANLEME_PING') {
+    if (msg?.type === 'PANLEMA_PING') {
       sendResponse({ ok: true });
       return false;
     }

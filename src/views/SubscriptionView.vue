@@ -70,7 +70,7 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="subscription-view">
     <PageGuideBanner
       page-key="subscriptions"
-      purpose="一键订阅精选资源频道，或粘贴别人发给你的订阅码/共享资源库口令（如 SUB-AIKIT-2026 / PANLEME-MOV-4K88）批量解析导入！"
+      purpose="一键订阅精选资源频道，或粘贴别人发给你的订阅码/共享资源库口令（如 SUB-AIKIT-2026 / PANLEMA-MOV-4K88）批量解析导入！"
       :steps="['在「推荐订阅源」里一键订阅感兴趣的专题频道', '在「口令批量导入」粘贴订阅码或带链接的口令一键导入', '在「我的订阅」点一键送去转链批量收录到自己网盘']"
     />
 
@@ -202,7 +202,7 @@ onMounted(() => {
           <button
             type="button"
             class="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold"
-            @click="codeText = 'PANLEME-MOV-4K88'"
+            @click="codeText = 'PANLEMA-MOV-4K88'"
           >
             填入测试资源库口令
           </button>
@@ -213,7 +213,7 @@ onMounted(() => {
         v-model="codeText"
         data-testid="password-import-input"
         rows="5"
-        placeholder="粘贴订阅码（如 SUB-AIKIT-2026）、共享资源库口令（如 PANLEME-MOV-4K88），或直接粘贴多条网盘链接批量导入..."
+        placeholder="粘贴订阅码（如 SUB-AIKIT-2026）、共享资源库口令（如 PANLEMA-MOV-4K88），或直接粘贴多条网盘链接批量导入..."
         class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-4 text-sm font-mono"
       />
 

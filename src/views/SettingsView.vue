@@ -570,8 +570,8 @@ onMounted(() => {
           </div>
 
           <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-4 space-y-1.5 text-xs text-slate-600">
-            <div class="font-extrabold text-slate-900 flex items-center gap-1.5"><Info class="w-4 h-4 text-[#1769F5]" /> 关于盘了嘛工作台（Panleme Studio）</div>
-            <div>版本：<strong>Panleme Studio v1.0.0（全 11 板块开源桌面版）</strong> · MIT Open-Core 开源协议</div>
+            <div class="font-extrabold text-slate-900 flex items-center gap-1.5"><Info class="w-4 h-4 text-[#1769F5]" /> 关于盘了嘛工作台（Panlema Studio）</div>
+            <div>版本：<strong>Panlema Studio v1.0.0（全 11 板块开源桌面版）</strong> · MIT Open-Core 开源协议</div>
             <div>已完整覆盖 11 大功能板块、10 类网盘适配、6 大多平台自动分发引擎、真实夸克/百度扫码登录、独立清理/植入/改名工作台、盘了嘛助手浏览器插件、交互式新人指引与开放 API。</div>
           </div>
         </div>

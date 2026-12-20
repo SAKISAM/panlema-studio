@@ -53,7 +53,7 @@ apiRouter.get('/health', (_req, res) => {
   res.json({
     ok: true,
     app: '盘了嘛工作台',
-    brand: 'Panleme Studio',
+    brand: 'Panlema Studio',
     version: '1.0.0',
     accounts,
     shares,
@@ -1226,7 +1226,7 @@ apiRouter.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     });
     return;
   }
-  console.error('[Panleme Studio API Error]', err);
+  console.error('[Panlema Studio API Error]', err);
   res.status(500).json({
     error: '刚才操作遇到了一点小状况，请稍后重试一次',
   });

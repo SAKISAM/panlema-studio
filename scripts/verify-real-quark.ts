@@ -91,7 +91,7 @@ async function main() {
 
   // Clone studio.db into an isolated temp DB so test tasks/logs don't pollute user's local history
   // while still exercising the EXACT real Quark account credentials against live Quark cloud APIs.
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panleme-real-quark-verify-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panlema-real-quark-verify-'));
   const tmpDbPath = path.join(tmpDir, 'studio-real-verify.db');
   fs.copyFileSync(SOURCE_DB_PATH, tmpDbPath);
   for (const suffix of ['-wal', '-shm']) {
@@ -101,7 +101,7 @@ async function main() {
   }
 
   const serverProc: ChildProcess = spawn('npx', ['tsx', 'server/index.ts'], {
-    env: { ...process.env, PORT: String(VERIFY_PORT), PANLEME_DB_PATH: tmpDbPath },
+    env: { ...process.env, PORT: String(VERIFY_PORT), PANLEMA_DB_PATH: tmpDbPath },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 

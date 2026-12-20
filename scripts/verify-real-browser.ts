@@ -65,7 +65,7 @@ async function main() {
   assert.ok(fs.existsSync(distServerEntry) && fs.existsSync(distWebIndex), '请先运行 npm run build');
   assert.ok(fs.existsSync(SOURCE_DB_PATH), `未找到数据库: ${SOURCE_DB_PATH}`);
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panleme-real-browser-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panlema-real-browser-'));
   const tmpDbPath = path.join(tmpDir, 'studio-browser-verify.db');
   fs.copyFileSync(SOURCE_DB_PATH, tmpDbPath);
   for (const suffix of ['-wal', '-shm']) {
@@ -75,7 +75,7 @@ async function main() {
   }
 
   const serverProc: ChildProcess = spawn('node', [distServerEntry], {
-    env: { ...process.env, PORT: String(VERIFY_PORT), PANLEME_DB_PATH: tmpDbPath },
+    env: { ...process.env, PORT: String(VERIFY_PORT), PANLEMA_DB_PATH: tmpDbPath },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 

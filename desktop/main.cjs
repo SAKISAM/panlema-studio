@@ -1,6 +1,6 @@
-// 盘了嘛工作台 (Panleme Studio) Electron Desktop Shell
+// 盘了嘛工作台 (Panlema Studio) Electron Desktop Shell
 // Starts the compiled 11-module backend on a free local port with SQLite
-// persisted in app.getPath('userData')/panleme-studio.db, opens native window + tray.
+// persisted in app.getPath('userData')/panlema-studio.db, opens native window + tray.
 
 'use strict';
 
@@ -99,7 +99,7 @@ function resolveRuntimePaths() {
 
   const userDataDir = app.getPath('userData');
   fs.mkdirSync(userDataDir, { recursive: true });
-  const dbPath = path.join(userDataDir, 'panleme-studio.db');
+  const dbPath = path.join(userDataDir, 'panlema-studio.db');
 
   return { appRoot, resRoot, userDataDir, serverEntry, staticDir, artifactsDir, iconPath, dbPath };
 }
@@ -190,9 +190,9 @@ async function startBackendServer() {
     ...process.env,
     PORT: String(serverPort),
     HOST,
-    PANLEME_DB_PATH: paths.dbPath,
-    PANLEME_STATIC_DIR: paths.staticDir,
-    PANLEME_ARTIFACTS_DIR: paths.artifactsDir,
+    PANLEMA_DB_PATH: paths.dbPath,
+    PANLEMA_STATIC_DIR: paths.staticDir,
+    PANLEMA_ARTIFACTS_DIR: paths.artifactsDir,
     NODE_ENV: 'production',
   };
 
@@ -201,7 +201,7 @@ async function startBackendServer() {
     serverChild = utilityProcess.fork(paths.serverEntry, [], {
       env,
       cwd: paths.userDataDir,
-      serviceName: 'panleme-studio-backend',
+      serviceName: 'panlema-studio-backend',
       stdio: 'pipe',
     });
   } else {
@@ -230,7 +230,7 @@ async function startBackendServer() {
     serverChild.stderr.on('data', (chunk) => {
       const msg = String(chunk).trim();
       pushLog('[stderr]', msg);
-      console.error('[Panleme Backend stderr]', msg);
+      console.error('[Panlema Backend stderr]', msg);
     });
   }
 
@@ -249,7 +249,7 @@ function isSafeExternalUrl(rawUrl) {
 
 function createMainWindow(port, iconPath) {
   const win = new BrowserWindow({
-    title: `${APP_NAME} · Panleme Studio`,
+    title: `${APP_NAME} · Panlema Studio`,
     width: 1360,
     height: 860,
     minWidth: 960,
@@ -353,7 +353,7 @@ function createSystemTray(port, iconPath) {
 }
 
 // Safe IPC handlers for preload bridge
-ipcMain.handle('panleme:get-desktop-info', () => {
+ipcMain.handle('panlema:get-desktop-info', () => {
   const paths = resolveRuntimePaths();
   return {
     appName: APP_NAME,
@@ -366,7 +366,7 @@ ipcMain.handle('panleme:get-desktop-info', () => {
   };
 });
 
-ipcMain.handle('panleme:open-external', async (_event, url) => {
+ipcMain.handle('panlema:open-external', async (_event, url) => {
   if (typeof url !== 'string' || !isSafeExternalUrl(url)) {
     return { ok: false, error: '仅允许打开 http/https 链接' };
   }

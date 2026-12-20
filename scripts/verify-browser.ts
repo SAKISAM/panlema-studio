@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 const VERIFY_PORT = 3406;
 const BASE_URL = `http://127.0.0.1:${VERIFY_PORT}`;
 const SCREENSHOT_DIR = path.resolve(process.cwd(), 'artifacts', 'screenshots');
-const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'panleme-studio-browser-'));
+const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'panlema-studio-browser-'));
 const TEST_DB_PATH = path.join(TMP_DIR, 'verify.db');
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -46,7 +46,7 @@ async function main() {
   assert.ok(fs.existsSync(distServerEntry) && fs.existsSync(distWebIndex), '请先运行 npm run build 再执行浏览器验收');
 
   const serverProc: ChildProcess = spawn('node', [distServerEntry], {
-    env: { ...process.env, PORT: String(VERIFY_PORT), PANLEME_DB_PATH: TEST_DB_PATH },
+    env: { ...process.env, PORT: String(VERIFY_PORT), PANLEMA_DB_PATH: TEST_DB_PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -372,7 +372,7 @@ async function main() {
       if (res.status() >= 400) failedResponses.push(`[mobile] ${res.status()} ${res.url()}`);
     });
     await mobilePage.addInitScript(() => {
-      localStorage.setItem('panleme_studio_onboarding_seen_v1', '1');
+      localStorage.setItem('panlema_studio_onboarding_seen_v1', '1');
     });
     await mobilePage.goto(BASE_URL, { waitUntil: 'networkidle' });
     await mobilePage.waitForSelector('[data-testid="mobile-bottom-nav"]');

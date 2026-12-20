@@ -1391,7 +1391,7 @@ pushRouter.delete('/resources/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Native 1-click sync from Panleme Studio local shares table!
+// Native 1-click sync from Panlema Studio local shares table!
 pushRouter.post('/resources/sync-local', (_req, res) => {
   const shares = db
     .prepare("SELECT * FROM shares WHERE status != 'expired' ORDER BY created_at DESC")

@@ -147,11 +147,11 @@ function selectMode(next: PlanDisplayMode) {
             <Unlock class="w-4 h-4 text-[#2F9E5B] shrink-0 mt-0.5" />
             <div>
               <strong>当前为本地单机工作台（已全功能解锁）：</strong>
-              所有 11 大板块均已开放体验；后续商业化发布时，可一键对接「盘了嘛」官网账号鉴权（<code>panleme.cn</code>）完成 VIP 自动激活。
+              所有 11 大板块均已开放体验；后续商业化发布时，可一键对接「盘了嘛」官网账号鉴权（<code>panlema.com</code>）完成 VIP 自动激活。
             </div>
           </div>
           <a
-            href="https://panleme.cn"
+            href="https://panlema.com"
             target="_blank"
             rel="noopener noreferrer"
             class="px-4 py-2 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0"

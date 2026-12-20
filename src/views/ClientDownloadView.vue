@@ -134,7 +134,7 @@ onMounted(async () => {
             <Monitor class="w-6 h-6 text-[#F8B800]" />
           </div>
           <div>
-            <h2 class="font-extrabold text-lg leading-tight">🖥️ 盘了嘛工作台 · 桌面客户端安装包（Panleme Studio）</h2>
+            <h2 class="font-extrabold text-lg leading-tight">🖥️ 盘了嘛工作台 · 桌面客户端安装包（Panlema Studio）</h2>
             <p class="text-xs text-blue-100 mt-0.5">内置完整 11 板块后端 + 自动找空闲端口 + 本机 SQLite 持久化 + 系统托盘常驻</p>
           </div>
         </div>
@@ -152,7 +152,7 @@ onMounted(async () => {
                 <span class="font-extrabold text-sm text-[#1F2437]">🪟 Windows 安装包</span>
                 <span class="px-2 py-0.5 rounded-full bg-[#EEF4FF] text-[#1254CC] text-[10px] font-bold">x64 NSIS</span>
               </div>
-              <div class="text-xs font-mono text-slate-600 break-all">Panleme-Studio-1.0.0-Windows-Setup.exe</div>
+              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-1.0.0-Windows-Setup.exe</div>
               <p class="text-xs text-slate-500 leading-relaxed">支持 Windows 10 / 11，自定义安装目录、自动创建桌面快捷方式与系统托盘图标。</p>
             </div>
             <button
@@ -172,7 +172,7 @@ onMounted(async () => {
                 <span class="font-extrabold text-sm text-[#1F2437]">🍎 macOS 安装包</span>
                 <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">arm64 / x64</span>
               </div>
-              <div class="text-xs font-mono text-slate-600 break-all">Panleme-Studio-1.0.0-macOS-arm64.dmg</div>
+              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-1.0.0-macOS-arm64.dmg</div>
               <p class="text-xs text-slate-500 leading-relaxed">原生支持 M1/M2/M3/M4 芯片与 Intel Mac，拖拽至 Applications 即可双击运行。</p>
             </div>
             <button
@@ -193,7 +193,7 @@ onMounted(async () => {
             </div>
             <ul class="space-y-1.5 text-xs text-slate-700 leading-relaxed">
               <li>✅ 推送 <code class="font-mono font-bold">v*</code> 标签或手动点 Workflow 即自动产出全平台成品</li>
-              <li>✅ 数据库自动持久化至系统 <code class="font-mono">userData/panleme-studio.db</code></li>
+              <li>✅ 数据库自动持久化至系统 <code class="font-mono">userData/panlema-studio.db</code></li>
               <li>✅ 自动检测空闲端口（默认 3005，冲突顺延），双击零配置</li>
             </ul>
           </div>
@@ -213,7 +213,7 @@ onMounted(async () => {
               </div>
               <div>
                 <h2 class="font-extrabold text-lg leading-tight">🧩 盘了嘛助手 · 开源浏览器插件（MV3）</h2>
-                <p class="text-xs text-blue-100 mt-0.5">Panleme Assistant · 轻量开源分发 · 兼容 Chrome / Edge</p>
+                <p class="text-xs text-blue-100 mt-0.5">Panlema Assistant · 轻量开源分发 · 兼容 Chrome / Edge</p>
               </div>
             </div>
             <span
@@ -230,7 +230,7 @@ onMounted(async () => {
               <div class="space-y-1">
                 <div class="text-sm font-extrabold text-[#1F2437] flex items-center gap-1.5">
                   <CheckCircle2 v-if="extInfo?.available" class="w-4 h-4 text-[#2F9E5B]" />
-                  {{ extInfo?.fileName || 'panleme-assistant-extension.zip' }}
+                  {{ extInfo?.fileName || 'panlema-assistant-extension.zip' }}
                 </div>
                 <div class="text-xs text-slate-500">
                   {{ loading ? '正在检测离线包...' : extInfo?.available ? `离线安装包体积：${extInfo.sizeLabel} · Manifest V${extInfo.manifestVersion}` : '离线包尚未构建，请运行 npm run build:extension' }}
@@ -240,7 +240,7 @@ onMounted(async () => {
               <a
                 v-if="extInfo?.available"
                 :href="extInfo.downloadUrl"
-                download="panleme-assistant-extension.zip"
+                download="panlema-assistant-extension.zip"
                 data-testid="download-extension-zip-btn"
                 class="px-5 py-3 rounded-2xl bg-[#1769F5] hover:bg-[#1254CC] text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-lg shadow-[#1769F5]/25 transition"
               >
@@ -277,7 +277,7 @@ onMounted(async () => {
               <ol class="space-y-2.5 text-xs text-slate-700 leading-relaxed">
                 <li class="flex items-start gap-2.5">
                   <span class="w-5 h-5 rounded-full bg-[#1769F5] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">1</span>
-                  <span>点击上方 <strong>「一键下载插件包」</strong>，把下载到的 <code class="px-1.5 py-0.5 rounded bg-slate-100 font-mono">panleme-assistant-extension.zip</code> 右键解压成一个文件夹。</span>
+                  <span>点击上方 <strong>「一键下载插件包」</strong>，把下载到的 <code class="px-1.5 py-0.5 rounded bg-slate-100 font-mono">panlema-assistant-extension.zip</code> 右键解压成一个文件夹。</span>
                 </li>
                 <li class="flex items-start gap-2.5">
                   <span class="w-5 h-5 rounded-full bg-[#1769F5] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">2</span>
@@ -314,7 +314,7 @@ onMounted(async () => {
               <div class="text-xs text-emerald-950 space-y-1 leading-relaxed">
                 <div class="font-extrabold">💡 学员免翻墙分发说明（Microsoft Edge 商店 + 开源离线包双通道）</div>
                 <p>
-                  国内 Windows/Mac 用户自带的 <strong>Microsoft Edge 扩展商店全程国内直连免翻墙</strong>，后续上架 Edge Add-ons 后学员点 1 下「获取」即可自动更新；现阶段直接把本页导出的 <code class="font-mono font-bold">panleme-assistant-extension.zip</code> 发到学员群也能 30 秒拖入直装！
+                  国内 Windows/Mac 用户自带的 <strong>Microsoft Edge 扩展商店全程国内直连免翻墙</strong>，后续上架 Edge Add-ons 后学员点 1 下「获取」即可自动更新；现阶段直接把本页导出的 <code class="font-mono font-bold">panlema-assistant-extension.zip</code> 发到学员群也能 30 秒拖入直装！
                 </p>
               </div>
             </div>

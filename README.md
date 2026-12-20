@@ -1,12 +1,12 @@
-# 盘了嘛工作台（Panleme Studio）
+# 盘了嘛工作台（Panlema Studio）
 
 > **开源、免费起步的多网盘运营与多平台内容分发工作台** · 面向网盘推广者、资源站长与自媒体创作者  
-> 官方网站：**[盘了嘛（panleme.cn）](https://panleme.cn)** · 架构文档：**[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · 开源协议：**MIT License (Open-Core)**
+> 官方网站：**[盘了嘛（panlema.com）](https://panlema.com)** · 开源仓库：**[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio)** · 架构文档：**[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · 开源协议：**MIT License (Open-Core)**
 
-**盘了嘛工作台（Panleme Studio）** 完整集成 **11 大功能板块、34+ 专业页面**，覆盖多网盘一键转链、夸克/百度真实扫码绑定、广告清理与推广植入、批量去水印重命名、分享测活与监控、自动同步与智能追更、AI 智能整理、6 大渠道自动分发，以及三端协作体系：
+**盘了嘛工作台（Panlema Studio）** 完整集成 **11 大功能板块、34+ 专业页面**，覆盖多网盘一键转链、夸克/百度真实扫码绑定、广告清理与推广植入、批量去水印重命名、分享测活与监控、自动同步与智能追更、AI 智能整理、6 大渠道自动分发，以及三端协作体系：
 
-- 🖥️ **盘了嘛工作台桌面端（Panleme Studio）**：Windows（`.exe`）与 macOS（`.dmg`）原生安装包（Electron 36 + Node 22 内置 `node:sqlite`），双击即启全 11 板块本地后端，自动寻空闲端口，SQLite 本地持久化，零云端强制上传。
-- 🧩 **盘了嘛助手浏览器插件（Panleme Assistant）**：轻量开源 Chrome / Microsoft Edge（MV3）侧边栏插件，1 键复用浏览器夸克/百度登录态（免 F12 抄 Cookie）、任意网页嗅探网盘链接、7 大创作平台自动开页填表（0 风控）。
+- 🖥️ **盘了嘛工作台桌面端（Panlema Studio）**：Windows（`.exe`）与 macOS（`.dmg`）原生安装包（Electron 36 + Node 22 内置 `node:sqlite`），双击即启全 11 板块本地后端，自动寻空闲端口，SQLite 本地持久化，零云端强制上传。
+- 🧩 **盘了嘛助手浏览器插件（Panlema Assistant）**：轻量开源 Chrome / Microsoft Edge（MV3）侧边栏插件，1 键复用浏览器夸克/百度登录态（免 F12 抄 Cookie）、任意网页嗅探网盘链接、7 大创作平台自动开页填表（0 风控）。
 - 📱 **手机 2 步极速发（PWA 免安装桌标）**：扫码添加到手机主屏幕，自动生成高清推广配图卡（3:4 / 16:9）与 5 大平台高转化文案，随时随地 2 步极速发社媒。
 
 ---
@@ -30,10 +30,10 @@
 ## 二、快速获取（三端分发）
 
 ### 1. 直接下载桌面安装包与开源插件（推荐）
-在 GitHub Releases 页面下载或运行 GitHub Actions `Release Panleme Studio Installers & Extension` 工作流，即可一键获取全套成品：
-- **Windows 安装包**：`Panleme-Studio-1.0.0-Windows-Setup.exe`（NSIS 安装向导，支持自定义安装路径与系统托盘）
-- **macOS 安装包**：`Panleme-Studio-1.0.0-macOS-arm64.dmg`（Apple Silicon 原生构建，拖拽至 Applications 即可运行）
-- **开源浏览器插件**：`panleme-assistant-extension.zip`（Edge / Chrome 开启开发者模式后拖入 30 秒直装）
+在 GitHub Releases 页面下载或运行 GitHub Actions `Release Panlema Studio Installers & Extension` 工作流，即可一键获取全套成品：
+- **Windows 安装包**：`Panlema-Studio-1.0.0-Windows-Setup.exe`（NSIS 安装向导，支持自定义安装路径与系统托盘）
+- **macOS 安装包**：`Panlema-Studio-1.0.0-macOS-arm64.dmg`（Apple Silicon 原生构建，拖拽至 Applications 即可运行）
+- **开源浏览器插件**：`panlema-assistant-extension.zip`（Edge / Chrome 开启开发者模式后拖入 30 秒直装）
 
 > 推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或在 GitHub Actions 页面点击 **Run workflow** 即可自动云端出包并发布 Release，不污染本机环境。
 
@@ -50,11 +50,11 @@ npm run dev
 # 3. 生产模式（编译前后端并单端口一键启动，默认 PORT=3005）
 npm run build && npm run start
 
-# 4. 构建开源浏览器插件离线包 -> artifacts/panleme-assistant-extension.zip
+# 4. 构建开源浏览器插件离线包 -> artifacts/panlema-assistant-extension.zip
 npm run build:extension
 ```
 
-启动后打开浏览器访问：**http://127.0.0.1:3005**（支持自定义 `PORT=3088` 与 `PANLEME_DB_PATH=/path/to/db`）。
+启动后打开浏览器访问：**http://127.0.0.1:3005**（支持自定义 `PORT=3088` 与 `PANLEMA_DB_PATH=/path/to/db`）。
 
 ---
 
@@ -80,13 +80,13 @@ npm run build:extension
 
 - **默认本地模式（全功能解锁）**：本地源码或桌面客户端默认处于个人全功能解锁模式，全部 11 大板块均开放体验。
 - **公开免费版（MIT 开源核心）**：盘了嘛助手浏览器插件、一键四合一转链、夸克/百度真实扫码绑定、广告清理、链接测活与手机 2 步极速发永久免费开源。
-- **盘了嘛 VIP 会员权益（商业化预留）**：支持在工作台顶部与设置页切换查看 VIP 权益对比，后续可无缝对接 [盘了嘛官网（panleme.cn）](https://panleme.cn) 账号体系实现云端配置同步与团队矩阵服务。
+- **盘了嘛 VIP 会员权益（商业化预留）**：支持在工作台顶部与设置页切换查看 VIP 权益对比，后续可无缝对接 [盘了嘛官网（panlema.com）](https://panlema.com) 账号体系实现云端配置同步与团队矩阵服务。
 
 ---
 
 ## 五、数据隐私与自动化验收
 
-所有网盘 Cookie 与业务数据 100% 存储在您本机 SQLite（本地开发：`data/studio.db`；桌面客户端：`userData/panleme-studio.db`），绝不上传任何第三方服务器。
+所有网盘 Cookie 与业务数据 100% 存储在您本机 SQLite（本地开发：`data/studio.db`；桌面客户端：`userData/panlema-studio.db`），绝不上传任何第三方服务器。
 
 ```bash
 # 类型检查 + 前后端生产构建 + 浏览器插件构建
@@ -107,4 +107,4 @@ npm run verify:browser
 
 ## 六、开源协议
 
-本项目基于 **[MIT License](LICENSE)** 开源发布。欢迎在 [盘了嘛官网（panleme.cn）](https://panleme.cn) 获取更多网盘推广教程与最新客户端更新。
+本项目基于 **[MIT License](LICENSE)** 开源发布。欢迎在 [盘了嘛官网（panlema.com）](https://panlema.com) 获取更多网盘推广教程与最新客户端更新。

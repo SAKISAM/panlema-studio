@@ -122,7 +122,7 @@ const EXPRESS_PLATFORMS: ExpressPlatformSpec[] = [
 const recentShares = ref<ShareRecord[]>([]);
 const selectedShareId = ref('');
 const title = ref('2026最新4K高分精选合集（纯净无广告版）');
-const shareUrl = ref('https://pan.quark.cn/s/panleme889966');
+const shareUrl = ref('https://pan.quark.cn/s/panlema889966');
 const passcode = ref('8866');
 const driveType = ref<DriveType>('quark');
 const tagsText = ref('已清他人广告, 高清无水印原档, 转存永久防失联');
@@ -255,7 +255,7 @@ async function copyToClipboardSafe(text: string): Promise<boolean> {
   }
 }
 
-function downloadCardImage(filenamePrefix = 'panleme-promo') {
+function downloadCardImage(filenamePrefix = 'panlema-promo') {
   if (!cardDataUrl.value) regenerateCard();
   if (!cardDataUrl.value) return;
   const a = document.createElement('a');
@@ -282,7 +282,7 @@ async function handleStep1Prepare(spec: ExpressPlatformSpec) {
     showLongPressModal.value = true;
     toast.success(`✅ 已复制【${spec.name}】成品文案！长按弹出配图可存相册，随后点第 2 步直达 App！`);
   } else {
-    downloadCardImage(`panleme-${spec.id}`);
+    downloadCardImage(`panlema-${spec.id}`);
     toast.success(`✅ 第 1 步完成：已复制【${spec.name}】成品文案并下载高清配图！`);
   }
 
@@ -523,7 +523,7 @@ onMounted(() => {
               type="button"
               data-testid="download-promo-card-btn"
               class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-1"
-              @click="downloadCardImage('panleme-card')"
+              @click="downloadCardImage('panlema-card')"
             >
               <Download class="w-3.5 h-3.5" />
               保存配图
@@ -766,7 +766,7 @@ onMounted(() => {
           <button
             type="button"
             class="py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs"
-            @click="downloadCardImage('panleme-promo')"
+            @click="downloadCardImage('panlema-promo')"
           >
             直接下载 PNG
           </button>

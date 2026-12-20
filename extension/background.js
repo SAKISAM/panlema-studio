@@ -1,4 +1,4 @@
-// 盘了嘛助手 (Panleme Assistant) MV3 Background Service Worker
+// 盘了嘛助手 (Panlema Assistant) MV3 Background Service Worker
 // Coordinates SidePanel opening, browser cookie sync (zero cookie leak),
 // 7-platform login status detection, page link sniffing, and multi-platform sync.
 
@@ -200,7 +200,7 @@ async function handleCheckPlatformLogins() {
       const map = await collectCookiesForDomains(domains);
       loggedIn = p.authCookieNames.some((name) => map.has(name));
     } else if (p.id === 'xiuluo') {
-      // Built-in local Panleme Studio Xiuluo workbench ready
+      // Built-in local Panlema Studio Xiuluo workbench ready
       loggedIn = true;
     }
 
@@ -220,7 +220,7 @@ async function handleCheckPlatformLogins() {
 
 async function ensureContentScript(tabId) {
   try {
-    const ping = await chrome.tabs.sendMessage(tabId, { type: 'PANLEME_PING' });
+    const ping = await chrome.tabs.sendMessage(tabId, { type: 'PANLEMA_PING' });
     if (ping && ping.ok) return true;
   } catch {
     // inject below

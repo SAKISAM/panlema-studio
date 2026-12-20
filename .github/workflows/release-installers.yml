@@ -1,4 +1,4 @@
-name: Release Panleme Studio Installers & Extension
+name: Release Panlema Studio Installers & Extension
 
 on:
   push:
@@ -45,8 +45,8 @@ jobs:
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: panleme-studio-windows
-          path: release/Panleme-Studio-*-Windows-Setup.exe
+          name: panlema-studio-windows
+          path: release/Panlema-Studio-*-Windows-Setup.exe
           if-no-files-found: error
 
   build-macos:
@@ -78,12 +78,12 @@ jobs:
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: panleme-studio-macos-arm64
-          path: release/Panleme-Studio-*-macOS-arm64.dmg
+          name: panlema-studio-macos-arm64
+          path: release/Panlema-Studio-*-macOS-arm64.dmg
           if-no-files-found: error
 
   build-extension:
-    name: Build Panleme Assistant Extension (.zip)
+    name: Build Panlema Assistant Extension (.zip)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -106,8 +106,8 @@ jobs:
       - name: Upload extension zip artifact
         uses: actions/upload-artifact@v4
         with:
-          name: panleme-assistant-extension
-          path: artifacts/panleme-assistant-extension.zip
+          name: panlema-assistant-extension
+          path: artifacts/panlema-assistant-extension.zip
           if-no-files-found: error
 
   publish-release:
@@ -149,11 +149,13 @@ jobs:
           name: 盘了嘛工作台 ${{ steps.meta.outputs.tag }}
           fail_on_unmatched_files: true
           body: |
-            ## 盘了嘛工作台（Panleme Studio）${{ steps.meta.outputs.tag }} 全平台发布包
+            ## 盘了嘛工作台（Panlema Studio）${{ steps.meta.outputs.tag }} 全平台发布包
 
-            - **Windows 安装包**：`Panleme-Studio-*-Windows-Setup.exe`（NSIS 安装向导，支持自定义路径，内置 11 大板块本地后端与 SQLite 持久化）
-            - **macOS 安装包（Apple Silicon）**：`Panleme-Studio-*-macOS-arm64.dmg`（拖拽至 Applications 即可运行；首次打开如遇未签名提示，请在系统设置「隐私与安全性」中点击「仍要打开」）
-            - **开源浏览器插件**：`panleme-assistant-extension.zip`（盘了嘛助手 · Chrome / Edge MV3 免翻墙离线包）
+            > 官方网站：[panlema.com](https://panlema.com) · 开源仓库：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio)
+
+            - **Windows 安装包**：`Panlema-Studio-*-Windows-Setup.exe`（NSIS 安装向导，支持自定义路径，内置 11 大板块本地后端与 SQLite 持久化）
+            - **macOS 安装包（Apple Silicon）**：`Panlema-Studio-*-macOS-arm64.dmg`（拖拽至 Applications 即可运行；首次打开如遇未签名提示，请在系统设置「隐私与安全性」中点击「仍要打开」）
+            - **开源浏览器插件**：`panlema-assistant-extension.zip`（盘了嘛助手 · Panlema Assistant · Chrome / Edge MV3 免翻墙离线包）
             - **校验文件**：`SHA256SUMS.txt`（所有发布包 SHA256 完整性校验和）
           files: |
             dist-release/*

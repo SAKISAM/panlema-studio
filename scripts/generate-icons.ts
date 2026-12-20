@@ -12,17 +12,17 @@ function resolveChrome(): string | undefined {
   return candidates.find((p) => fs.existsSync(p));
 }
 
-// Official Panleme ("盘了嘛") cloud silhouette + upward stepped arrow emblem
-function buildPanlemeIconSvg(size: number, rounded = true): string {
+// Official Panlema ("盘了嘛") cloud silhouette + upward stepped arrow emblem
+function buildPanlemaIconSvg(size: number, rounded = true): string {
   const rx = rounded ? 112 : 0;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="panlemeBg" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="panlemaBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#1769F5"/>
       <stop offset="100%" stop-color="#1254CC"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="${rx}" fill="url(#panlemeBg)"/>
+  <rect width="512" height="512" rx="${rx}" fill="url(#panlemaBg)"/>
   <circle cx="412" cy="96" r="88" fill="#FFFFFF" opacity="0.08"/>
   <circle cx="96" cy="420" r="108" fill="#FFFFFF" opacity="0.06"/>
   <g transform="translate(-80, -14) scale(0.54)">
@@ -58,7 +58,7 @@ async function main() {
         deviceScaleFactor: 1,
       });
       await page.setContent(
-        `<!doctype html><html><body style="margin:0;padding:0;background:transparent;overflow:hidden;width:${t.size}px;height:${t.size}px;">${buildPanlemeIconSvg(t.size, t.rounded)}</body></html>`
+        `<!doctype html><html><body style="margin:0;padding:0;background:transparent;overflow:hidden;width:${t.size}px;height:${t.size}px;">${buildPanlemaIconSvg(t.size, t.rounded)}</body></html>`
       );
       await page.screenshot({
         path: fullPath,

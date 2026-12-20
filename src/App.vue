@@ -132,7 +132,7 @@ const {
   toggleShowDemoSandbox,
 } = useWorkspaceMode();
 
-const ONBOARDING_KEY = 'panleme_studio_onboarding_seen_v1';
+const ONBOARDING_KEY = 'panlema_studio_onboarding_seen_v1';
 
 const navGroups: NavGroup[] = [
   {
@@ -402,7 +402,7 @@ onUnmounted(() => {
           <BrandMark size="md" badge />
           <div v-if="!sidebarCollapsed" class="min-w-0">
             <div class="font-extrabold text-base tracking-tight text-[#1F2437] leading-none truncate">盘了嘛工作台</div>
-            <div class="text-[11px] text-slate-500 mt-1 font-semibold truncate">Panleme Studio · 全 11 板块</div>
+            <div class="text-[11px] text-slate-500 mt-1 font-semibold truncate">Panlema Studio · 全 11 板块</div>
           </div>
         </div>
         <button

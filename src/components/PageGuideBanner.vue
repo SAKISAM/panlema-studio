@@ -8,7 +8,7 @@ const props = defineProps<{
   steps: [string, string, string];
 }>();
 
-const HIDE_ALL_KEY = 'panleme_hide_page_tips_v1';
+const HIDE_ALL_KEY = 'panlema_hide_page_tips_v1';
 
 const hiddenGlobally = ref(false);
 const expanded = ref(false);

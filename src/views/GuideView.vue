@@ -154,7 +154,7 @@ onMounted(async () => {
         <div class="space-y-2.5 max-w-2xl">
           <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold">
             <GraduationCap class="w-4 h-4 text-[#F8B800]" />
-            盘了嘛工作台（Panleme Studio）· 11 大板块零精简全功能地图
+            盘了嘛工作台（Panlema Studio）· 11 大板块零精简全功能地图
           </div>
           <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">新人指引中心 · 6 阶段玩转网盘与多平台自动分发</h1>
           <p class="text-sm sm:text-base text-blue-100 leading-relaxed">

@@ -11,7 +11,7 @@ import { DEFAULT_AD_KEYWORDS, DEFAULT_AD_EXTENSIONS, DEFAULT_RENAME_RULES } from
 
 const TEST_PORT = 3405;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
-const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'panleme-studio-e2e-'));
+const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'panlema-studio-e2e-'));
 const TEST_DB_PATH = path.join(TMP_DIR, 'e2e.db');
 
 let serverProc: ChildProcess | null = null;
@@ -48,7 +48,7 @@ async function runTests() {
     console.log('✅ PASS');
   }
 
-  console.log('\n🧪 开始运行 盘了嘛工作台 (Panleme Studio) 全流程 E2E 与适配器验收测试\n');
+  console.log('\n🧪 开始运行 盘了嘛工作台 (Panlema Studio) 全流程 E2E 与适配器验收测试\n');
 
   // ── Part A: Pure Unit Tests (Parser, Ad Cleaner, Real Adapters) ────────────
   await test('多网盘链接提取器覆盖全部 8 大网盘 + 提取码识别 + 去重', () => {
@@ -115,7 +115,7 @@ async function runTests() {
 
   // ── Part B: Live Server Full-Stack E2E Tests ───────────────────────────────
   serverProc = spawn('npx', ['tsx', 'server/index.ts'], {
-    env: { ...process.env, PORT: String(TEST_PORT), PANLEME_DB_PATH: TEST_DB_PATH },
+    env: { ...process.env, PORT: String(TEST_PORT), PANLEMA_DB_PATH: TEST_DB_PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitForHealth();
@@ -125,7 +125,7 @@ async function runTests() {
     assert.equal(status, 200);
     assert.equal(data.ok, true);
     assert.equal(data.app, '盘了嘛工作台');
-    assert.equal(data.brand, 'Panleme Studio');
+    assert.equal(data.brand, 'Panlema Studio');
     assert.ok(data.accounts >= 2);
     assert.ok(data.shares >= 4);
   });
@@ -401,7 +401,7 @@ async function runTests() {
       body: JSON.stringify({
         accountId: 'acc_sandbox_quark',
         targetDirPath: '/E2E新建测试夹',
-        files: [{ name: '测试说明.txt', sizeBytes: 256, mimeType: 'text/plain', content: 'Hello Panleme' }],
+        files: [{ name: '测试说明.txt', sizeBytes: 256, mimeType: 'text/plain', content: 'Hello Panlema' }],
       }),
     });
     assert.equal(uplRes.status, 201);
@@ -418,7 +418,7 @@ async function runTests() {
     );
     assert.equal(infoRes.status, 200);
     assert.equal(infoRes.data.previewType, 'text');
-    assert.ok(infoRes.data.previewText.includes('Hello Panleme'));
+    assert.ok(infoRes.data.previewText.includes('Hello Panlema'));
 
     const origRes = await apiJson<any>('/api/original-dirs', {
       method: 'POST',
@@ -647,13 +647,13 @@ async function runTests() {
       body: JSON.stringify({
         delayMinMs: 900,
         delayMaxMs: 2200,
-        customShareDomain: 'https://go.panleme.local',
+        customShareDomain: 'https://go.panlema.local',
         aiModel: 'deepseek-chat',
       }),
     });
     assert.equal(setRes.status, 200);
     assert.equal(setRes.data.settings.delayMinMs, 900);
-    assert.equal(setRes.data.settings.customShareDomain, 'https://go.panleme.local');
+    assert.equal(setRes.data.settings.customShareDomain, 'https://go.panlema.local');
   });
 
   // ── Part D: Multi-Platform Distribution Engine All 10 Modules E2E ─────────
@@ -967,7 +967,7 @@ async function runTests() {
     assert.equal(infoRes.status, 200);
     assert.equal(infoRes.data.available, true);
     assert.equal(infoRes.data.manifestVersion, 3);
-    assert.equal(infoRes.data.fileName, 'panleme-assistant-extension.zip');
+    assert.equal(infoRes.data.fileName, 'panlema-assistant-extension.zip');
     assert.ok(infoRes.data.name.includes('盘了嘛助手'));
     assert.ok(infoRes.data.sizeBytes > 1000);
     assert.ok(Array.isArray(infoRes.data.supportedPlatforms) && infoRes.data.supportedPlatforms.length === 7);

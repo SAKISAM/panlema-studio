@@ -84,7 +84,7 @@ export async function verifyPlatformAccount(row: PushAccountRow): Promise<Platfo
         const res = await fetchWithTimeout(`${siteUrl}/?my.htm`, {
           headers: {
             Cookie: cookie,
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) PanlemeStudio/1.0',
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) PanlemaStudio/1.0',
           },
           redirect: 'manual',
         });

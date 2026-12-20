@@ -15,8 +15,8 @@ export function createApp() {
   app.use('/api', apiRouter);
 
   // Serve built Vue SPA in production single-port & Electron desktop mode
-  const distDir = process.env.PANLEME_STATIC_DIR
-    ? path.resolve(process.env.PANLEME_STATIC_DIR)
+  const distDir = process.env.PANLEMA_STATIC_DIR
+    ? path.resolve(process.env.PANLEMA_STATIC_DIR)
     : path.resolve(process.cwd(), 'dist');
 
   if (fs.existsSync(distDir)) {
@@ -45,6 +45,6 @@ const HOST = process.env.HOST || '127.0.0.1';
 const app = createApp();
 
 app.listen(PORT, HOST, () => {
-  console.log(`\n🚀 盘了嘛工作台 (Panleme Studio) 服务已启动: http://${HOST}:${PORT}`);
+  console.log(`\n🚀 盘了嘛工作台 (Panlema Studio) 服务已启动: http://${HOST}:${PORT}`);
   console.log(`   - API 健康检查: http://${HOST}:${PORT}/api/health\n`);
 });

@@ -1,4 +1,4 @@
-// 盘了嘛助手 (Panleme Assistant) MV3 SidePanel Controller
+// 盘了嘛助手 (Panlema Assistant) MV3 SidePanel Controller
 // Works seamlessly inside Chrome/Edge SidePanel AND in standalone preview mode.
 
 (() => {
@@ -45,8 +45,8 @@
       state.xiuluoUrl = String(stored.xiuluoUrl || '').trim();
     } else {
       try {
-        state.backendUrl = (localStorage.getItem('panleme_ext_backend') || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
-        state.xiuluoUrl = localStorage.getItem('panleme_ext_xiuluo') || '';
+        state.backendUrl = (localStorage.getItem('panlema_ext_backend') || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
+        state.xiuluoUrl = localStorage.getItem('panlema_ext_xiuluo') || '';
       } catch {
         // ignore in restricted file:// origins
       }
@@ -67,8 +67,8 @@
       await chrome.storage.local.set({ backendUrl: state.backendUrl, xiuluoUrl: state.xiuluoUrl });
     } else {
       try {
-        localStorage.setItem('panleme_ext_backend', state.backendUrl);
-        localStorage.setItem('panleme_ext_xiuluo', state.xiuluoUrl);
+        localStorage.setItem('panlema_ext_backend', state.backendUrl);
+        localStorage.setItem('panlema_ext_xiuluo', state.xiuluoUrl);
       } catch {
         // ignore
       }

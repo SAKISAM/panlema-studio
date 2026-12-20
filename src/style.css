@@ -1,29 +1,29 @@
 @import "tailwindcss";
 
 :root {
-  /* 盘了嘛 (Panleme) 官方品牌视觉规范 */
-  --panleme-blue: #1769F5;
-  --panleme-blue-strong: #1254CC;
-  --panleme-blue-soft: #EEF4FF;
-  --panleme-shell: #F6F2E8;
-  --panleme-shell-hi: #FCFBF7;
-  --panleme-surface: #FFFFFF;
-  --panleme-line: #E2DAC9;
-  --panleme-ink: #1F2437;
-  --panleme-ink-muted: #626B76;
-  --panleme-gold: #F8B800;
-  --panleme-gold-dark: #C47F00;
-  --panleme-crimson: #D0365E;
-  --panleme-mint: #2F9E5B;
-  --panleme-radius-control: 10px;
-  --panleme-radius-card: 16px;
+  /* 盘了嘛 (Panlema) 官方品牌视觉规范 */
+  --panlema-blue: #1769F5;
+  --panlema-blue-strong: #1254CC;
+  --panlema-blue-soft: #EEF4FF;
+  --panlema-shell: #F6F2E8;
+  --panlema-shell-hi: #FCFBF7;
+  --panlema-surface: #FFFFFF;
+  --panlema-line: #E2DAC9;
+  --panlema-ink: #1F2437;
+  --panlema-ink-muted: #626B76;
+  --panlema-gold: #F8B800;
+  --panlema-gold-dark: #C47F00;
+  --panlema-crimson: #D0365E;
+  --panlema-mint: #2F9E5B;
+  --panlema-radius-control: 10px;
+  --panlema-radius-card: 16px;
 }
 
 @layer base {
   body {
     font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: var(--panleme-shell);
-    color: var(--panleme-ink);
+    background-color: var(--panlema-shell);
+    color: var(--panlema-ink);
   }
 
   button:not(:disabled) {
@@ -32,9 +32,9 @@
 }
 
 .studio-card {
-  background: var(--panleme-surface);
-  border: 1px solid var(--panleme-line);
-  border-radius: var(--panleme-radius-card);
+  background: var(--panlema-surface);
+  border: 1px solid var(--panlema-line);
+  border-radius: var(--panlema-radius-card);
   box-shadow: 0 3px 14px rgba(31, 36, 55, 0.045);
 }
 
@@ -48,16 +48,16 @@
   border-color: #C9D9FA;
 }
 
-.panleme-btn-primary {
-  background-color: var(--panleme-blue);
+.panlema-btn-primary {
+  background-color: var(--panlema-blue);
   color: #FFFFFF;
 }
 
-.panleme-btn-primary:hover {
-  background-color: var(--panleme-blue-strong);
+.panlema-btn-primary:hover {
+  background-color: var(--panlema-blue-strong);
 }
 
-.panleme-vip-pill {
+.panlema-vip-pill {
   background: linear-gradient(135deg, #FEF3C7, #FDE68A);
   color: #78350F;
   border: 1px solid #F59E0B;

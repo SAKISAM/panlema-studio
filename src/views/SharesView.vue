@@ -128,7 +128,7 @@ async function handleExport(format: 'csv' | 'txt') {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `panleme-shares-${new Date().toISOString().slice(0, 10)}.${format}`;
+    a.download = `panlema-shares-${new Date().toISOString().slice(0, 10)}.${format}`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success(`已导出 ${res.count} 条分享链接为 ${format.toUpperCase()} 文件！`);

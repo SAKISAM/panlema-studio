@@ -1,7 +1,7 @@
-# 盘了嘛工作台（Panleme Studio）开源架构文档
+# 盘了嘛工作台（Panlema Studio）开源架构文档
 
 > **项目定位**：面向网盘推广者、资源站长与自媒体创作者的开源多网盘运营与多平台内容分发工作台。  
-> **官方网站**：[panleme.cn](https://panleme.cn) · **开源协议**：MIT License (Open-Core)
+> **官方网站**：[panlema.com](https://panlema.com) · **开源仓库**：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio) · **开源协议**：MIT License (Open-Core)
 
 ---
 
@@ -31,8 +31,8 @@
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                     SQLite WAL 本地持久化存储                            │
-│  - 源码开发模式：data/studio.db（可通过 PANLEME_DB_PATH 自定义）          │
-│  - 桌面客户端模式：app.getPath('userData')/panleme-studio.db             │
+│  - 源码开发模式：data/studio.db（可通过 PANLEMA_DB_PATH 自定义）          │
+│  - 桌面客户端模式：app.getPath('userData')/panlema-studio.db             │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,7 +46,7 @@
 | `server/` | Express 5 后端服务、SQLite 表结构（`db.ts` / `pushDb.ts`）、网盘适配器、扫码与多平台分发路由 |
 | `shared/` | 前后端共享 TypeScript 类型定义（`shared/types.ts`） |
 | `desktop/` | Electron 桌面端主进程（`main.cjs`）、安全 Preload 桥接（`preload.cjs`）与桌面图标资源 |
-| `extension/` | 盘了嘛助手（Panleme Assistant）Chrome / Edge Manifest V3 开源浏览器插件源码 |
+| `extension/` | 盘了嘛助手（Panlema Assistant）Chrome / Edge Manifest V3 开源浏览器插件源码 |
 | `public/` | PWA 清单（`manifest.webmanifest`）、Service Worker（`sw.js`）与品牌图标 |
 | `scripts/` | E2E 自动化测试、浏览器验收、插件打包与图标生成脚本 |
 | `.github/workflows/` | GitHub Actions 全平台自动化出包流水线（Windows NSIS / macOS DMG / 插件 ZIP / Release） |
@@ -74,7 +74,7 @@
 ### 4.1 Electron 桌面端（`desktop/` + `electron-builder.yml`）
 - **零外部数据库依赖**：Electron 36 内置 Node.js 22.19+，原生提供 `node:sqlite`，打包无需任何 C++ 原生模块重编译。
 - **独立后端进程**：`desktop/main.cjs` 通过 `utilityProcess.fork()` 启动已编译的 `dist-server/server/index.js`，并设置工作目录为可写的 `app.getPath('userData')`。
-- **安全可写路径**：通过环境变量 `PANLEME_DB_PATH` 将 SQLite 写入 `userData/panleme-studio.db`，避免向只读的 `app.asar` 或安装目录写入数据；静态页面（`PANLEME_STATIC_DIR`）与插件离线包（`PANLEME_ARTIFACTS_DIR`）通过 `extraResources` 提供。
+- **安全可写路径**：通过环境变量 `PANLEMA_DB_PATH` 将 SQLite 写入 `userData/panlema-studio.db`，避免向只读的 `app.asar` 或安装目录写入数据；静态页面（`PANLEMA_STATIC_DIR`）与插件离线包（`PANLEMA_ARTIFACTS_DIR`）通过 `extraResources` 提供。
 - **自动端口与系统托盘**：默认探测 `127.0.0.1:3005`，若被占用自动顺延至空闲端口；关闭主窗口默认最小化到系统托盘，支持一键在默认浏览器打开或重启本地后端。
 
 ### 4.2 开源浏览器插件（`extension/`）
@@ -103,8 +103,8 @@ npm run desktop:pack:mac   # macOS arm64 DMG (.dmg)
 ```
 
 GitHub Actions 工作流（`.github/workflows/release-installers.yml`）在推送 `v*` 标签或手动触发 `workflow_dispatch` 时，并行构建：
-- `Panleme-Studio-<version>-Windows-Setup.exe`（`windows-latest`）
-- `Panleme-Studio-<version>-macOS-arm64.dmg`（`macos-14`，显式关闭无证书自动签名）
-- `panleme-assistant-extension.zip`（`ubuntu-latest`）
+- `Panlema-Studio-<version>-Windows-Setup.exe`（`windows-latest`）
+- `Panlema-Studio-<version>-macOS-arm64.dmg`（`macos-14`，显式关闭无证书自动签名）
+- `panlema-assistant-extension.zip`（`ubuntu-latest`）
 
 全部构建成功后自动汇总并生成 `SHA256SUMS.txt` 发布至 GitHub Releases。

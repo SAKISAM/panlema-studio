@@ -7,7 +7,7 @@ const ROOT = process.cwd();
 const EXT_SRC = path.resolve(ROOT, 'extension');
 const EXT_DIST = path.resolve(EXT_SRC, 'dist');
 const ARTIFACTS_DIR = path.resolve(ROOT, 'artifacts');
-const ZIP_PATH = path.resolve(ARTIFACTS_DIR, 'panleme-assistant-extension.zip');
+const ZIP_PATH = path.resolve(ARTIFACTS_DIR, 'panlema-assistant-extension.zip');
 
 const COPY_ITEMS = [
   'manifest.json',
@@ -60,7 +60,7 @@ function validateManifest(distDir: string) {
 }
 
 function main() {
-  console.log('\n📦 开始构建 盘了嘛助手 (Panleme Assistant) Chrome / Edge (MV3) 开源浏览器插件...\n');
+  console.log('\n📦 开始构建 盘了嘛助手 (Panlema Assistant) Chrome / Edge (MV3) 开源浏览器插件...\n');
 
   // 1. Clean and copy into extension/dist
   fs.rmSync(EXT_DIST, { recursive: true, force: true });
@@ -75,7 +75,7 @@ function main() {
   // 2. Validate MV3 manifest and all assets
   const manifest = validateManifest(EXT_DIST);
 
-  // 3. Package artifacts/panleme-assistant-extension.zip
+  // 3. Package artifacts/panlema-assistant-extension.zip
   fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
   if (fs.existsSync(ZIP_PATH)) {
     fs.unlinkSync(ZIP_PATH);
@@ -95,7 +95,7 @@ function main() {
     execFileSync('zip', ['-r', '-q', ZIP_PATH, '.'], { cwd: EXT_DIST });
   }
 
-  assert.ok(fs.existsSync(ZIP_PATH), 'Failed to create artifacts/panleme-assistant-extension.zip');
+  assert.ok(fs.existsSync(ZIP_PATH), 'Failed to create artifacts/panlema-assistant-extension.zip');
   const zipStat = fs.statSync(ZIP_PATH);
   assert.ok(zipStat.size > 1000, `Extension zip looks too small (${zipStat.size} bytes)`);
 

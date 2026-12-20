@@ -35,11 +35,11 @@ function formatFileSize(bytes: number): string {
 
 function getExtensionPaths() {
   const root = process.cwd();
-  const artifactsDir = process.env.PANLEME_ARTIFACTS_DIR
-    ? path.resolve(process.env.PANLEME_ARTIFACTS_DIR)
+  const artifactsDir = process.env.PANLEMA_ARTIFACTS_DIR
+    ? path.resolve(process.env.PANLEMA_ARTIFACTS_DIR)
     : path.resolve(root, 'artifacts');
   return {
-    zipPath: path.resolve(artifactsDir, 'panleme-assistant-extension.zip'),
+    zipPath: path.resolve(artifactsDir, 'panlema-assistant-extension.zip'),
     distManifestPath: path.resolve(root, 'extension', 'dist', 'manifest.json'),
     srcManifestPath: path.resolve(root, 'extension', 'manifest.json'),
   };
@@ -252,7 +252,7 @@ clientRoutesRouter.get('/downloads/extension-info', (_req, res) => {
     name,
     version,
     manifestVersion,
-    fileName: 'panleme-assistant-extension.zip',
+    fileName: 'panlema-assistant-extension.zip',
     sizeBytes,
     sizeLabel: formatFileSize(sizeBytes),
     updatedAt,
@@ -283,7 +283,7 @@ clientRoutesRouter.get('/downloads/extension', (_req, res, next) => {
   }
 
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', 'attachment; filename="panleme-assistant-extension.zip"');
+  res.setHeader('Content-Disposition', 'attachment; filename="panlema-assistant-extension.zip"');
   res.setHeader('Content-Length', String(stat.size));
   res.setHeader('Cache-Control', 'no-cache');
 

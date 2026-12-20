@@ -292,7 +292,7 @@ followAndLibraryRouter.post('/libraries', (req, res) => {
   }
   const id = genId('lib');
   const now = new Date().toISOString();
-  const shareCode = `PANLEME-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const shareCode = `PANLEMA-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const coverUrl = 'linear-gradient(135deg,#2563EB,#7C3AED)';
 
   db.prepare(
@@ -655,7 +655,7 @@ followAndLibraryRouter.post('/subscriptions/import-password', (req, res) => {
     return;
   }
 
-  // Case 2: Match shared library code (e.g. PANLEME-MOV-4K88)
+  // Case 2: Match shared library code (e.g. PANLEMA-MOV-4K88)
   const libMatch = db
     .prepare('SELECT * FROM resource_libraries WHERE UPPER(share_code) = UPPER(?)')
     .get(rawInput) as any;
@@ -720,7 +720,7 @@ followAndLibraryRouter.post('/subscriptions/import-password', (req, res) => {
     return;
   }
 
-  // Case 4: Custom subscription token format (e.g. PANLEME-xxx / SUB-xxx)
+  // Case 4: Custom subscription token format (e.g. PANLEMA-xxx / SUB-xxx)
   const id = genId('sub');
   const cleanCode = rawInput.slice(0, 32).toUpperCase();
   const demoItems = [

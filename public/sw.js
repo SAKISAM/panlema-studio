@@ -1,7 +1,7 @@
-// 盘了嘛工作台 (Panleme Studio) Lightweight Network-First Service Worker
+// 盘了嘛工作台 (Panlema Studio) Lightweight Network-First Service Worker
 // Strictly NEVER intercepts /api/* requests so local/remote backend calls always stay live.
 
-const CACHE_NAME = 'panleme-studio-shell-v1';
+const CACHE_NAME = 'panlema-studio-shell-v1';
 const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/brand/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

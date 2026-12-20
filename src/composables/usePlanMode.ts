@@ -11,7 +11,7 @@ export interface PlanModeMeta {
   pillClass: string;
 }
 
-const STORAGE_KEY = 'panleme_plan_mode_v1';
+const STORAGE_KEY = 'panlema_plan_mode_v1';
 
 const PLAN_MODES: Record<PlanDisplayMode, PlanModeMeta> = {
   local_full: {
@@ -36,7 +36,7 @@ const PLAN_MODES: Record<PlanDisplayMode, PlanModeMeta> = {
     shortLabel: 'VIP 会员',
     title: '盘了嘛 VIP 会员权益（官网账号鉴权预留）',
     subtitle: '面向高效推广者与团队：6 大平台全自动轮发、AI 智能整理与 TMDB 刮削、QQ 群定时矩阵、开放 API 与云端同步。',
-    pillClass: 'panleme-vip-pill hover:brightness-95',
+    pillClass: 'panlema-vip-pill hover:brightness-95',
   },
 };
 
