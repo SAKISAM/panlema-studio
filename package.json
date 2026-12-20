@@ -1,0 +1,50 @@
+{
+  "name": "panleme-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "license": "MIT",
+  "description": "盘了嘛工作台 (Panleme Studio) — 多网盘运营与多平台分发开源工作台",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c blue,green \"tsx watch server/index.ts\" \"vite\"",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:web": "vite",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:extension": "tsx scripts/build-extension.ts",
+    "desktop:dev": "electron desktop/main.cjs",
+    "desktop:pack:win": "electron-builder --win nsis --x64 --config electron-builder.yml --publish never",
+    "desktop:pack:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never",
+    "desktop:pack:mac:all": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --x64 --config electron-builder.yml --publish never",
+    "start": "node dist-server/server/index.js",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test:e2e": "tsx scripts/test-e2e.ts",
+    "verify:browser": "tsx scripts/verify-browser.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "lucide-vue-next": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.3",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-vue": "^5.2.3",
+    "concurrently": "^9.1.2",
+    "electron": "^36.9.5",
+    "electron-builder": "^26.0.12",
+    "playwright-core": "^1.52.0",
+    "tailwindcss": "^4.1.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.3",
+    "vue-tsc": "^2.2.8"
+  }
+}

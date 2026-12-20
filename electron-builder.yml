@@ -1,0 +1,73 @@
+appId: cn.panleme.studio
+productName: 盘了嘛工作台
+copyright: Copyright © 2026 盘了嘛 (Panleme)
+asar: true
+
+directories:
+  output: release
+  buildResources: desktop/resources
+
+files:
+  - desktop/main.cjs
+  - desktop/preload.cjs
+  - desktop/resources/icon.png
+  - dist/**/*
+  - dist-server/**/*
+  - package.json
+  - "!node_modules/.cache/**"
+  - "!artifacts/**"
+  - "!data/**"
+  - "!docs/**"
+  - "!scripts/**"
+  - "!src/**"
+  - "!server/**"
+  - "!extension/**"
+
+extraResources:
+  - from: dist
+    to: dist
+  - from: artifacts/panleme-assistant-extension.zip
+    to: artifacts/panleme-assistant-extension.zip
+  - from: desktop/resources/icon.png
+    to: icon.png
+
+win:
+  icon: desktop/resources/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Panleme-Studio-${version}-Windows-Setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 盘了嘛工作台
+  uninstallDisplayName: 盘了嘛工作台 (Panleme Studio)
+  deleteAppDataOnUninstall: false
+
+mac:
+  icon: desktop/resources/icon.png
+  category: public.app-category.productivity
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: Panleme-Studio-${version}-macOS-${arch}.${ext}
+
+dmg:
+  title: 盘了嘛工作台安装程序
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications

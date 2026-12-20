@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>盘了嘛助手 · Panleme Assistant 侧边栏</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <div class="sp-shell" data-testid="extension-sidepanel">
+      <!-- Brand Header -->
+      <header class="sp-header">
+        <div class="sp-brand">
+          <img src="icons/icon-48.png" alt="盘了嘛助手" class="sp-logo" />
+          <div>
+            <div class="sp-title">盘了嘛助手</div>
+            <div class="sp-subtitle">Panleme Assistant · 0 风控多平台直发</div>
+          </div>
+        </div>
+        <span id="connBadge" class="sp-badge sp-badge-muted">检测连接中</span>
+      </header>
+
+      <!-- Collapsible 3-Step Beginner Tip -->
+      <section class="sp-guide" id="beginnerGuide">
+        <div class="sp-guide-head">
+          <span class="sp-guide-title">🎓 3 步新人上手提示</span>
+          <button type="button" id="toggleGuideBtn" class="sp-link-btn">收起</button>
+        </div>
+        <div id="guideBody" class="sp-guide-steps">
+          <div class="sp-step"><span>1</span>点「复用夸克/百度登录态」，免 F12 抄 Cookie 直接绑定账号</div>
+          <div class="sp-step"><span>2</span>抓本页资源或粘贴链接 → 点「一键四合一转链」出纯净新链</div>
+          <div class="sp-step"><span>3</span>切到「多平台同步」勾选 7 大平台，自动打开编辑页并填表发布</div>
+        </div>
+      </section>
+
+      <!-- 4 Clean Tabs -->
+      <nav class="sp-tabs" role="tablist">
+        <button type="button" class="sp-tab active" data-tab="transfer" data-testid="ext-tab-transfer">⚡ 一键转链</button>
+        <button type="button" class="sp-tab" data-tab="sync" data-testid="ext-tab-sync">🚀 多平台同步</button>
+        <button type="button" class="sp-tab" data-tab="sniff" data-testid="ext-tab-sniff">🔍 抓本页资源</button>
+        <button type="button" class="sp-tab" data-tab="settings" data-testid="ext-tab-settings">⚙️ 连接配置</button>
+      </nav>
+
+      <!-- Toast Strip -->
+      <div id="toastStrip" class="sp-toast hidden" role="status"></div>
+
+      <!-- TAB 1: 一键转链 -->
+      <main class="sp-main">
+        <section id="panel-transfer" class="sp-panel active" data-testid="ext-panel-transfer">
+          <div class="sp-card">
+            <div class="sp-card-label">① 复用当前浏览器网盘登录态（免 F12 抄 Cookie）</div>
+            <div class="sp-btn-row">
+              <button type="button" id="syncQuarkBtn" class="sp-btn sp-btn-soft-blue" data-testid="ext-sync-quark">
+                🔗 复用夸克登录态
+              </button>
+              <button type="button" id="syncBaiduBtn" class="sp-btn sp-btn-soft-indigo" data-testid="ext-sync-baidu">
+                🔗 复用百度登录态
+              </button>
+            </div>
+            <div id="syncStatusNote" class="sp-hint">点击上方按钮，自动读取当前浏览器已登录的夸克/百度凭证并安全同步至本地后端测活。</div>
+          </div>
+
+          <div class="sp-card">
+            <div class="sp-card-head">
+              <span class="sp-card-label">② 粘贴文案或抓当前网页网盘链</span>
+              <button type="button" id="quickSniffBtn" class="sp-chip-btn">🔍 抓当前网页链接</button>
+            </div>
+            <textarea
+              id="transferInput"
+              class="sp-textarea"
+              rows="4"
+              placeholder="粘贴任意带夸克/百度/阿里/迅雷等网盘链接的推广文案，或点右上角直接抓取当前浏览网页的链接..."
+            ></textarea>
+
+            <div class="sp-field-grid">
+              <div>
+                <label class="sp-field-label" for="accountSelect">接收网盘账号</label>
+                <select id="accountSelect" class="sp-select"></select>
+              </div>
+              <div>
+                <label class="sp-field-label" for="dirInput">保存目录</label>
+                <input id="dirInput" class="sp-input" type="text" value="/我的推广资源/浏览器转链" />
+              </div>
+            </div>
+
+            <button type="button" id="runTransferBtn" class="sp-btn sp-btn-primary sp-btn-full" data-testid="ext-run-transfer">
+              ⚡ 一键四合一转链（清广告 + 插推广 + 改名 + 出新链）
+            </button>
+          </div>
+
+          <div id="transferResultCard" class="sp-card sp-card-success hidden" data-testid="ext-transfer-result">
+            <div class="sp-card-label sp-text-emerald">✅ 新链接已生成</div>
+            <pre id="transferResultText" class="sp-code-box"></pre>
+            <div class="sp-btn-row">
+              <button type="button" id="copyNewLinkBtn" class="sp-btn sp-btn-emerald">📋 复制新链接</button>
+              <button type="button" id="sendToSyncBtn" class="sp-btn sp-btn-primary">🚀 送去多平台同步</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: 多平台同步（文章同步助手） -->
+        <section id="panel-sync" class="sp-panel" data-testid="ext-panel-sync">
+          <div class="sp-card">
+            <div class="sp-card-head">
+              <span class="sp-card-label">7 大创作平台浏览器登录态</span>
+              <button type="button" id="refreshPlatformsBtn" class="sp-chip-btn">🔄 刷新绿灯状态</button>
+            </div>
+            <div id="platformGrid" class="sp-platform-grid" data-testid="ext-platform-grid"></div>
+          </div>
+
+          <div class="sp-card">
+            <div class="sp-card-label">同步内容（自动带入刚转链的新资源）</div>
+            <div class="sp-stack">
+              <input id="syncTitleInput" class="sp-input" type="text" placeholder="文章/笔记标题（如：2026最新4K高分电影合集无广告分享）" />
+              <div class="sp-field-grid">
+                <input id="syncUrlInput" class="sp-input" type="text" placeholder="新网盘链接 https://..." />
+                <input id="syncPasscodeInput" class="sp-input" type="text" placeholder="提取码（可选）" />
+              </div>
+              <textarea
+                id="syncContentInput"
+                class="sp-textarea"
+                rows="5"
+                placeholder="正文内容（会自动填充至选中平台的编辑框，同时自动写入剪贴板，0 风控手动点发布）..."
+              ></textarea>
+            </div>
+
+            <button type="button" id="syncSelectedBtn" class="sp-btn sp-btn-primary sp-btn-full" data-testid="ext-sync-selected-btn">
+              🚀 一键同步到选中平台编辑页
+            </button>
+            <div class="sp-hint">原理同「文章同步助手」：自动打开已登录平台发帖页、注入标题正文并弹出顶部引导条，由你确认点击发布，100% 0 封号风控。</div>
+          </div>
+        </section>
+
+        <!-- TAB 3: 抓本页资源 -->
+        <section id="panel-sniff" class="sp-panel" data-testid="ext-panel-sniff">
+          <div class="sp-card">
+            <div class="sp-card-label">嗅探当前浏览网页中的所有网盘链接与提取码</div>
+            <button type="button" id="sniffPageBtn" class="sp-btn sp-btn-primary sp-btn-full" data-testid="ext-sniff-btn">
+              🔍 立即扫描当前网页网盘链接
+            </button>
+            <div id="sniffMeta" class="sp-hint">支持夸克、百度、阿里、迅雷、UC、天翼、移动、115 等 8 大网盘自动识别与提取码匹配。</div>
+          </div>
+
+          <div class="sp-card">
+            <div class="sp-card-head">
+              <span class="sp-card-label">嗅探结果（<span id="sniffCount">0</span> 条）</span>
+              <button type="button" id="sendSniffedBtn" class="sp-chip-btn sp-chip-primary">⚡ 选中项送去转链</button>
+            </div>
+            <div id="sniffList" class="sp-sniff-list">
+              <div class="sp-empty">点击上方「立即扫描当前网页网盘链接」开始嗅探</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: 服务连接与全量台 -->
+        <section id="panel-settings" class="sp-panel" data-testid="ext-panel-settings">
+          <div class="sp-card">
+            <div class="sp-card-label">盘了嘛工作台后端服务地址</div>
+            <div class="sp-stack">
+              <input id="backendUrlInput" class="sp-input" type="text" value="http://127.0.0.1:3005" placeholder="http://127.0.0.1:3005" />
+              <div class="sp-hint">默认连本机桌面端/服务 3005 端口；也可改成你的小主机或公网地址，学员通用。</div>
+              <label class="sp-field-label" for="xiuluoUrlInput">修罗论坛发帖页地址（可选）</label>
+              <input id="xiuluoUrlInput" class="sp-input" type="text" placeholder="留空默认使用本地盘了嘛工作台发帖台" />
+            </div>
+            <div class="sp-btn-row" style="margin-top: 10px;">
+              <button type="button" id="saveConfigBtn" class="sp-btn sp-btn-soft-blue">💾 保存地址</button>
+              <button type="button" id="testConnBtn" class="sp-btn sp-btn-primary" data-testid="ext-test-conn">🔌 测试连通</button>
+            </div>
+            <div id="healthBox" class="sp-health-box hidden"></div>
+          </div>
+
+          <div class="sp-card">
+            <div class="sp-card-label">快速直达完整工作台</div>
+            <div class="sp-stack">
+              <button type="button" id="openFullStudioBtn" class="sp-btn sp-btn-emerald sp-btn-full">
+                🌐 新标签页打开完整版盘了嘛工作台
+              </button>
+              <button type="button" id="openMobileExpressBtn" class="sp-btn sp-btn-soft-indigo sp-btn-full">
+                📱 打开手机 2 步极速发工作台
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

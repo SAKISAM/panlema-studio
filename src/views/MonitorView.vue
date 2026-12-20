@@ -1,0 +1,299 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import type { ShareMonitorRecord, ShareRecord } from '@shared/types';
+import { api } from '@/api/client';
+import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
+import { useToast } from '@/composables/useToast';
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import {
+  Activity,
+  Plus,
+  RefreshCw,
+  Pause,
+  Play,
+  Trash2,
+  Eye,
+  Download,
+  AlertTriangle,
+  CheckCircle2,
+  BarChart3,
+  X,
+  Loader2,
+} from 'lucide-vue-next';
+
+const toast = useToast();
+const { hideDemoData, filterDemoList, refreshWorkspaceMode } = useWorkspaceMode();
+const rawMonitors = ref<ShareMonitorRecord[]>([]);
+const rawShares = ref<ShareRecord[]>([]);
+const monitors = computed(() => filterDemoList(rawMonitors.value));
+const shares = computed(() => (hideDemoData.value ? rawShares.value.filter((s) => !s.isSandbox) : rawShares.value));
+const checkingId = ref('');
+const detailMonitor = ref<ShareMonitorRecord | null>(null);
+
+// MonitorCreate form
+const showCreateForm = ref(false);
+const selectedShareId = ref('');
+const title = ref('');
+const shareUrl = ref('');
+const passcode = ref('');
+const intervalMinutes = ref(60);
+const alertOnExpire = ref(true);
+const alertOnUpdate = ref(true);
+
+async function loadData() {
+  try {
+    const [, monRes, shrRes] = await Promise.all([
+      refreshWorkspaceMode(),
+      api.getMonitors(),
+      api.getShares(),
+    ]);
+    rawMonitors.value = monRes.monitors;
+    rawShares.value = shrRes.shares;
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleCreate() {
+  try {
+    const res = await api.createMonitor({
+      shareId: selectedShareId.value || undefined,
+      title: title.value.trim() || undefined,
+      shareUrl: shareUrl.value.trim() || undefined,
+      passcode: passcode.value.trim() || undefined,
+      checkIntervalMinutes: intervalMinutes.value,
+      alertOnExpire: alertOnExpire.value,
+      alertOnUpdate: alertOnUpdate.value,
+    });
+    toast.success(res.message);
+    showCreateForm.value = false;
+    selectedShareId.value = '';
+    title.value = '';
+    shareUrl.value = '';
+    passcode.value = '';
+    await loadData();
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleCheck(mon: ShareMonitorRecord) {
+  checkingId.value = mon.id;
+  try {
+    const res = await api.checkMonitor(mon.id);
+    if (res.monitor.latestStatus === 'expired') toast.error(res.message);
+    else toast.success(res.message);
+    await loadData();
+    if (detailMonitor.value?.id === mon.id) detailMonitor.value = res.monitor;
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    checkingId.value = '';
+  }
+}
+
+async function toggleStatus(mon: ShareMonitorRecord) {
+  const next = mon.status === 'active' ? 'paused' : 'active';
+  await api.updateMonitor(mon.id, next);
+  await loadData();
+}
+
+async function handleDelete(id: string) {
+  await api.deleteMonitor(id);
+  if (detailMonitor.value?.id === id) detailMonitor.value = null;
+  await loadData();
+}
+
+onMounted(() => {
+  void loadData();
+});
+</script>
+
+<template>
+  <div class="space-y-6 max-w-6xl mx-auto" data-testid="monitor-view">
+    <PageGuideBanner
+      page-key="monitor"
+      purpose="为核心推广分享链接建立定时数据监控：持续追踪浏览量、转存量、链接存活状态与更新探针，失效立刻告警。"
+      :steps="['点「新建监控任务」选择已有分享或直接贴链接', '点击「立即巡检」采集最新浏览/转存数据与存活状态', '点「趋势详情」查看历史曲线与告警记录']"
+    />
+
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">分享数据监控（Monitor）</h1>
+        <p class="text-sm text-slate-500 mt-1">浏览量 / 转存量走势追踪、失效告警探针与定时巡检中心。</p>
+      </div>
+      <button
+        type="button"
+        data-testid="open-create-monitor-btn"
+        class="px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm inline-flex items-center gap-1.5 shadow-md shadow-blue-600/20 shrink-0"
+        @click="showCreateForm = !showCreateForm"
+      >
+        <Plus class="w-4 h-4" />
+        新建监控任务
+      </button>
+    </div>
+
+    <!-- MonitorCreate Form -->
+    <section v-if="showCreateForm" class="studio-card p-5 space-y-4 border-blue-200 bg-blue-50/20">
+      <h2 class="font-extrabold text-sm text-slate-900">创建分享监控（MonitorCreate）</h2>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">从我的分享快速选择</label>
+          <select v-model="selectedShareId" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-semibold">
+            <option value="">-- 或在右侧手填任意链接 --</option>
+            <option v-for="s in shares" :key="s.id" :value="s.id">{{ s.title }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">自定义监控链接</label>
+          <input v-model="shareUrl" type="text" placeholder="https://pan.quark.cn/s/..." class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">监控标题 / 巡检频率(分钟)</label>
+          <div class="flex gap-2">
+            <input v-model="title" type="text" placeholder="任务名称" class="flex-1 px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+            <input v-model.number="intervalMinutes" type="number" min="5" class="w-20 px-2.5 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" />
+          </div>
+        </div>
+      </div>
+      <div class="flex items-center justify-between flex-wrap gap-3">
+        <div class="flex gap-4 text-xs font-bold text-slate-700">
+          <label class="inline-flex items-center gap-1.5"><input v-model="alertOnExpire" type="checkbox" class="rounded text-blue-600" /> 失效立刻发通知告警</label>
+          <label class="inline-flex items-center gap-1.5"><input v-model="alertOnUpdate" type="checkbox" class="rounded text-blue-600" /> 开启剧集更新探针</label>
+        </div>
+        <button type="button" data-testid="submit-create-monitor-btn" class="px-5 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleCreate">
+          保存并开始监控
+        </button>
+      </div>
+    </section>
+
+    <!-- Monitors List -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div
+        v-for="mon in monitors"
+        :key="mon.id"
+        class="studio-card p-5 space-y-3"
+        :class="mon.latestStatus === 'expired' ? 'border-2 border-rose-300 bg-rose-50/25' : ''"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="space-y-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1"
+                :class="mon.latestStatus === 'expired' ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'"
+              >
+                <AlertTriangle v-if="mon.latestStatus === 'expired'" class="w-3 h-3" />
+                <CheckCircle2 v-else class="w-3 h-3" />
+                {{ mon.latestStatus === 'expired' ? '失效告警' : '存活正常' }}
+              </span>
+              <span class="px-2 py-0.5 rounded border text-[11px] font-bold" :class="[DRIVE_MAP[mon.driveType]?.badgeBg, DRIVE_MAP[mon.driveType]?.badgeText]">
+                {{ DRIVE_MAP[mon.driveType]?.shortName }}
+              </span>
+              <span class="text-[11px] text-slate-400">每 {{ mon.checkIntervalMinutes }} 分钟</span>
+            </div>
+            <h3 class="font-extrabold text-slate-900 text-base truncate">{{ mon.title }}</h3>
+            <div class="text-xs font-mono text-blue-700 truncate">{{ mon.shareUrl }}</div>
+          </div>
+          <Activity class="w-5 h-5 text-blue-500 shrink-0" />
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3 text-center">
+          <div>
+            <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Eye class="w-3 h-3" /> 浏览量</div>
+            <div class="text-lg font-extrabold text-slate-900">{{ mon.latestViews }}</div>
+          </div>
+          <div>
+            <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Download class="w-3 h-3" /> 转存量</div>
+            <div class="text-lg font-extrabold text-blue-700">{{ mon.latestSaves }}</div>
+          </div>
+          <div>
+            <div class="text-[11px] text-slate-400">采集点数</div>
+            <div class="text-lg font-extrabold text-emerald-700">{{ mon.history.length }}</div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <span class="text-[11px] text-slate-400">上次巡检：{{ formatTimeAgo(mon.lastCheckedAt) }}</span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              :data-testid="`check-monitor-${mon.id}`"
+              :disabled="checkingId === mon.id"
+              class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1"
+              @click="handleCheck(mon)"
+            >
+              <Loader2 v-if="checkingId === mon.id" class="w-3.5 h-3.5 animate-spin" />
+              <RefreshCw v-else class="w-3.5 h-3.5" />
+              立即巡检
+            </button>
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs inline-flex items-center gap-1"
+              @click="detailMonitor = mon"
+            >
+              <BarChart3 class="w-3.5 h-3.5" />
+              趋势详情
+            </button>
+            <button type="button" class="p-1.5 rounded-xl border border-[#DFDBD2] text-slate-600" @click="toggleStatus(mon)">
+              <Pause v-if="mon.status === 'active'" class="w-3.5 h-3.5" />
+              <Play v-else class="w-3.5 h-3.5" />
+            </button>
+            <button type="button" class="p-1.5 rounded-xl border border-[#DFDBD2] text-slate-400 hover:text-rose-600" @click="handleDelete(mon.id)">
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MonitorDetail Modal -->
+    <div v-if="detailMonitor" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="detailMonitor = null">
+      <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[86vh] flex flex-col shadow-2xl border border-[#EAE6DF] overflow-hidden">
+        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+          <div>
+            <h3 class="font-extrabold text-base">监控趋势与告警详情（MonitorDetail）</h3>
+            <p class="text-xs text-slate-300">{{ detailMonitor.title }}</p>
+          </div>
+          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="detailMonitor = null"><X class="w-5 h-5" /></button>
+        </div>
+
+        <div class="p-6 overflow-y-auto space-y-5">
+          <!-- Bar Trend Visualizer -->
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-slate-700">历史转存量与浏览量变化</div>
+            <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
+              <div v-for="(pt, idx) in detailMonitor.history" :key="idx" class="flex items-center gap-3 text-xs">
+                <span class="w-24 text-slate-400 shrink-0">{{ formatTimeAgo(pt.timestamp) }}</span>
+                <div class="flex-1 h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    class="h-full rounded-full"
+                    :class="pt.status === 'expired' ? 'bg-rose-500' : 'bg-blue-600'"
+                    :style="{ width: `${Math.min(100, Math.max(8, Math.round((pt.saves / Math.max(1, detailMonitor.latestSaves)) * 100)))}%` }"
+                  />
+                </div>
+                <span class="w-36 text-right font-bold text-slate-700 shrink-0">浏览 {{ pt.views }} / 转存 {{ pt.saves }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Alerts Log -->
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-slate-700">告警与巡检日志（{{ detailMonitor.alerts.length }}）</div>
+            <div class="space-y-1.5">
+              <div
+                v-for="al in detailMonitor.alerts"
+                :key="al.id"
+                class="rounded-xl px-3.5 py-2.5 text-xs border"
+                :class="al.level === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800 font-bold' : 'bg-[#FAF9F6] border-[#EAE6DF] text-slate-700'"
+              >
+                <div>{{ al.message }}</div>
+                <div class="text-[11px] opacity-70 mt-0.5">{{ formatTimeAgo(al.timestamp) }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

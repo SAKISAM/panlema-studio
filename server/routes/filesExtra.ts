@@ -1,0 +1,446 @@
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import type { DriveFileItem, OriginalDirBookmark, UploadRecord } from '../../shared/types.js';
+import { db, genId, writeSystemLog } from '../db.js';
+import * as sandbox from '../adapters/sandbox.js';
+import * as quarkAdapter from '../adapters/quark.js';
+import { FriendlyError } from '../adapters/types.js';
+import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
+
+export const filesExtraRouter = Router();
+
+type AsyncHandler = (req: Request, res: Response, next: NextFunction) => Promise<void>;
+const wrap = (fn: AsyncHandler) => (req: Request, res: Response, next: NextFunction) => {
+  Promise.resolve(fn(req, res, next)).catch(next);
+};
+
+function getAccountNameMap(): Map<string, { name: string; driveType: string }> {
+  const rows = db.prepare('SELECT id, name, drive_type FROM accounts').all() as Array<{
+    id: string;
+    name: string;
+    drive_type: string;
+  }>;
+  return new Map(rows.map((r) => [r.id, { name: r.name, driveType: r.drive_type }]));
+}
+
+// List directories for pickers (used by AdRemove / AdAdd / BatchRename / SmartOrganize / Transfer)
+filesExtraRouter.get(
+  '/accounts/:id/directories',
+  wrap(async (req, res) => {
+    const account = getAccountRow(String(req.params.id));
+    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+
+    if (account.mode === 'sandbox') {
+      const dirs = sandbox.listSandboxDirectories(account.id);
+      res.json({
+        directories: [
+          { id: 'root', name: '全部文件 (根目录)', path: '/', parentId: '' },
+          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
+        ],
+      });
+      return;
+    }
+
+    if (account.drive_type === 'quark') {
+      const topFiles = await quarkAdapter.listFiles(account.cookie, account.id, '0', '/');
+      const dirs = topFiles.filter((f) => f.isDir);
+      res.json({
+        directories: [
+          { id: '0', name: '全部文件 (根目录)', path: '/', parentId: '' },
+          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
+        ],
+      });
+      return;
+    }
+
+    res.json({
+      directories: [{ id: 'root', name: '全部文件 (根目录)', path: '/', parentId: '' }],
+    });
+  })
+);
+
+// Create folder
+filesExtraRouter.post(
+  '/accounts/:id/mkdir',
+  wrap(async (req, res) => {
+    const account = getAccountRow(String(req.params.id));
+    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+
+    const parentId = String(req.body?.parentId || 'root');
+    const parentPath = String(req.body?.parentPath || '/');
+    const name = String(req.body?.name || '').trim();
+    if (!name) throw new FriendlyError('请输入新文件夹名称', 400);
+
+    if (account.mode === 'sandbox') {
+      const folder = sandbox.createSandboxFolder(account.id, parentId, parentPath, name);
+      writeSystemLog('info', 'files', `新建文件夹：${account.name} ${folder.path}`);
+      res.status(201).json({ folder, message: `已创建文件夹「${folder.name}」` });
+      return;
+    }
+
+    if (account.drive_type === 'quark') {
+      const qParent = parentId === 'root' || !parentId ? '0' : parentId;
+      const created = await quarkAdapter.createFolder(account.cookie, qParent, name);
+      const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+      const folder: DriveFileItem = {
+        id: created.fid,
+        accountId: account.id,
+        parentId: qParent,
+        name: created.name,
+        path: `${normalizedBase}/${created.name}`,
+        isDir: true,
+        sizeBytes: 0,
+        mimeType: 'inode/directory',
+        updatedAt: new Date().toISOString(),
+      };
+      writeSystemLog('info', 'files', `真实夸克新建文件夹：${account.name} ${folder.path}`);
+      res.status(201).json({ folder, message: `已在夸克云端创建文件夹「${folder.name}」` });
+      return;
+    }
+
+    throw new FriendlyError('当前真实网盘暂不支持在线新建目录，请在夸克真实账号或对应官方客户端操作', 400);
+  })
+);
+
+// Batch delete files
+filesExtraRouter.post(
+  '/accounts/:id/files/delete',
+  wrap(async (req, res) => {
+    const account = getAccountRow(String(req.params.id));
+    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+    const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    if (fileIds.length === 0) throw new FriendlyError('请先勾选要删除的文件或文件夹', 400);
+
+    if (account.mode === 'sandbox') {
+      const deleted = sandbox.deleteSandboxFiles(account.id, fileIds);
+      writeSystemLog('warn', 'files', `删除文件：${account.name} 共 ${deleted} 项`);
+      res.json({ deletedCount: deleted, message: `已删除 ${deleted} 个文件/文件夹` });
+      return;
+    }
+
+    if (account.drive_type === 'quark') {
+      await quarkAdapter.deleteFiles(account.cookie, fileIds);
+      writeSystemLog('warn', 'files', `真实夸克账号删除文件：${account.name} 共 ${fileIds.length} 项`);
+      res.json({ deletedCount: fileIds.length, message: `已删除 ${fileIds.length} 个夸克网盘文件` });
+      return;
+    }
+
+    throw new FriendlyError('当前真实网盘暂不支持直接删除操作', 400);
+  })
+);
+
+// Move or copy files within same account
+filesExtraRouter.post(
+  '/accounts/:id/files/move',
+  wrap(async (req, res) => {
+    const account = getAccountRow(String(req.params.id));
+    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+    const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const targetDirPath = String(req.body?.targetDirPath || '/').trim() || '/';
+    if (fileIds.length === 0) throw new FriendlyError('请先选择要移动的文件', 400);
+
+    if (account.mode === 'sandbox') {
+      const result = sandbox.moveOrCopySandboxFiles({
+        accountId: account.id,
+        fileIds,
+        targetDirPath,
+        mode: 'move',
+      });
+      writeSystemLog('info', 'files', `移动文件：${result.count} 项 → ${result.targetFolderPath}`);
+      res.json({
+        movedCount: result.count,
+        targetFolderPath: result.targetFolderPath,
+        message: `已将 ${result.count} 项移动到 ${result.targetFolderPath}`,
+      });
+      return;
+    }
+
+    if (account.drive_type === 'quark') {
+      const ensured = await quarkAdapter.ensureFolderPath(account.cookie, account.id, targetDirPath);
+      const count = await quarkAdapter.moveFiles(account.cookie, fileIds, ensured.fid);
+      writeSystemLog('info', 'files', `真实夸克移动文件：${count} 项 → ${ensured.path}`);
+      res.json({
+        movedCount: count,
+        targetFolderPath: ensured.path,
+        message: `已在夸克云端将 ${count} 项移动到 ${ensured.path}`,
+      });
+      return;
+    }
+
+    throw new FriendlyError('当前真实网盘暂不支持在线移动文件，请使用夸克真实账号或官方客户端', 400);
+  })
+);
+
+filesExtraRouter.post(
+  '/accounts/:id/files/copy',
+  wrap(async (req, res) => {
+    const account = getAccountRow(String(req.params.id));
+    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+    const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const targetDirPath = String(req.body?.targetDirPath || '/').trim() || '/';
+    if (fileIds.length === 0) throw new FriendlyError('请先选择要复制的文件', 400);
+    if (account.mode !== 'sandbox') {
+      throw new FriendlyError('夸克网页端接口暂不开放同盘直接复制（支持移动/改名/删文件/转存分享），如需多份副本可通过分享转存或官方客户端操作', 400);
+    }
+
+    const result = sandbox.moveOrCopySandboxFiles({
+      accountId: account.id,
+      fileIds,
+      targetDirPath,
+      mode: 'copy',
+    });
+    writeSystemLog('info', 'files', `复制文件：${result.count} 项 → ${result.targetFolderPath}`);
+    res.json({
+      copiedCount: result.count,
+      targetFolderPath: result.targetFolderPath,
+      message: `已将 ${result.count} 项复制到 ${result.targetFolderPath}`,
+    });
+  })
+);
+
+// File Info & Online Preview
+filesExtraRouter.get(
+  '/accounts/:id/files/:fileId/info',
+  wrap(async (req, res) => {
+    const account = getAccountRow(String(req.params.id));
+    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+    const fileId = String(req.params.fileId);
+
+    let file: DriveFileItem | null = null;
+    if (account.mode === 'sandbox') {
+      file = sandbox.getSandboxFileById(fileId);
+    }
+
+    if (!file) {
+      // Fallback metadata for real drive items passed via query
+      const name = String(req.query.name || '网盘文件');
+      const filePath = String(req.query.path || '/');
+      const sizeBytes = Number(req.query.sizeBytes || 0);
+      const mimeType = String(req.query.mimeType || 'application/octet-stream');
+      file = {
+        id: fileId,
+        accountId: account.id,
+        parentId: 'root',
+        name,
+        path: filePath,
+        isDir: req.query.isDir === '1',
+        sizeBytes,
+        mimeType,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    let previewType: 'text' | 'video' | 'image' | 'pdf' | 'archive' | 'folder' | 'other' = 'other';
+    let previewText = file.content || '';
+    if (file.isDir) {
+      previewType = 'folder';
+    } else if (/\.(txt|md|srt|ass|json|csv|url|log)$/i.test(file.name)) {
+      previewType = 'text';
+      if (!previewText) {
+        previewText = `【在线文本预览】\n文件名：${file.name}\n路径：${file.path}\n\n此文件为文本/字幕类文件，可直接在线核对是否包含他人联系方式或广告链接。`;
+      }
+    } else if (/\.(mp4|mkv|avi|mov|flv)$/i.test(file.name)) {
+      previewType = 'video';
+    } else if (/\.(jpg|jpeg|png|gif|webp)$/i.test(file.name)) {
+      previewType = 'image';
+    } else if (/\.pdf$/i.test(file.name)) {
+      previewType = 'pdf';
+    } else if (/\.(zip|rar|7z|tar)$/i.test(file.name)) {
+      previewType = 'archive';
+    }
+
+    res.json({
+      file,
+      accountName: account.name,
+      previewType,
+      previewText,
+      sha1Mock: `sha1_${file.id.replace(/[^a-z0-9]/gi, '').slice(0, 12)}`,
+    });
+  })
+);
+
+// ── Original Directories (Native Directory Bookmarks) ────────────────────────
+filesExtraRouter.get('/original-dirs', (_req, res) => {
+  const accMap = getAccountNameMap();
+  const rows = db.prepare('SELECT * FROM original_dirs ORDER BY created_at DESC').all() as Array<any>;
+  const dirs: OriginalDirBookmark[] = rows.map((r) => ({
+    id: r.id,
+    accountId: r.account_id,
+    accountName: accMap.get(r.account_id)?.name || '未知账号',
+    label: r.label,
+    dirPath: r.dir_path,
+    dirId: r.dir_id,
+    category: r.category,
+    note: r.note,
+    createdAt: r.created_at,
+  }));
+  res.json({ dirs });
+});
+
+filesExtraRouter.post('/original-dirs', (req, res) => {
+  const accountId = String(req.body?.accountId || '').trim();
+  const label = String(req.body?.label || '').trim();
+  const dirPath = String(req.body?.dirPath || '/').trim() || '/';
+  const dirId = String(req.body?.dirId || 'root').trim() || 'root';
+  const category = String(req.body?.category || '常用目录').trim();
+  const note = String(req.body?.note || '').trim();
+
+  if (!accountId || !label) {
+    res.status(400).json({ error: '请选择账号并填写目录别名' });
+    return;
+  }
+  const id = genId('od');
+  const now = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO original_dirs (id, account_id, label, dir_path, dir_id, category, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, accountId, label, dirPath, dirId, category, note, now);
+
+  res.status(201).json({
+    dir: { id, accountId, label, dirPath, dirId, category, note, createdAt: now },
+    message: `已将「${label}」加入原生目录收藏`,
+  });
+});
+
+filesExtraRouter.delete('/original-dirs/:id', (req, res) => {
+  db.prepare('DELETE FROM original_dirs WHERE id = ?').run(String(req.params.id));
+  res.json({ ok: true });
+});
+
+// ── Local Uploads & Upload Records ───────────────────────────────────────────
+filesExtraRouter.get('/uploads', (_req, res) => {
+  const accMap = getAccountNameMap();
+  const rows = db.prepare('SELECT * FROM upload_records ORDER BY created_at DESC LIMIT 80').all() as Array<any>;
+  const records: UploadRecord[] = rows.map((r) => ({
+    id: r.id,
+    accountId: r.account_id,
+    accountName: accMap.get(r.account_id)?.name || '未知账号',
+    driveType: (accMap.get(r.account_id)?.driveType as any) || 'quark',
+    targetDirPath: r.target_dir_path,
+    fileName: r.file_name,
+    sizeBytes: Number(r.size_bytes || 0),
+    mimeType: r.mime_type,
+    progress: Number(r.progress || 0),
+    status: r.status,
+    message: r.message,
+    createdAt: r.created_at,
+    finishedAt: r.finished_at,
+  }));
+  res.json({ records });
+});
+
+filesExtraRouter.post(
+  '/uploads',
+  wrap(async (req, res) => {
+    const accountId = String(req.body?.accountId || '').trim();
+    const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源').trim() || '/我的推广资源';
+    const filesInput: Array<{ name: string; sizeBytes?: number; mimeType?: string; content?: string }> =
+      Array.isArray(req.body?.files) ? req.body.files : [];
+
+    const account = getAccountRow(accountId);
+    if (!account) throw new FriendlyError('请选择要上传到的网盘账号', 404);
+    if (filesInput.length === 0) throw new FriendlyError('请先选择至少一个要上传的文件', 400);
+
+    const now = new Date().toISOString();
+    const createdRecords: UploadRecord[] = [];
+    let realTargetFolder: { fid: string; path: string } | null = null;
+
+    if (account.mode === 'real') {
+      if (account.drive_type !== 'quark') {
+        throw new FriendlyError(
+          `当前仅支持夸克真实账号的文本/小文件云端直传（≤4MB），其他网盘大文件请使用官方客户端上传`,
+          400
+        );
+      }
+      const hasRealPayload = filesInput.every((f) => typeof f.content === 'string' && f.content.length > 0);
+      if (!hasRealPayload) {
+        throw new FriendlyError(
+          '夸克网页直传需要读取文件内容（目前支持 4MB 以内文本/配置文件直传；大体积视频/压缩包请使用夸克官方客户端上传，本系统绝不伪造成功记录）',
+          400
+        );
+      }
+      realTargetFolder = await quarkAdapter.ensureFolderPath(account.cookie, account.id, targetDirPath);
+    }
+
+    for (const f of filesInput) {
+      const name = String(f.name || '').trim();
+      if (!name) continue;
+      const mimeType = String(f.mimeType || 'text/plain');
+      const id = genId('upl');
+      let sizeBytes = Math.max(1, Number(f.sizeBytes || (f.content ? Buffer.byteLength(f.content, 'utf8') : 1024)));
+      let msg = '';
+
+      if (account.mode === 'sandbox') {
+        const folder = sandbox.ensureSandboxFolderPath(account.id, targetDirPath);
+        sandbox.createSandboxFile({
+          accountId: account.id,
+          parentId: folder.id,
+          parentPath: folder.path,
+          name,
+          sizeBytes,
+          mimeType,
+          content: f.content || '',
+        });
+        msg = `已上传至体验沙盒 ${targetDirPath}`;
+      } else {
+        const uploaded = await quarkAdapter.uploadSmallFile(
+          account.cookie,
+          account.id,
+          realTargetFolder!.fid,
+          realTargetFolder!.path,
+          name,
+          f.content!,
+          mimeType
+        );
+        sizeBytes = uploaded.sizeBytes;
+        msg = `已真实上传至夸克云端 ${uploaded.path} (fid: ${uploaded.id})`;
+      }
+
+      db.prepare(
+        `INSERT INTO upload_records (id, account_id, target_dir_path, file_name, size_bytes, mime_type, progress, status, message, created_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, 100, 'success', ?, ?, ?)`
+      ).run(id, account.id, realTargetFolder ? realTargetFolder.path : targetDirPath, name, sizeBytes, mimeType, msg, now, now);
+
+      createdRecords.push({
+        id,
+        accountId: account.id,
+        accountName: account.name,
+        driveType: account.drive_type,
+        targetDirPath: realTargetFolder ? realTargetFolder.path : targetDirPath,
+        fileName: name,
+        sizeBytes,
+        mimeType,
+        progress: 100,
+        status: 'success',
+        message: msg,
+        createdAt: now,
+        finishedAt: now,
+      });
+    }
+
+    saveTaskRecord({
+      type: 'upload',
+      title: `本地上传 ${createdRecords.length} 个文件 → ${account.name}`,
+      status: 'success',
+      summary: `成功上传 ${createdRecords.length} 个文件到 ${targetDirPath}`,
+      steps: [
+        {
+          title: '分片上传并校验',
+          status: 'done',
+          detail: createdRecords.map((r) => r.fileName).join('、'),
+          timestamp: now,
+        },
+      ],
+      stats: { count: createdRecords.length, targetDirPath },
+    });
+
+    writeSystemLog('success', 'upload', `本地上传完成：${createdRecords.length} 个文件 → ${account.name} ${targetDirPath}`);
+    res.status(201).json({
+      records: createdRecords,
+      message: `已成功上传 ${createdRecords.length} 个文件到 ${targetDirPath}`,
+    });
+  })
+);
+
+filesExtraRouter.delete('/uploads/:id', (req, res) => {
+  db.prepare('DELETE FROM upload_records WHERE id = ?').run(String(req.params.id));
+  res.json({ ok: true });
+});

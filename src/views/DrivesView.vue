@@ -1,0 +1,876 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import type { DriveAccount, DriveFileItem, OriginalDirBookmark, RenamePreviewItem } from '@shared/types';
+import { api } from '@/api/client';
+import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
+import { useToast } from '@/composables/useToast';
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import AddAccountModal from '@/components/AddAccountModal.vue';
+import RenamePreviewModal from '@/components/RenamePreviewModal.vue';
+import CrossTransferModal from '@/components/CrossTransferModal.vue';
+import {
+  Plus,
+  HardDrive,
+  RefreshCw,
+  Folder,
+  FolderPlus,
+  FileText,
+  Film,
+  Image,
+  Archive,
+  ChevronRight,
+  ArrowLeft,
+  Eraser,
+  Megaphone,
+  Wand2,
+  Share2,
+  ArrowLeftRight,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  Trash2,
+  Info,
+  Eye,
+  Copy,
+  MoveRight,
+  Bookmark,
+  X,
+  Edit3,
+} from 'lucide-vue-next';
+
+const toast = useToast();
+const {
+  visibleAccounts,
+  allAccounts,
+  sandboxAccounts,
+  hasRealAccounts,
+  hideDemoData,
+  filterDemoList,
+  refreshWorkspaceMode,
+  toggleShowDemoSandbox,
+  pickPreferredAccount,
+} = useWorkspaceMode();
+
+const topTab = ref<'accounts' | 'original_dirs'>('accounts');
+const accounts = computed(() => visibleAccounts.value);
+const rawOriginalDirs = ref<OriginalDirBookmark[]>([]);
+const originalDirs = computed(() => filterDemoList(rawOriginalDirs.value));
+const loadingAccounts = ref(false);
+const showAddModal = ref(false);
+
+// File Browser State
+const activeAccount = ref<DriveAccount | null>(null);
+const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
+  { id: 'root', name: '全部文件', path: '/' },
+]);
+const files = ref<DriveFileItem[]>([]);
+const adCount = ref(0);
+const loadingFiles = ref(false);
+const selectedFileIds = ref<string[]>([]);
+
+// FileInfo & FilePreview Drawer/Modal State
+const previewInfo = ref<{
+  file: DriveFileItem;
+  accountName: string;
+  previewType: string;
+  previewText: string;
+  sha1Mock: string;
+} | null>(null);
+
+// Mkdir / Move / Copy / Single Rename inline dialogs
+const showMkdirInput = ref(false);
+const newFolderName = ref('');
+const moveCopyMode = ref<'move' | 'copy' | null>(null);
+const moveCopyTargetPath = ref('/我的推广资源/2026-12');
+const renamingFile = ref<DriveFileItem | null>(null);
+const renameSingleValue = ref('');
+
+// OriginalDir Add Form
+const newOrigLabel = ref('');
+const newOrigPath = ref('/我的推广资源');
+const newOrigAccountId = ref('');
+const newOrigCategory = ref('常用目录');
+
+// Action States
+const busyAction = ref('');
+const showRenameModal = ref(false);
+const renamePreviewItems = ref<RenamePreviewItem[]>([]);
+const showCrossModal = ref(false);
+
+const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
+
+async function loadAccounts() {
+  loadingAccounts.value = true;
+  try {
+    const [, origRes] = await Promise.all([refreshWorkspaceMode(true), api.getOriginalDirs()]);
+    rawOriginalDirs.value = origRes.dirs;
+    const preferred = pickPreferredAccount(accounts.value);
+    if ((!newOrigAccountId.value || !accounts.value.some((a) => a.id === newOrigAccountId.value)) && preferred) {
+      newOrigAccountId.value = preferred.id;
+    }
+    if (activeAccount.value) {
+      const updated = allAccounts.value.find((a) => a.id === activeAccount.value!.id);
+      activeAccount.value = updated || null;
+    }
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    loadingAccounts.value = false;
+  }
+}
+
+async function openAccount(acc: DriveAccount, startPath = '/', startId = 'root') {
+  topTab.value = 'accounts';
+  activeAccount.value = acc;
+  breadcrumbs.value =
+    startId === 'root'
+      ? [{ id: 'root', name: '全部文件', path: '/' }]
+      : [
+          { id: 'root', name: '全部文件', path: '/' },
+          { id: startId, name: startPath.split('/').filter(Boolean).pop() || startPath, path: startPath },
+        ];
+  selectedFileIds.value = [];
+  await loadFiles(startId, startPath);
+}
+
+async function switchAccountInBrowser(ev: Event) {
+  const id = (ev.target as HTMLSelectElement).value;
+  const target = accounts.value.find((a) => a.id === id);
+  if (target) await openAccount(target);
+}
+
+async function loadFiles(parentId: string, dirPath: string) {
+  if (!activeAccount.value) return;
+  loadingFiles.value = true;
+  selectedFileIds.value = [];
+  try {
+    const res = await api.listFiles(activeAccount.value.id, parentId, dirPath);
+    files.value = res.files;
+    adCount.value = res.adCount;
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    loadingFiles.value = false;
+  }
+}
+
+async function enterFolder(file: DriveFileItem) {
+  if (!file.isDir) return;
+  breadcrumbs.value.push({ id: file.id, name: file.name, path: file.path });
+  await loadFiles(file.id, file.path);
+}
+
+async function jumpToCrumb(index: number) {
+  breadcrumbs.value = breadcrumbs.value.slice(0, index + 1);
+  const target = breadcrumbs.value[index];
+  await loadFiles(target.id, target.path);
+}
+
+function toggleSelect(fileId: string) {
+  if (selectedFileIds.value.includes(fileId)) {
+    selectedFileIds.value = selectedFileIds.value.filter((id) => id !== fileId);
+  } else {
+    selectedFileIds.value.push(fileId);
+  }
+}
+
+async function handleCreateFolder() {
+  if (!activeAccount.value || !newFolderName.value.trim()) return;
+  try {
+    const res = await api.createFolder(
+      activeAccount.value.id,
+      currentCrumb.value.id,
+      currentCrumb.value.path,
+      newFolderName.value.trim()
+    );
+    toast.success(res.message);
+    newFolderName.value = '';
+    showMkdirInput.value = false;
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleBatchDelete() {
+  if (!activeAccount.value || selectedFileIds.value.length === 0) return;
+  try {
+    const res = await api.deleteFiles(activeAccount.value.id, selectedFileIds.value);
+    toast.success(res.message);
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleMoveOrCopyConfirm() {
+  if (!activeAccount.value || !moveCopyMode.value || selectedFileIds.value.length === 0) return;
+  try {
+    const res =
+      moveCopyMode.value === 'move'
+        ? await api.moveFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value)
+        : await api.copyFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value);
+    toast.success(res.message);
+    moveCopyMode.value = null;
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleSingleRenameSubmit() {
+  if (!activeAccount.value || !renamingFile.value || !renameSingleValue.value.trim()) return;
+  try {
+    await api.renameApply(activeAccount.value.id, [
+      { fileId: renamingFile.value.id, newName: renameSingleValue.value.trim(), originalName: renamingFile.value.name },
+    ]);
+    toast.success(`已重命名为「${renameSingleValue.value.trim()}」`);
+    renamingFile.value = null;
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function openFileInfoPreview(file: DriveFileItem) {
+  if (!activeAccount.value) return;
+  try {
+    previewInfo.value = await api.getFileInfo(activeAccount.value.id, file);
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function bookmarkCurrentDir() {
+  if (!activeAccount.value) return;
+  try {
+    const res = await api.createOriginalDir({
+      accountId: activeAccount.value.id,
+      label: `${activeAccount.value.name} · ${currentCrumb.value.name}`,
+      dirPath: currentCrumb.value.path,
+      dirId: currentCrumb.value.id,
+      category: '原生目录',
+    });
+    toast.success(res.message);
+    await loadAccounts();
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function addOriginalDirManual() {
+  if (!newOrigLabel.value.trim() || !newOrigAccountId.value) {
+    toast.error('请填写目录别名并选择网盘账号');
+    return;
+  }
+  const res = await api.createOriginalDir({
+    accountId: newOrigAccountId.value,
+    label: newOrigLabel.value.trim(),
+    dirPath: newOrigPath.value.trim() || '/',
+    category: newOrigCategory.value,
+  });
+  toast.success(res.message);
+  newOrigLabel.value = '';
+  await loadAccounts();
+}
+
+async function openOriginalDir(dir: OriginalDirBookmark) {
+  const acc = accounts.value.find((a) => a.id === dir.accountId);
+  if (!acc) {
+    toast.error('对应网盘账号不存在');
+    return;
+  }
+  await openAccount(acc, dir.dirPath, dir.dirId || 'root');
+}
+
+async function verifyAccountStatus(acc: DriveAccount) {
+  try {
+    const res = await api.verifyAccount(acc.id);
+    if (res.ok) toast.success(res.message);
+    else toast.error(res.message);
+    await loadAccounts();
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleDeleteAccount(acc: DriveAccount) {
+  if (allAccounts.value.length <= 1) {
+    toast.error('至少保留一个网盘账号哦');
+    return;
+  }
+  try {
+    await api.deleteAccount(acc.id);
+    toast.success(`已移除账号「${acc.name}」`);
+    if (activeAccount.value?.id === acc.id) activeAccount.value = null;
+    await loadAccounts();
+  } catch (err: any) {
+    toast.error(err.message);
+  }
+}
+
+async function handleCleanAds() {
+  if (!activeAccount.value) return;
+  busyAction.value = 'clean';
+  try {
+    const res = await api.cleanAds(
+      activeAccount.value.id,
+      currentCrumb.value.id,
+      currentCrumb.value.path,
+      currentCrumb.value.id === 'root'
+    );
+    toast.success(res.message);
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+    await loadAccounts();
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    busyAction.value = '';
+  }
+}
+
+async function handleInsertPromo() {
+  if (!activeAccount.value) return;
+  busyAction.value = 'promo';
+  try {
+    const res = await api.insertPromo(activeAccount.value.id, currentCrumb.value.id, currentCrumb.value.path);
+    toast.success(res.message);
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    busyAction.value = '';
+  }
+}
+
+async function handleOpenRenamePreview() {
+  if (!activeAccount.value) return;
+  busyAction.value = 'rename';
+  try {
+    const res = await api.renamePreview(activeAccount.value.id, currentCrumb.value.id, currentCrumb.value.path);
+    renamePreviewItems.value = res.preview;
+    showRenameModal.value = true;
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    busyAction.value = '';
+  }
+}
+
+async function handleConfirmRename(items: RenamePreviewItem[]) {
+  if (!activeAccount.value) return;
+  busyAction.value = 'rename-apply';
+  try {
+    const res = await api.renameApply(
+      activeAccount.value.id,
+      items.map((i) => ({ fileId: i.fileId, newName: i.newName, originalName: i.originalName }))
+    );
+    toast.success(res.message);
+    showRenameModal.value = false;
+    await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    busyAction.value = '';
+  }
+}
+
+async function handleCreateShare() {
+  if (!activeAccount.value) return;
+  const targetIds =
+    selectedFileIds.value.length > 0
+      ? selectedFileIds.value
+      : currentCrumb.value.id !== 'root'
+      ? [currentCrumb.value.id]
+      : files.value.slice(0, 1).map((f) => f.id);
+
+  if (targetIds.length === 0) {
+    toast.error('当前目录为空，没法生成分享链接');
+    return;
+  }
+
+  const firstFile = files.value.find((f) => f.id === targetIds[0]);
+  const title =
+    selectedFileIds.value.length === 1 && firstFile
+      ? firstFile.name
+      : currentCrumb.value.id !== 'root'
+      ? currentCrumb.value.name
+      : `${activeAccount.value.name}精选合集`;
+
+  busyAction.value = 'share';
+  try {
+    const res = await api.createShare(activeAccount.value.id, {
+      fileIds: targetIds,
+      title,
+      targetDirPath: currentCrumb.value.path,
+    });
+    toast.success(`${res.message}（${res.share.shareUrl}）`);
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    busyAction.value = '';
+  }
+}
+
+function handleOpenCrossTransfer() {
+  if (selectedFileIds.value.length === 0 && files.value.length === 0) {
+    toast.error('当前目录还没有文件可以搬运');
+    return;
+  }
+  if (selectedFileIds.value.length === 0) {
+    selectedFileIds.value = files.value.slice(0, 3).map((f) => f.id);
+  }
+  showCrossModal.value = true;
+}
+
+async function handleConfirmCrossTransfer(payload: { targetAccountId: string; targetDirPath: string }) {
+  if (!activeAccount.value) return;
+  busyAction.value = 'cross';
+  try {
+    const res = await api.crossTransfer({
+      sourceAccountId: activeAccount.value.id,
+      targetAccountId: payload.targetAccountId,
+      targetDirPath: payload.targetDirPath,
+      fileIds: selectedFileIds.value,
+    });
+    toast.success(res.message);
+    showCrossModal.value = false;
+    selectedFileIds.value = [];
+    await loadAccounts();
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    busyAction.value = '';
+  }
+}
+
+function usagePercent(acc: DriveAccount): number {
+  if (!acc.totalBytes || acc.totalBytes <= 0) return 0;
+  return Math.min(100, Math.round((acc.usedBytes / acc.totalBytes) * 100));
+}
+
+function fileIcon(file: DriveFileItem) {
+  if (file.isDir) return Folder;
+  if (/\.(mp4|mkv|avi|mov)$/i.test(file.name)) return Film;
+  if (/\.(jpg|jpeg|png|gif|webp)$/i.test(file.name)) return Image;
+  if (/\.(zip|rar|7z|tar)$/i.test(file.name)) return Archive;
+  return FileText;
+}
+
+onMounted(() => {
+  void loadAccounts();
+});
+</script>
+
+<template>
+  <div class="space-y-6 max-w-6xl mx-auto">
+    <PageGuideBanner
+      page-key="drives"
+      purpose="管理全部 10 大网盘账号（夸克/百度支持真实扫码绑定），并像桌面资源管理器一样浏览目录、新建/移动/复制/重命名/在线预览文件！"
+      :steps="['点右上角「绑定我的网盘」扫码绑定夸克/百度或添加其他网盘', '点任意账号卡片进入完整文件管理器，支持勾选批量操作与在线预览', '常用目录可一键收藏到「原生目录管理」下次秒直达']"
+    />
+
+    <!-- Top Header -->
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">我的网盘与文件管理</h1>
+        <p class="text-sm text-slate-500 mt-1">
+          支持夸克、百度、阿里、迅雷、UC、天翼、移动、115、光鸭、其他 10 大网盘，含在线预览（FilePreview）、文件详情（FileInfo）与原生目录管理（OriginalDir）。
+        </p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0 flex-wrap">
+        <div class="inline-flex p-1 rounded-2xl bg-white border border-[#EAE6DF]">
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
+            :class="topTab === 'accounts' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+            @click="topTab = 'accounts'"
+          >
+            账号与文件
+          </button>
+          <button
+            type="button"
+            data-testid="drives-original-dir-tab"
+            class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
+            :class="topTab === 'original_dirs' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+            @click="topTab = 'original_dirs'; activeAccount = null"
+          >
+            原生目录 ({{ originalDirs.length }})
+          </button>
+        </div>
+
+        <button
+          v-if="hasRealAccounts && sandboxAccounts.length > 0"
+          type="button"
+          data-testid="drives-toggle-demo-btn"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition"
+          :class="
+            hideDemoData
+              ? 'bg-white hover:bg-slate-50 border-[#DFDBD2] text-slate-600'
+              : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+          "
+          @click="toggleShowDemoSandbox"
+        >
+          {{ hideDemoData ? `显示体验沙盒 (${sandboxAccounts.length})` : '隐藏体验沙盒' }}
+        </button>
+
+        <button
+          type="button"
+          data-testid="add-account-btn"
+          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition"
+          @click="showAddModal = true"
+        >
+          <Plus class="w-4 h-4" />
+          绑定我的网盘（支持手机扫码）
+        </button>
+      </div>
+    </div>
+
+    <!-- OriginalDir Tab -->
+    <section v-if="topTab === 'original_dirs'" class="space-y-4">
+      <div class="studio-card p-5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+        <div class="md:col-span-3">
+          <label class="block text-xs font-bold text-slate-600 mb-1">网盘账号</label>
+          <select v-model="newOrigAccountId" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-semibold">
+            <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }}</option>
+          </select>
+        </div>
+        <div class="md:col-span-3">
+          <label class="block text-xs font-bold text-slate-600 mb-1">目录别名</label>
+          <input v-model="newOrigLabel" type="text" placeholder="如：4K 电影发布目录" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs" />
+        </div>
+        <div class="md:col-span-4">
+          <label class="block text-xs font-bold text-slate-600 mb-1">目录路径</label>
+          <input v-model="newOrigPath" type="text" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-mono" />
+        </div>
+        <div class="md:col-span-2">
+          <button type="button" class="w-full py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="addOriginalDirManual">收藏目录</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div v-for="dir in originalDirs" :key="dir.id" class="studio-card p-4 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <Bookmark class="w-4 h-4 text-amber-500 shrink-0" />
+              <span class="font-extrabold text-sm text-slate-900 truncate">{{ dir.label }}</span>
+              <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">{{ dir.category }}</span>
+            </div>
+            <div class="text-xs text-slate-500 font-mono mt-1 truncate">{{ dir.accountName }} · {{ dir.dirPath }}</div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="openOriginalDir(dir)">直达目录</button>
+            <button type="button" class="p-1.5 text-slate-400 hover:text-rose-600" @click="api.deleteOriginalDir(dir.id).then(loadAccounts)">
+              <Trash2 class="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Accounts Card Wall -->
+    <div v-else-if="!activeAccount" class="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="accounts-wall">
+      <div
+        v-for="acc in accounts"
+        :key="acc.id"
+        class="studio-card studio-card-hover p-5 flex flex-col justify-between gap-4"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div
+              class="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold text-base shrink-0 shadow-sm"
+              :style="{ backgroundColor: DRIVE_MAP[acc.driveType]?.accentHex || '#2563EB' }"
+            >
+              {{ DRIVE_MAP[acc.driveType]?.shortName || '盘' }}
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="font-extrabold text-slate-900 text-base truncate">{{ acc.name }}</h3>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-bold border"
+                  :class="
+                    acc.mode === 'sandbox'
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-blue-50 border-blue-200 text-blue-700'
+                  "
+                >
+                  {{ acc.mode === 'sandbox' ? '体验沙盒' : '真实网盘' }}
+                </span>
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5">{{ DRIVE_MAP[acc.driveType]?.name }} · {{ acc.nickname || '已就绪' }}</div>
+            </div>
+          </div>
+
+          <span
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold shrink-0"
+            :class="
+              acc.status === 'online'
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-rose-50 text-rose-700 border border-rose-200'
+            "
+          >
+            <span class="w-2 h-2 rounded-full" :class="acc.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'" />
+            {{ acc.status === 'online' ? '在线正常' : '需要重登' }}
+          </span>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-xs text-slate-600 font-medium">
+            <span>空间使用情况</span>
+            <span>{{ formatBytes(acc.usedBytes) }} / {{ acc.totalBytes ? formatBytes(acc.totalBytes) : '不限' }}</span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              class="h-full rounded-full transition-all"
+              :style="{
+                width: `${Math.max(4, usagePercent(acc))}%`,
+                backgroundColor: DRIVE_MAP[acc.driveType]?.accentHex || '#2563EB',
+              }"
+            />
+          </div>
+          <p class="text-xs text-slate-500">{{ acc.statusMessage }}</p>
+        </div>
+
+        <div class="flex items-center gap-2 pt-2 border-t border-[#EAE6DF]">
+          <button
+            type="button"
+            :data-testid="`open-account-${acc.id}`"
+            class="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition"
+            @click="openAccount(acc)"
+          >
+            <HardDrive class="w-4 h-4" />
+            打开文件管理器
+          </button>
+          <button
+            type="button"
+            class="p-2.5 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#EAE6DF] text-slate-600 transition"
+            title="测一下账号是否在线"
+            @click="verifyAccountStatus(acc)"
+          >
+            <RefreshCw class="w-4 h-4" />
+          </button>
+          <button
+            v-if="accounts.length > 1"
+            type="button"
+            class="p-2.5 rounded-xl bg-[#FAF9F6] hover:bg-rose-50 border border-[#EAE6DF] text-slate-400 hover:text-rose-600 transition"
+            title="移除账号"
+            @click="handleDeleteAccount(acc)"
+          >
+            <Trash2 class="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full File Manager -->
+    <div v-else class="studio-card overflow-hidden" data-testid="file-browser">
+      <div class="p-4 sm:p-5 border-b border-[#EAE6DF] bg-[#FAF9F6] space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-[#EAE6DF] hover:bg-slate-50 text-xs font-bold text-slate-700"
+              @click="activeAccount = null"
+            >
+              <ArrowLeft class="w-3.5 h-3.5" />
+              返回账号墙
+            </button>
+            <select
+              :value="activeAccount.id"
+              class="px-3 py-1.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-extrabold text-slate-900"
+              @change="switchAccountInBrowser"
+            >
+              <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }} ({{ DRIVE_MAP[a.driveType]?.shortName }})</option>
+            </select>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold"
+              @click="bookmarkCurrentDir"
+            >
+              <Bookmark class="w-3.5 h-3.5" /> 收藏此目录
+            </button>
+          </div>
+
+          <div class="flex items-center gap-1 text-xs font-semibold text-slate-600 flex-wrap">
+            <template v-for="(crumb, idx) in breadcrumbs" :key="crumb.id">
+              <ChevronRight v-if="idx > 0" class="w-3.5 h-3.5 text-slate-400" />
+              <button
+                type="button"
+                class="px-2 py-1 rounded-lg hover:bg-white transition"
+                :class="idx === breadcrumbs.length - 1 ? 'text-blue-700 bg-blue-50 font-bold' : ''"
+                @click="jumpToCrumb(idx)"
+              >
+                {{ crumb.name }}
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <!-- File Operations Toolbar (New Folder / Move / Copy / Delete) -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="showMkdirInput = !showMkdirInput">
+            <FolderPlus class="w-3.5 h-3.5 text-blue-600" /> 新建文件夹
+          </button>
+          <button
+            type="button"
+            :disabled="selectedFileIds.length === 0"
+            class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-40 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1"
+            @click="moveCopyMode = 'move'"
+          >
+            <MoveRight class="w-3.5 h-3.5 text-indigo-600" /> 移动到 ({{ selectedFileIds.length }})
+          </button>
+          <button
+            type="button"
+            :disabled="selectedFileIds.length === 0"
+            class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-40 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1"
+            @click="moveCopyMode = 'copy'"
+          >
+            <Copy class="w-3.5 h-3.5 text-emerald-600" /> 复制到 ({{ selectedFileIds.length }})
+          </button>
+          <button
+            type="button"
+            :disabled="selectedFileIds.length === 0"
+            class="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 disabled:opacity-40 border border-rose-200 text-xs font-bold text-rose-700 inline-flex items-center gap-1"
+            @click="handleBatchDelete"
+          >
+            <Trash2 class="w-3.5 h-3.5" /> 批量删除 ({{ selectedFileIds.length }})
+          </button>
+        </div>
+
+        <!-- Inline Mkdir Bar -->
+        <div v-if="showMkdirInput" class="flex gap-2 items-center bg-white rounded-xl p-2.5 border border-blue-200">
+          <input v-model="newFolderName" type="text" placeholder="输入新文件夹名称..." class="flex-1 px-3 py-1.5 text-xs border border-[#DFDBD2] rounded-lg" @keyup.enter="handleCreateFolder" />
+          <button type="button" class="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold" @click="handleCreateFolder">创建</button>
+          <button type="button" class="px-2.5 py-1.5 text-xs text-slate-500" @click="showMkdirInput = false">取消</button>
+        </div>
+
+        <!-- Inline Move/Copy Bar -->
+        <div v-if="moveCopyMode" class="flex gap-2 items-center bg-white rounded-xl p-2.5 border border-indigo-200">
+          <span class="text-xs font-bold text-indigo-700 shrink-0">{{ moveCopyMode === 'move' ? '移动到目录：' : '复制到目录：' }}</span>
+          <input v-model="moveCopyTargetPath" type="text" class="flex-1 px-3 py-1.5 text-xs font-mono border border-[#DFDBD2] rounded-lg" />
+          <button type="button" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold" @click="handleMoveOrCopyConfirm">确认</button>
+          <button type="button" class="px-2.5 py-1.5 text-xs text-slate-500" @click="moveCopyMode = null">取消</button>
+        </div>
+
+        <!-- 5 Big Automation Action Buttons -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <button type="button" data-testid="browser-clean-ads-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleCleanAds">
+            <Eraser class="w-4 h-4 shrink-0" /> 一键清广告
+          </button>
+          <button type="button" data-testid="browser-insert-promo-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleInsertPromo">
+            <Megaphone class="w-4 h-4 shrink-0" /> 植入推广文件
+          </button>
+          <button type="button" data-testid="browser-rename-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleOpenRenamePreview">
+            <Wand2 class="w-4 h-4 shrink-0" /> 去水印改名
+          </button>
+          <button type="button" data-testid="browser-create-share-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleCreateShare">
+            <Share2 class="w-4 h-4 shrink-0" /> 创建分享链接
+          </button>
+          <button type="button" data-testid="browser-cross-transfer-btn" :disabled="busyAction !== ''" class="col-span-2 sm:col-span-1 py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleOpenCrossTransfer">
+            <ArrowLeftRight class="w-4 h-4 shrink-0" /> 跨网盘搬运
+          </button>
+        </div>
+
+        <div v-if="adCount > 0" class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2 flex items-center justify-between gap-2 text-xs text-rose-800">
+          <span class="flex items-center gap-2 font-semibold">
+            <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0" />
+            发现了 {{ adCount }} 个疑似别人的广告/二维码文件！
+          </span>
+          <button type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shrink-0" @click="handleCleanAds">立刻清理</button>
+        </div>
+      </div>
+
+      <!-- File List -->
+      <div class="divide-y divide-[#F0ECE4]">
+        <div v-if="loadingFiles" class="py-12 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
+          <Loader2 class="w-5 h-5 animate-spin text-blue-600" /> 正在读取网盘目录...
+        </div>
+        <div v-else-if="files.length === 0" class="py-12 text-center text-slate-400 text-sm">这个文件夹目前是空的</div>
+
+        <div v-for="file in files" :key="file.id" class="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FAF9F6] transition">
+          <div class="flex items-center gap-3 min-w-0 flex-1">
+            <input type="checkbox" :checked="selectedFileIds.includes(file.id)" class="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer" @change="toggleSelect(file.id)" />
+            <div
+              class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              :class="file.isDir ? 'bg-amber-100 text-amber-700' : file.isAdSuspect ? 'bg-rose-100 text-rose-600' : 'bg-slate-100 text-slate-600'"
+            >
+              <component :is="fileIcon(file)" class="w-4 h-4" />
+            </div>
+
+            <div class="min-w-0 flex-1" :class="file.isDir ? 'cursor-pointer' : ''" @click="file.isDir && enterFolder(file)">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-sm text-slate-900 break-all hover:text-blue-700">{{ file.name }}</span>
+                <span v-if="file.isAdSuspect" class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">疑似广告：{{ file.adReason }}</span>
+              </div>
+              <div class="text-xs text-slate-400 mt-0.5">
+                {{ file.isDir ? '文件夹 · 点击进入' : formatBytes(file.sizeBytes) }} · {{ formatTimeAgo(file.updatedAt) }}
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" class="p-1.5 rounded-lg hover:bg-slate-200/70 text-slate-500" title="预览 / 文件详情" @click="openFileInfoPreview(file)">
+              <Eye v-if="!file.isDir" class="w-4 h-4" />
+              <Info v-else class="w-4 h-4" />
+            </button>
+            <button type="button" class="p-1.5 rounded-lg hover:bg-slate-200/70 text-slate-500" title="重命名" @click="renamingFile = file; renameSingleValue = file.name">
+              <Edit3 class="w-4 h-4" />
+            </button>
+            <button v-if="file.isDir" type="button" class="px-3 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold" @click="enterFolder(file)">打开</button>
+            <CheckCircle2 v-else-if="!file.isAdSuspect" class="w-4 h-4 text-emerald-500" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Single Rename Modal -->
+    <div v-if="renamingFile" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4" @click.self="renamingFile = null">
+      <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl border border-[#EAE6DF]">
+        <h3 class="font-extrabold text-sm text-slate-900">重命名文件</h3>
+        <input v-model="renameSingleValue" type="text" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] text-sm" @keyup.enter="handleSingleRenameSubmit" />
+        <div class="flex justify-end gap-2">
+          <button type="button" class="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold" @click="renamingFile = null">取消</button>
+          <button type="button" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold" @click="handleSingleRenameSubmit">保存新名字</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FileInfo & FilePreview Modal -->
+    <div v-if="previewInfo" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="previewInfo = null">
+      <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
+        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+          <div>
+            <h3 class="font-extrabold text-base">文件详情与在线预览（FileInfo & FilePreview）</h3>
+            <p class="text-xs text-slate-300 truncate">{{ previewInfo.file.name }}</p>
+          </div>
+          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="previewInfo = null"><X class="w-5 h-5" /></button>
+        </div>
+        <div class="p-6 space-y-4">
+          <div class="grid grid-cols-2 gap-3 text-xs rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4">
+            <div><span class="text-slate-400">所属网盘：</span><strong>{{ previewInfo.accountName }}</strong></div>
+            <div><span class="text-slate-400">文件体积：</span><strong>{{ previewInfo.file.isDir ? '目录' : formatBytes(previewInfo.file.sizeBytes) }}</strong></div>
+            <div class="col-span-2"><span class="text-slate-400">完整路径：</span><strong class="font-mono">{{ previewInfo.file.path }}</strong></div>
+            <div><span class="text-slate-400">MIME 类型：</span><strong class="font-mono">{{ previewInfo.file.mimeType }}</strong></div>
+            <div><span class="text-slate-400">特征校验：</span><strong class="font-mono">{{ previewInfo.sha1Mock }}</strong></div>
+          </div>
+
+          <div v-if="previewInfo.previewType === 'text'" class="rounded-2xl bg-slate-900 text-emerald-300 p-4 text-xs font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">
+            {{ previewInfo.previewText }}
+          </div>
+          <div v-else class="rounded-2xl bg-indigo-50/60 border border-indigo-200 p-6 text-center space-y-2">
+            <Film v-if="previewInfo.previewType === 'video'" class="w-10 h-10 text-indigo-600 mx-auto" />
+            <Image v-else-if="previewInfo.previewType === 'image'" class="w-10 h-10 text-amber-600 mx-auto" />
+            <FileText v-else class="w-10 h-10 text-blue-600 mx-auto" />
+            <div class="font-bold text-sm text-slate-900">在线预览就绪（类型：{{ previewInfo.previewType.toUpperCase() }}）</div>
+            <p class="text-xs text-slate-500">支持在设置中心第 11 项切换默认调用浏览器预览或外部 IINA / VLC / PotPlayer 播放。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <AddAccountModal :visible="showAddModal" @close="showAddModal = false" @created="loadAccounts" />
+    <RenamePreviewModal :visible="showRenameModal" :items="renamePreviewItems" :loading="busyAction === 'rename-apply'" @close="showRenameModal = false" @confirm="handleConfirmRename" />
+    <CrossTransferModal :visible="showCrossModal" :source-account="activeAccount" :all-accounts="accounts" :selected-count="selectedFileIds.length" :loading="busyAction === 'cross'" @close="showCrossModal = false" @confirm="handleConfirmCrossTransfer" />
+  </div>
+</template>

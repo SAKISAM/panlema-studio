@@ -1,0 +1,616 @@
+import type {
+  DriveAccount,
+  DriveFileItem,
+  DriveType,
+  PipelineItemResult,
+  PipelineRunRequest,
+  PipelineRunResult,
+  TaskRecord,
+  TaskStep,
+  TaskType,
+} from '../../shared/types.js';
+import { db, genId, getSettings, updateSettings, writeSystemLog } from '../db.js';
+import { detectDriveFromUrl, DRIVE_NAMES, parseLinksFromText } from '../utils/linkParser.js';
+import { buildRenamePreview, detectAdFile } from '../utils/adCleaner.js';
+import { waitBySpeedProfile } from '../utils/speedProfile.js';
+import * as sandbox from '../adapters/sandbox.js';
+import * as quarkAdapter from '../adapters/quark.js';
+import * as baiduAdapter from '../adapters/baidu.js';
+import { FriendlyError } from '../adapters/types.js';
+
+export interface AccountRow {
+  id: string;
+  name: string;
+  drive_type: DriveType;
+  mode: 'sandbox' | 'real';
+  cookie: string;
+  status: 'online' | 'offline' | 'expired';
+  status_message: string;
+  nickname: string;
+  used_bytes: number;
+  total_bytes: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getAccountRow(accountId: string): AccountRow | null {
+  const row = db
+    .prepare('SELECT * FROM accounts WHERE id = ?')
+    .get(accountId) as unknown as AccountRow | undefined;
+  return row || null;
+}
+
+export function toDriveAccount(row: AccountRow): DriveAccount {
+  return {
+    id: row.id,
+    name: row.name,
+    driveType: row.drive_type,
+    mode: row.mode,
+    status: row.status,
+    statusMessage: row.status_message,
+    nickname: row.nickname,
+    usedBytes: Number(row.used_bytes || 0),
+    totalBytes: Number(row.total_bytes || 0),
+    hasCookie: Boolean(row.cookie && row.cookie.trim().length > 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function saveTaskRecord(params: {
+  id?: string;
+  type: TaskType;
+  title: string;
+  status: 'running' | 'success' | 'partial' | 'failed';
+  summary: string;
+  steps: TaskStep[];
+  stats: Record<string, number | string>;
+}): TaskRecord {
+  const now = new Date().toISOString();
+  const id = params.id || genId('task');
+  db.prepare(
+    `INSERT INTO tasks (id, type, title, status, summary, steps_json, stats_json, created_at, finished_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    params.type,
+    params.title,
+    params.status,
+    params.summary,
+    JSON.stringify(params.steps),
+    JSON.stringify(params.stats),
+    now,
+    params.status === 'running' ? null : now
+  );
+
+  return {
+    id,
+    type: params.type,
+    title: params.title,
+    status: params.status,
+    summary: params.summary,
+    steps: params.steps,
+    stats: params.stats,
+    createdAt: now,
+    finishedAt: params.status === 'running' ? null : now,
+  };
+}
+
+function makeStep(
+  title: string,
+  status: TaskStep['status'],
+  detail: string
+): TaskStep {
+  return {
+    title,
+    status,
+    detail,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * Core 4-in-1 One-Click Transfer Pipeline:
+ * Parse links -> Transfer to target drive -> Clean others' ads -> Insert my promo file -> Clean watermark names -> Create my new share link
+ */
+export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<PipelineRunResult> {
+  const account = getAccountRow(req.targetAccountId);
+  if (!account) {
+    throw new FriendlyError('找不到你选择的目标网盘账号，请重新选一个账号', 404);
+  }
+
+  const settings = getSettings();
+  const targetDirPath = (req.targetDirPath || settings.lastTargetDir || '/我的推广资源').trim() || '/我的推广资源';
+
+  // Remember user's last choice so they never have to re-pick next time
+  updateSettings({
+    lastTargetAccountId: account.id,
+    lastTargetDir: targetDirPath,
+  });
+
+  // Resolve links either from explicit list or rawText
+  let linksToProcess: Array<{
+    url: string;
+    passcode: string;
+    driveType: DriveType;
+    label: string;
+  }> = [];
+
+  if (req.links && req.links.length > 0) {
+    linksToProcess = req.links.map((item, idx) => {
+      const detected = item.driveType || detectDriveFromUrl(item.url) || account.drive_type;
+      return {
+        url: item.url.trim(),
+        passcode: (item.passcode || '').trim(),
+        driveType: detected,
+        label: item.label?.trim() || `${DRIVE_NAMES[detected]}资源 #${idx + 1}`,
+      };
+    });
+  } else if (req.rawText && req.rawText.trim()) {
+    const parsed = parseLinksFromText(req.rawText);
+    linksToProcess = parsed.map((p) => ({
+      url: p.url,
+      passcode: p.passcode,
+      driveType: p.driveType,
+      label: p.label,
+    }));
+  }
+
+  if (linksToProcess.length === 0) {
+    throw new FriendlyError('没有在文本框里发现网盘分享链接，先粘贴一段带链接的文案，或点“填入演示文案”试试！', 400);
+  }
+
+  const results: PipelineItemResult[] = [];
+  const overallSteps: TaskStep[] = [
+    makeStep(
+      '智能识别分享链接',
+      'done',
+      `共识别到 ${linksToProcess.length} 条网盘链接，准备存到「${account.name}」的 ${targetDirPath}`
+    ),
+  ];
+
+  let succeeded = 0;
+  let failed = 0;
+  let totalAdsRemoved = 0;
+  let totalPromoInserted = 0;
+  let totalRenamed = 0;
+  let totalSharesCreated = 0;
+
+  for (let i = 0; i < linksToProcess.length; i++) {
+    const link = linksToProcess[i];
+    const itemSteps: TaskStep[] = [];
+    const isSandbox = account.mode === 'sandbox';
+
+    if (i > 0) {
+      await waitBySpeedProfile(settings.speedProfile, isSandbox);
+    }
+
+    try {
+      itemSteps.push(
+        makeStep('解析原链接', 'done', `识别为 ${DRIVE_NAMES[link.driveType]}：${link.label}`)
+      );
+
+      // Step 1: Transfer to target drive
+      let savedFolderId = 'root';
+      let savedFolderPath = targetDirPath;
+      let savedFiles: DriveFileItem[] = [];
+      let savedTopFids: string[] = [];
+      let resourceTitle = link.label;
+
+      if (isSandbox) {
+        const transferRes = sandbox.sandboxTransferShare({
+          accountId: account.id,
+          sourceUrl: link.url,
+          title: link.label,
+          targetDirPath,
+        });
+        savedFolderId = transferRes.savedFolderId;
+        savedFolderPath = transferRes.savedFolderPath;
+        savedFiles = transferRes.savedFiles;
+        savedTopFids = [savedFolderId];
+        resourceTitle = transferRes.title;
+      } else if (account.drive_type === 'quark' && link.driveType === 'quark') {
+        const ensuredTarget = await quarkAdapter.ensureFolderPath(
+          account.cookie,
+          account.id,
+          targetDirPath
+        );
+        const transferRes = await quarkAdapter.transferShare(
+          account.cookie,
+          account.id,
+          link.url,
+          link.passcode,
+          ensuredTarget.fid,
+          ensuredTarget.path
+        );
+        savedFolderId = transferRes.savedFolderId;
+        savedFolderPath = transferRes.savedFolderPath;
+        savedFiles = transferRes.savedFiles;
+        savedTopFids =
+          transferRes.savedTopFids && transferRes.savedTopFids.length > 0
+            ? transferRes.savedTopFids
+            : savedFiles.map((f) => f.id);
+        resourceTitle = transferRes.title || link.label;
+      } else {
+        throw new FriendlyError(
+          `当前真实账号为「${DRIVE_NAMES[account.drive_type]}」，暂不支持直接云端秒传「${DRIVE_NAMES[link.driveType]}」链接；你可以切到体验沙盒账号体验全流程，或绑定同网盘真实账号`,
+          400
+        );
+      }
+
+      // Build full scope of newly transferred items (including nested files inside newly saved folders on real Quark)
+      let allTransferredItems: DriveFileItem[] = [...savedFiles];
+      if (!isSandbox && account.drive_type === 'quark') {
+        for (const topItem of savedFiles) {
+          if (topItem.isDir) {
+            try {
+              const nested = await quarkAdapter.listFilesRecursive(
+                account.cookie,
+                account.id,
+                topItem.id,
+                topItem.path,
+                { maxDepth: 3, maxItems: 200 }
+              );
+              allTransferredItems.push(...nested);
+            } catch {
+              // Non-fatal if subfolder scan fails
+            }
+          }
+        }
+      }
+
+      itemSteps.push(
+        makeStep(
+          '转存到我的网盘',
+          'done',
+          `已转存 ${allTransferredItems.length} 项到 ${savedFolderPath}`
+        )
+      );
+
+      // Step 2: Clean others' ads
+      let adsRemovedCount = 0;
+      const removedAdNames: string[] = [];
+
+      if (req.options.cleanAds) {
+        const adFiles = allTransferredItems.filter((f) => detectAdFile(f, settings).isAd);
+        if (adFiles.length > 0) {
+          if (isSandbox) {
+            sandbox.deleteSandboxFiles(
+              account.id,
+              adFiles.map((f) => f.id)
+            );
+          } else if (account.drive_type === 'quark') {
+            await quarkAdapter.deleteFiles(
+              account.cookie,
+              adFiles.map((f) => f.id)
+            );
+          }
+          adsRemovedCount = adFiles.length;
+          removedAdNames.push(...adFiles.map((f) => f.name));
+          const removedSet = new Set(adFiles.map((f) => f.id));
+          savedFiles = savedFiles.filter((f) => !removedSet.has(f.id));
+          allTransferredItems = allTransferredItems.filter((f) => !removedSet.has(f.id));
+          itemSteps.push(
+            makeStep(
+              '清理他人广告',
+              'done',
+              `自动删掉 ${adsRemovedCount} 个广告/二维码文件：${removedAdNames.join('、')}`
+            )
+          );
+        } else {
+          itemSteps.push(makeStep('清理他人广告', 'done', '扫描完成，里面很干净没有发现广告'));
+        }
+      } else {
+        itemSteps.push(makeStep('清理他人广告', 'skipped', '已按开关关闭，跳过广告清理'));
+      }
+
+      // Step 3: Insert user's own promo file
+      let promoInsertedName: string | null = null;
+      if (req.options.insertPromo && settings.promoFileName) {
+        if (isSandbox) {
+          const promoFile = sandbox.createSandboxFile({
+            accountId: account.id,
+            parentId: savedFolderId,
+            parentPath: savedFolderPath,
+            name: settings.promoFileName,
+            sizeBytes: Buffer.byteLength(settings.promoFileContent, 'utf8'),
+            mimeType: 'text/plain',
+            content: settings.promoFileContent,
+          });
+          savedFiles.push(promoFile);
+          allTransferredItems.push(promoFile);
+          promoInsertedName = promoFile.name;
+          itemSteps.push(
+            makeStep('塞进我的推广文件', 'done', `已自动放入「${promoFile.name}」`)
+          );
+        } else if (account.drive_type === 'quark') {
+          try {
+            // If a single folder was transferred, place promo inside it so the shared folder carries it directly
+            const singleDir = savedFiles.length === 1 && savedFiles[0].isDir ? savedFiles[0] : null;
+            const promoParentFid = singleDir ? singleDir.id : savedFolderId;
+            const promoParentPath = singleDir ? singleDir.path : savedFolderPath;
+            const uploadedPromo = await quarkAdapter.uploadSmallFile(
+              account.cookie,
+              account.id,
+              promoParentFid,
+              promoParentPath,
+              settings.promoFileName,
+              settings.promoFileContent || '感谢保存本资源！',
+              'text/plain'
+            );
+            if (!singleDir) {
+              savedFiles.push(uploadedPromo);
+              savedTopFids.push(uploadedPromo.id);
+            }
+            allTransferredItems.push(uploadedPromo);
+            promoInsertedName = uploadedPromo.name;
+            itemSteps.push(
+              makeStep(
+                '塞进我的推广文件',
+                'done',
+                `已真实上传推广文件「${uploadedPromo.name}」到夸克云端 ${promoParentPath}`
+              )
+            );
+          } catch (uploadErr: any) {
+            itemSteps.push(
+              makeStep(
+                '塞进我的推广文件',
+                'skipped',
+                `夸克云端上传推广文件未完成（${uploadErr instanceof FriendlyError ? uploadErr.message : '接口受限'}），未计入植入数`
+              )
+            );
+          }
+        } else {
+          itemSteps.push(
+            makeStep(
+              '塞进我的推广文件',
+              'skipped',
+              `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传文本文件，请在网盘客户端自行放置推广说明`
+            )
+          );
+        }
+      } else {
+        itemSteps.push(makeStep('塞进我的推广文件', 'skipped', '已按开关关闭'));
+      }
+
+      // Step 4: Clean watermarks & rename files
+      let renamedCount = 0;
+      const renamedSamples: Array<{ before: string; after: string }> = [];
+
+      if (req.options.cleanRename) {
+        const preview = buildRenamePreview(allTransferredItems, settings.renameRules).filter(
+          (p) => p.changed && p.originalName !== settings.promoFileName
+        );
+        for (const item of preview) {
+          if (isSandbox) {
+            sandbox.renameSandboxFile(account.id, item.fileId, item.newName);
+          } else if (account.drive_type === 'quark') {
+            await quarkAdapter.renameFile(account.cookie, item.fileId, item.newName);
+          }
+          renamedCount++;
+          renamedSamples.push({ before: item.originalName, after: item.newName });
+          const targetFile = allTransferredItems.find((f) => f.id === item.fileId);
+          if (targetFile) targetFile.name = item.newName;
+        }
+        itemSteps.push(
+          makeStep(
+            '清洗文件名水印',
+            'done',
+            renamedCount > 0
+              ? `已清洗 ${renamedCount} 个带别人水印的文件名`
+              : '文件名都很干净，无需重命名'
+          )
+        );
+      } else {
+        itemSteps.push(makeStep('清洗文件名水印', 'skipped', '已按开关关闭'));
+      }
+
+      // Step 5: Create new share link
+      let newShareId: string | null = null;
+      let newShareUrl: string | null = null;
+      let newPasscode = '';
+
+      if (req.options.createShare) {
+        const shareFids = isSandbox
+          ? [savedFolderId]
+          : savedTopFids.length > 0
+          ? savedTopFids
+          : savedFiles.length > 0
+          ? savedFiles.map((f) => f.id)
+          : [savedFolderId];
+
+        const shareCreated = isSandbox
+          ? sandbox.sandboxCreateShare(
+              account.drive_type,
+              resourceTitle,
+              req.options.sharePasscode || ''
+            )
+          : await quarkAdapter.createShare(
+              account.cookie,
+              shareFids,
+              resourceTitle,
+              req.options.sharePasscode || '',
+              settings.defaultShareExpireDays || 0
+            );
+
+        newShareId = genId('shr');
+        newShareUrl = shareCreated.shareUrl;
+        newPasscode = shareCreated.passcode;
+        const remoteShareId = shareCreated.shareId || '';
+        const now = new Date().toISOString();
+
+        db.prepare(
+          `INSERT INTO shares (
+            id, account_id, drive_type, title, source_url, share_url, passcode,
+            file_ids_json, target_dir_path, status, status_message,
+            views_count, saves_count, expire_days, remote_share_id, is_sandbox, last_checked_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', '刚刚生成，链接绿灯正常', 0, 0, ?, ?, ?, ?, ?)`
+        ).run(
+          newShareId,
+          account.id,
+          account.drive_type,
+          resourceTitle,
+          link.url,
+          newShareUrl,
+          newPasscode,
+          JSON.stringify(shareFids),
+          savedFolderPath,
+          settings.defaultShareExpireDays || 0,
+          remoteShareId,
+          isSandbox ? 1 : 0,
+          now,
+          now
+        );
+
+        totalSharesCreated++;
+        itemSteps.push(
+          makeStep(
+            '生成我的新分享链接',
+            'done',
+            `新链接已生成：${newShareUrl}${newPasscode ? `（提取码：${newPasscode}）` : ''}`
+          )
+        );
+      }
+
+      succeeded++;
+      totalAdsRemoved += adsRemovedCount;
+      if (promoInsertedName) totalPromoInserted++;
+      totalRenamed += renamedCount;
+
+      db.prepare(
+        `INSERT INTO transfer_records (
+          id, mode, source_url, source_drive, title, target_account_id, target_dir_path,
+          status, message, saved_file_count, new_share_url, new_passcode, created_at
+        ) VALUES (?, 'single', ?, ?, ?, ?, ?, 'success', ?, ?, ?, ?, ?)`
+      ).run(
+        genId('tr'),
+        link.url,
+        link.driveType,
+        resourceTitle,
+        account.id,
+        savedFolderPath,
+        '全流程完成！已变成你的专属纯净链接',
+        savedFiles.length,
+        newShareUrl,
+        newPasscode,
+        new Date().toISOString()
+      );
+
+      results.push({
+        sourceUrl: link.url,
+        sourceDrive: link.driveType,
+        title: resourceTitle,
+        status: 'success',
+        message: '全流程完成！已变成你的专属纯净链接',
+        savedFolderPath,
+        savedFileCount: savedFiles.length,
+        adsRemovedCount,
+        removedAdNames,
+        promoInsertedName,
+        renamedCount,
+        renamedSamples,
+        newShareId,
+        newShareUrl,
+        newPasscode,
+        steps: itemSteps,
+      });
+
+      overallSteps.push(
+        makeStep(
+          `完成第 ${i + 1} 条：${resourceTitle}`,
+          'done',
+          `清理广告 ${adsRemovedCount} 个 · 清洗文件名 ${renamedCount} 个 · 已生成新分享`
+        )
+      );
+    } catch (err: any) {
+      failed++;
+      const msg =
+        err instanceof FriendlyError
+          ? err.message
+          : '处理这条链接时遇到了一点小问题，请检查原链接或网盘账号状态';
+      itemSteps.push(makeStep('处理中断', 'failed', msg));
+      results.push({
+        sourceUrl: link.url,
+        sourceDrive: link.driveType,
+        title: link.label,
+        status: 'failed',
+        message: msg,
+        savedFolderPath: targetDirPath,
+        savedFileCount: 0,
+        adsRemovedCount: 0,
+        removedAdNames: [],
+        promoInsertedName: null,
+        renamedCount: 0,
+        renamedSamples: [],
+        newShareId: null,
+        newShareUrl: null,
+        newPasscode: '',
+        steps: itemSteps,
+      });
+      overallSteps.push(makeStep(`第 ${i + 1} 条处理失败：${link.label}`, 'failed', msg));
+    }
+  }
+
+  const allLinksLines = results
+    .filter((r) => r.status === 'success' && r.newShareUrl)
+    .map(
+      (r, idx) =>
+        `${idx + 1}. ${r.title}\n链接：${r.newShareUrl}${r.newPasscode ? `  提取码：${r.newPasscode}` : ''}`
+    );
+
+  const allLinksText = allLinksLines.join('\n\n');
+  const promoPostText = (settings.promoCopyTemplate || '{{LINKS}}').replace(
+    '{{LINKS}}',
+    allLinksText || '（暂无生成的新链接）'
+  );
+
+  const overallStatus =
+    failed === 0 ? 'success' : succeeded > 0 ? 'partial' : 'failed';
+
+  const summary =
+    succeeded > 0
+      ? `太棒了！共处理 ${linksToProcess.length} 条链接（成功 ${succeeded} 条），帮您清掉了 ${totalAdsRemoved} 个别人的广告，放入了 ${totalPromoInserted} 份推广文件，洗掉了 ${totalRenamed} 个文件名水印，生成了 ${totalSharesCreated} 条新分享链接！`
+      : `本次处理的 ${linksToProcess.length} 条链接未能成功，请查看下方每条的中文原因提示。`;
+
+  const taskRecord = saveTaskRecord({
+    type: 'transfer',
+    title: `一键转链（${linksToProcess.length} 条链接 → ${account.name}）`,
+    status: overallStatus,
+    summary,
+    steps: overallSteps,
+    stats: {
+      processed: linksToProcess.length,
+      succeeded,
+      failed,
+      adsRemoved: totalAdsRemoved,
+      promoInserted: totalPromoInserted,
+      renamed: totalRenamed,
+      sharesCreated: totalSharesCreated,
+    },
+  });
+
+  writeSystemLog(
+    failed === 0 ? 'success' : succeeded > 0 ? 'warn' : 'error',
+    'transfer',
+    `一键转链完成：成功 ${succeeded}/${linksToProcess.length} 条 → ${account.name}`,
+    summary
+  );
+
+  return {
+    taskId: taskRecord.id,
+    status: overallStatus,
+    summary,
+    items: results,
+    allLinksText,
+    promoPostText,
+    totals: {
+      processed: linksToProcess.length,
+      succeeded,
+      failed,
+      adsRemoved: totalAdsRemoved,
+      promoInserted: totalPromoInserted,
+      renamed: totalRenamed,
+      sharesCreated: totalSharesCreated,
+    },
+  };
+}

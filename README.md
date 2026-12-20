@@ -1,0 +1,110 @@
+# 盘了嘛工作台（Panleme Studio）
+
+> **开源、免费起步的多网盘运营与多平台内容分发工作台** · 面向网盘推广者、资源站长与自媒体创作者  
+> 官方网站：**[盘了嘛（panleme.cn）](https://panleme.cn)** · 架构文档：**[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · 开源协议：**MIT License (Open-Core)**
+
+**盘了嘛工作台（Panleme Studio）** 完整集成 **11 大功能板块、34+ 专业页面**，覆盖多网盘一键转链、夸克/百度真实扫码绑定、广告清理与推广植入、批量去水印重命名、分享测活与监控、自动同步与智能追更、AI 智能整理、6 大渠道自动分发，以及三端协作体系：
+
+- 🖥️ **盘了嘛工作台桌面端（Panleme Studio）**：Windows（`.exe`）与 macOS（`.dmg`）原生安装包（Electron 36 + Node 22 内置 `node:sqlite`），双击即启全 11 板块本地后端，自动寻空闲端口，SQLite 本地持久化，零云端强制上传。
+- 🧩 **盘了嘛助手浏览器插件（Panleme Assistant）**：轻量开源 Chrome / Microsoft Edge（MV3）侧边栏插件，1 键复用浏览器夸克/百度登录态（免 F12 抄 Cookie）、任意网页嗅探网盘链接、7 大创作平台自动开页填表（0 风控）。
+- 📱 **手机 2 步极速发（PWA 免安装桌标）**：扫码添加到手机主屏幕，自动生成高清推广配图卡（3:4 / 16:9）与 5 大平台高转化文案，随时随地 2 步极速发社媒。
+
+---
+
+## 一、界面预览（纯沙盒演示数据）
+
+| 一键四合一转链主工作台 | 6 阶段新人指引中心 |
+| :---: | :---: |
+| ![一键四合一转链](artifacts/screenshots/02-transfer-pipeline-result.png) | ![新人指引中心](artifacts/screenshots/13-guide-center.png) |
+
+| 多平台分发大盘 | 桌面端 / 插件 / 手机三端分发中心 |
+| :---: | :---: |
+| ![分发大盘](artifacts/screenshots/24-push-dashboard.png) | ![三端分发中心](artifacts/screenshots/36-client-download-center.png) |
+
+| 手机 2 步极速发（PWA） | 盘了嘛助手浏览器插件（MV3） |
+| :---: | :---: |
+| ![手机极速发](artifacts/screenshots/34-mobile-express.png) | ![盘了嘛助手插件](artifacts/screenshots/37-extension-sidepanel.png) |
+
+---
+
+## 二、快速获取（三端分发）
+
+### 1. 直接下载桌面安装包与开源插件（推荐）
+在 GitHub Releases 页面下载或运行 GitHub Actions `Release Panleme Studio Installers & Extension` 工作流，即可一键获取全套成品：
+- **Windows 安装包**：`Panleme-Studio-1.0.0-Windows-Setup.exe`（NSIS 安装向导，支持自定义安装路径与系统托盘）
+- **macOS 安装包**：`Panleme-Studio-1.0.0-macOS-arm64.dmg`（Apple Silicon 原生构建，拖拽至 Applications 即可运行）
+- **开源浏览器插件**：`panleme-assistant-extension.zip`（Edge / Chrome 开启开发者模式后拖入 30 秒直装）
+
+> 推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）或在 GitHub Actions 页面点击 **Run workflow** 即可自动云端出包并发布 Release，不污染本机环境。
+
+### 2. 开发者本地源码启动（单端口 `3005`）
+环境要求：**Node.js >= 22**（内置 `node:sqlite`，零外部数据库依赖）。
+
+```bash
+# 1. 安装依赖
+npm install
+
+# 2. 开发模式（前端 Vite 5173 热更新，API 代理至 3005）
+npm run dev
+
+# 3. 生产模式（编译前后端并单端口一键启动，默认 PORT=3005）
+npm run build && npm run start
+
+# 4. 构建开源浏览器插件离线包 -> artifacts/panleme-assistant-extension.zip
+npm run build:extension
+```
+
+启动后打开浏览器访问：**http://127.0.0.1:3005**（支持自定义 `PORT=3088` 与 `PANLEME_DB_PATH=/path/to/db`）。
+
+---
+
+## 三、11 大核心板块全功能地图（零精简）
+
+| 板块 | 核心页面与能力 |
+| :--- | :--- |
+| **1. 工作台与新人指引** | ⚡ 一键四合一转链、🎓 6 阶段新人指引中心、📦 桌面端 / 插件 / 手机端三端分发中心 |
+| **2. 多网盘与文件管理** | ☁️ 夸克/百度真实扫码与多网盘文件浏览器、📤 本地上传与记录 |
+| **3. 转存与跨网盘搬运** | 📥 批量转存与路径模板、📝 文本原位转链、🔄 跨网盘分片搬运 |
+| **4. 广告清理 · 植入 · 改名** | 🧹 独立广告扫描清理、📢 推广文件植入模板、✏️ 5 规则批量去水印重命名 |
+| **5. 分享 · 测活 · 监控** | 🎁 批量创建分享、🔗 链接测活与红灯补链导出、📊 浏览/转存趋势监控 |
+| **6. 自动同步与智能追更** | 🔁 源目录增量自动同步、📺 智能追更（4K 剧集/课程连载自动追更出链） |
+| **7. 盘搜 · 资源库 · 订阅** | 🔍 全网盘搜一键转链、🗂️ 海报墙资源库与 TMDB 刮削、📡 订阅与口令批量导入 |
+| **8. AI 智能整理与刮削** | 🤖 AI 智能分类整理方案预览（支持 DeepSeek/Qwen 或内置零依赖规则引擎） |
+| **9. 任务 · 日志 · 开放 API** | 🧾 任务中心、📜 系统日志、🔔 消息通知、🔑 OpenAPI Key 管理 |
+| **10. 多平台自动分发** | 📱 手机 2 步极速发、📊 分发仪表盘、🚀 一键发帖、🤖 自动轮次池、🖼️ 分发资源中心、📚 素材合集、👤 平台账号与论坛签到、💬 QQ 群定时推送、📣 批量群发、⚙️ 分发专属设置 |
+| **11. 专业设置中心** | ⚙️ 12 项完整参数配置（转存策略、广告词库、防风控延时、Open-Core 权益模式切换等） |
+
+---
+
+## 四、Open-Core 开源与 VIP 权益说明
+
+- **默认本地模式（全功能解锁）**：本地源码或桌面客户端默认处于个人全功能解锁模式，全部 11 大板块均开放体验。
+- **公开免费版（MIT 开源核心）**：盘了嘛助手浏览器插件、一键四合一转链、夸克/百度真实扫码绑定、广告清理、链接测活与手机 2 步极速发永久免费开源。
+- **盘了嘛 VIP 会员权益（商业化预留）**：支持在工作台顶部与设置页切换查看 VIP 权益对比，后续可无缝对接 [盘了嘛官网（panleme.cn）](https://panleme.cn) 账号体系实现云端配置同步与团队矩阵服务。
+
+---
+
+## 五、数据隐私与自动化验收
+
+所有网盘 Cookie 与业务数据 100% 存储在您本机 SQLite（本地开发：`data/studio.db`；桌面客户端：`userData/panleme-studio.db`），绝不上传任何第三方服务器。
+
+```bash
+# 类型检查 + 前后端生产构建 + 浏览器插件构建
+npm run typecheck
+npm run build
+npm run build:extension
+
+# 运行后端 + 适配器 + 全流程 E2E 自动化测试
+npm run test:e2e
+
+# 运行 Playwright 无头浏览器全 11 板块 + 手机端 + 插件侧边栏验收
+npm run verify:browser
+```
+
+更多架构与打包细节请参阅 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**。
+
+---
+
+## 六、开源协议
+
+本项目基于 **[MIT License](LICENSE)** 开源发布。欢迎在 [盘了嘛官网（panleme.cn）](https://panleme.cn) 获取更多网盘推广教程与最新客户端更新。
