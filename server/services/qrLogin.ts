@@ -7,7 +7,8 @@ import type {
   QrSessionCreateResponse,
   QrSessionStatusResponse,
 } from '../../shared/types.js';
-import { db, genId } from '../db.js';
+import { countRealAccounts, db, genId } from '../db.js';
+import { isVipActivated } from './license.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import * as baiduAdapter from '../adapters/baidu.js';
 import { FriendlyError } from '../adapters/types.js';
@@ -176,6 +177,9 @@ function persistVerifiedRealAccount(params: {
   totalBytes: number;
   statusMessage: string;
 }): DriveAccount {
+  if (countRealAccounts() >= 1 && !isVipActivated()) {
+    throw new FriendlyError('该功能为盘了嘛 VIP 升级版专属，请先输入 VIP 激活码解锁', 403);
+  }
   const id = genId('acc');
   const now = new Date().toISOString();
   const providerLabel = params.provider === 'quark' ? '夸克网盘' : '百度网盘';

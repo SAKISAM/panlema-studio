@@ -7,6 +7,8 @@ import type {
   DriveFileItem,
   DriveType,
   ExtensionDownloadInfo,
+  LicenseActivateResponse,
+  LicenseStatusResponse,
   NotificationItem,
   OriginalDirBookmark,
   ParsedLink,
@@ -31,6 +33,8 @@ import type {
   UploadRecord,
 } from '@shared/types';
 
+import { notifyVipRequired, VipRequiredError } from './vipError';
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -41,12 +45,54 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 403 && data?.code === 'VIP_REQUIRED') {
+      const feature = String(data?.feature || '');
+      notifyVipRequired(feature);
+      throw new VipRequiredError(
+        data?.error || '该功能为盘了嘛 VIP 升级版专属，请先输入 VIP 激活码解锁',
+        feature
+      );
+    }
     throw new Error(data?.error || '刚才操作没成功，请稍后再试一次');
   }
   return data as T;
 }
 
 export const api = {
+  // ── 0. License / Free & VIP Activation ─────────────────────────────────────
+  getLicenseStatus() {
+    return request<LicenseStatusResponse>('/api/license/status');
+  },
+
+  async activateLicense(code: string): Promise<LicenseActivateResponse> {
+    const res = await fetch('/api/license/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const data = (await res.json().catch(() => ({}))) as LicenseActivateResponse;
+    if (!res.ok) {
+      return {
+        ok: false,
+        tier: 'free',
+        isVip: false,
+        activatedAt: null,
+        codeMasked: null,
+        expiresAt: null,
+        source: 'none',
+        vipFeatures: [],
+        error: data?.error || '激活码无效，请核对后重试，或前往盘了嘛官网 panlama.com 获取 VIP 激活码',
+      };
+    }
+    return data;
+  },
+
+  deactivateLicense() {
+    return request<LicenseActivateResponse>('/api/license/deactivate', {
+      method: 'POST',
+    });
+  },
+
   // ── 1. Pipeline & Parsing ──────────────────────────────────────────────────
   parseLinks(text: string) {
     return request<{ links: ParsedLink[]; count: number }>('/api/parse-links', {

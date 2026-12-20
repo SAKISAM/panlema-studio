@@ -2,8 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { PromoInsertMode, PromoTemplate } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatBytes } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
@@ -20,6 +22,7 @@ import {
 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const accountId = ref('');
@@ -135,6 +138,11 @@ async function handleImageFiles(fileList: FileList | File[]) {
   const files = Array.from(fileList);
   if (files.length === 0) return;
 
+  if (!requireVipAction('图片广告植入')) {
+    if (fileInputRef.value) fileInputRef.value.value = '';
+    return;
+  }
+
   uploadingImage.value = true;
   try {
     for (const file of files) {
@@ -167,11 +175,18 @@ async function handleImageFiles(fileList: FileList | File[]) {
       toast.success(uploaded.message);
     }
   } catch (err: any) {
-    toast.error(err.message || '图片上传失败');
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message || '图片上传失败');
+    }
   } finally {
     uploadingImage.value = false;
     if (fileInputRef.value) fileInputRef.value.value = '';
   }
+}
+
+function openImagePicker() {
+  if (!requireVipAction('图片广告植入')) return;
+  fileInputRef.value?.click();
 }
 
 function onFileChange(ev: Event) {
@@ -233,6 +248,7 @@ async function saveModeAsDefault() {
 }
 
 async function handleExecute() {
+  if (!requireVipAction('广告植入工作台')) return;
   if (selectedFolderIds.value.length === 0) {
     toast.error('请至少勾选一个目标文件夹');
     return;
@@ -264,7 +280,9 @@ async function handleExecute() {
     lastInsertedPaths.value = res.insertedPaths;
     toast.success(res.message);
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     executing.value = false;
   }
@@ -383,7 +401,7 @@ onMounted(async () => {
             @dragover.prevent="dragOver = true"
             @dragleave.prevent="dragOver = false"
             @drop.prevent="onDropFiles"
-            @click="fileInputRef?.click()"
+            @click="openImagePicker"
           >
             <input
               ref="fileInputRef"

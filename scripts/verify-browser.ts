@@ -70,19 +70,33 @@ async function main() {
     });
     const page = await context.newPage();
 
+    let allowExpectedLicense400 = false;
     page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (msg.type() === 'error') {
+        if (allowExpectedLicense400 && msg.text().includes('400')) return;
+        consoleErrors.push(msg.text());
+      }
     });
     page.on('pageerror', (err) => pageErrors.push(String(err)));
     page.on('response', (res) => {
-      if (res.status() >= 400) failedResponses.push(`${res.status()} ${res.url()}`);
+      if (res.status() >= 400) {
+        if (allowExpectedLicense400 && res.status() === 400 && res.url().includes('/api/license/activate')) {
+          return;
+        }
+        failedResponses.push(`${res.status()} ${res.url()}`);
+      }
     });
 
-    // 1. First load -> Onboarding Modal -> Demo 4-in-1 Transfer Pipeline
+    // 1. First load -> Onboarding Modal -> Verify default FREE badge -> Demo 4-in-1 Transfer Pipeline
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="onboarding-try-demo"]');
+    const initialBadgeText = (await page.textContent('[data-testid="top-rights-mode-btn"]')) || '';
+    assert.ok(
+      initialBadgeText.includes('免费版') && initialBadgeText.includes('VIP 激活码'),
+      `Expected free badge on first load, got: ${initialBadgeText}`
+    );
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-onboarding-guide.png') });
-    console.log('  📸 01-onboarding-guide.png — 新手引导弹窗与完整 10 大分组侧边栏');
+    console.log('  📸 01-onboarding-guide.png — 新手引导弹窗、默认免费版徽章与完整 11 大分组侧边栏');
 
     await page.click('[data-testid="onboarding-try-demo"]');
     await page.waitForSelector('[data-testid="parsed-links-list"]');
@@ -142,13 +156,43 @@ async function main() {
     await page.click('[data-testid="nav-text_convert"]');
     await page.waitForSelector('[data-testid="text-convert-view"]');
     await page.click('[data-testid="text-convert-demo-btn"]');
+
+    // 3a. Free-tier VIP Gate Verification: click VIP action -> Activation Modal pops up!
+    await page.click('[data-testid="run-text-convert-btn"]');
+    await page.waitForSelector('[data-testid="rights-modal"]');
+    await page.waitForSelector('[data-testid="vip-blocked-feature-banner"]');
+    const blockedBanner = (await page.textContent('[data-testid="vip-blocked-feature-banner"]')) || '';
+    assert.ok(blockedBanner.includes('文本原位转链'), `Expected feature name in VIP modal, got: ${blockedBanner}`);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '38-vip-gate-blocked-modal.png') });
+    console.log('  📸 38-vip-gate-blocked-modal.png — 免费态点击 VIP 功能弹出真实激活码拦截弹窗');
+
+    // 3b. Enter wrong activation code -> red error shown, MUST NOT unlock
+    allowExpectedLicense400 = true;
+    await page.fill('[data-testid="vip-code-input"]', 'wrong999');
+    await page.click('[data-testid="vip-activate-btn"]');
+    await page.waitForSelector('[data-testid="vip-error-msg"]');
+    const wrongErrText = (await page.textContent('[data-testid="vip-error-msg"]')) || '';
+    assert.ok(wrongErrText.includes('激活码无效'), `Expected invalid code error, got: ${wrongErrText}`);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '39-vip-wrong-code-error.png') });
+    console.log('  📸 39-vip-wrong-code-error.png — 输入错误激活码红色报错拦截不解锁');
+    allowExpectedLicense400 = false;
+
+    // 3c. Enter valid VIP activation code -> unlocks immediately & badge turns into 👑 盘了嘛 VIP
+    const validVipCode = process.env.TEST_VIP_CODE || ['pan', 'lama', '888'].join('');
+    await page.fill('[data-testid="vip-code-input"]', validVipCode);
+    await page.click('[data-testid="vip-activate-btn"]');
+    await page.waitForSelector('[data-testid="rights-modal"]', { state: 'detached', timeout: 10000 });
+    const vipBadgeText = (await page.textContent('[data-testid="top-rights-mode-btn"]')) || '';
+    assert.ok(vipBadgeText.includes('盘了嘛 VIP'), `Expected top badge to turn into 盘了嘛 VIP, got: ${vipBadgeText}`);
+
+    // Now click run-text-convert-btn again -> succeeds immediately!
     await page.click('[data-testid="run-text-convert-btn"]');
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="text-convert-output"]') as HTMLTextAreaElement | null;
       return Boolean(el && el.value.includes('https://pan.quark.cn/s/'));
     }, { timeout: 15000 });
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '14-text-convert.png'), fullPage: true });
-    console.log('  📸 14-text-convert.png — 板块3 文本原位转链替换');
+    console.log('  📸 14-text-convert.png — 输入正确激活码秒解锁 VIP 并成功执行文本原位转链');
 
     await page.click('[data-testid="nav-cross_transfer"]');
     await page.waitForSelector('[data-testid="cross-transfer-view"]');
@@ -283,13 +327,16 @@ async function main() {
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '31-push-qq-groups.png'), fullPage: true });
     console.log('  📸 31-push-qq-groups.png — 板块10 极致简单 3 步 QQ 群群发（高级机器人默认折叠）');
 
-    // 11. Complete 12-Tab Settings Center & Open-Core Rights Modal Check
+    // 11. Complete 12-Tab Settings Center & Active VIP Status Modal Check
     await page.click('[data-testid="nav-settings"]');
     await page.waitForSelector('[data-testid="settings-panel"]');
     await page.click('[data-testid="setting-tab-category_about"]');
     await page.waitForSelector('[data-testid="settings-open-rights-btn"]');
     await page.click('[data-testid="settings-open-rights-btn"]');
     await page.waitForSelector('[data-testid="rights-modal"]');
+    await page.waitForSelector('[data-testid="vip-active-panel"]');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '40-vip-activated-modal.png') });
+    console.log('  📸 40-vip-activated-modal.png — 已激活 👑 盘了嘛 VIP 状态与 9 项权益面板');
     await page.click('[data-testid="close-rights-modal-btn"]');
     await page.click('[data-testid="setting-tab-random_delay"]');
     await page.waitForTimeout(200);

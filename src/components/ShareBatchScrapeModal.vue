@@ -2,7 +2,9 @@
 import { ref, watch } from 'vue';
 import type { ResourceLibrary } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { X, Film, Sparkles, Star, Loader2, CheckCircle2 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -17,6 +19,7 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const titlesText = ref('沙丘2 4K蓝光原盘\n星际穿越 IMAX重制版\n三体 4K杜比视界 S01E01\nBBC 地球脉动 纪录片');
 const targetLibraryId = ref('');
 const scraping = ref(false);
@@ -44,6 +47,7 @@ watch(
 );
 
 async function runScrape() {
+  if (!requireVipAction('AI 智能整理与影视刮削')) return;
   const titles = titlesText.value
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -60,7 +64,9 @@ async function runScrape() {
     toast.success(res.message);
     emit('scraped');
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     scraping.value = false;
   }

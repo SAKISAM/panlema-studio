@@ -53,7 +53,7 @@ import {
 
 import BrandMark from '@/components/BrandMark.vue';
 import RightsModal from '@/components/RightsModal.vue';
-import { usePlanMode } from '@/composables/usePlanMode';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 
 import TransferView from '@/views/TransferView.vue';
@@ -103,6 +103,7 @@ interface NavItem {
   shortLabel: string;
   icon: any;
   badge?: () => number;
+  isVip?: boolean;
 }
 
 interface NavGroup {
@@ -122,9 +123,15 @@ const incomingMobileExpressDraft = ref<PushDraftPayload | null>(null);
 const incomingQqDraft = ref<PushDraftPayload | null>(null);
 const showOnboarding = ref(false);
 const showPwaInstall = ref(false);
-const showRightsModal = ref(false);
 const unreadNotifications = ref(0);
-const { meta: planMeta } = usePlanMode();
+const {
+  isVip,
+  showVipModal,
+  vipModalFeature,
+  refreshLicense,
+  openVipModal,
+  closeVipModal,
+} = useLicense();
 const {
   hasRealAccounts,
   hideDemoData,
@@ -158,8 +165,8 @@ const navGroups: NavGroup[] = [
     title: '3. 转存与跨网盘搬运',
     items: [
       { key: 'transfer_batch', label: '📥 批量转存与路径', shortLabel: '批量转存', icon: FolderInput },
-      { key: 'text_convert', label: '📝 文本原位转链', shortLabel: '文本转链', icon: FileText },
-      { key: 'cross_transfer', label: '🔄 跨网盘搬运', shortLabel: '跨盘搬运', icon: ArrowLeftRight },
+      { key: 'text_convert', label: '📝 文本原位转链', shortLabel: '文本转链', icon: FileText, isVip: true },
+      { key: 'cross_transfer', label: '🔄 跨网盘搬运', shortLabel: '跨盘搬运', icon: ArrowLeftRight, isVip: true },
     ],
   },
   {
@@ -167,8 +174,8 @@ const navGroups: NavGroup[] = [
     title: '4. 广告清理 · 植入 · 改名',
     items: [
       { key: 'ad_remove', label: '🧹 广告清理', shortLabel: '广告清理', icon: Eraser },
-      { key: 'ad_add', label: '📢 广告植入', shortLabel: '广告植入', icon: Megaphone },
-      { key: 'batch_rename', label: '✏️ 批量重命名', shortLabel: '批量改名', icon: Wand2 },
+      { key: 'ad_add', label: '📢 广告植入', shortLabel: '广告植入', icon: Megaphone, isVip: true },
+      { key: 'batch_rename', label: '✏️ 批量重命名', shortLabel: '批量改名', icon: Wand2, isVip: true },
     ],
   },
   {
@@ -177,15 +184,15 @@ const navGroups: NavGroup[] = [
     items: [
       { key: 'create_share', label: '🎁 批量创建分享', shortLabel: '批量分享', icon: Share2 },
       { key: 'shares', label: '🔗 分享与链接测活', shortLabel: '链接测活', icon: Link2 },
-      { key: 'monitor', label: '📊 分享数据监控', shortLabel: '数据监控', icon: Activity },
+      { key: 'monitor', label: '📊 分享数据监控', shortLabel: '数据监控', icon: Activity, isVip: true },
     ],
   },
   {
     id: 'sync_follow',
     title: '6. 自动同步与智能追更',
     items: [
-      { key: 'sync', label: '🔁 自动同步', shortLabel: '自动同步', icon: RefreshCw },
-      { key: 'smart_follow', label: '📺 智能追更', shortLabel: '智能追更', icon: Tv },
+      { key: 'sync', label: '🔁 自动同步', shortLabel: '自动同步', icon: RefreshCw, isVip: true },
+      { key: 'smart_follow', label: '📺 智能追更', shortLabel: '智能追更', icon: Tv, isVip: true },
     ],
   },
   {
@@ -201,7 +208,7 @@ const navGroups: NavGroup[] = [
     id: 'ai_scrape',
     title: '8. AI 智能整理与刮削',
     items: [
-      { key: 'smart_organize', label: '🤖 AI 智能整理', shortLabel: 'AI 整理', icon: Bot },
+      { key: 'smart_organize', label: '🤖 AI 智能整理', shortLabel: 'AI 整理', icon: Bot, isVip: true },
     ],
   },
   {
@@ -217,7 +224,7 @@ const navGroups: NavGroup[] = [
         icon: Bell,
         badge: () => unreadNotifications.value,
       },
-      { key: 'api_keys', label: '🔑 开放 API Key', shortLabel: 'API Key', icon: KeyRound },
+      { key: 'api_keys', label: '🔑 开放 API Key', shortLabel: 'API Key', icon: KeyRound, isVip: true },
     ],
   },
   {
@@ -227,7 +234,7 @@ const navGroups: NavGroup[] = [
       { key: 'push_posts', label: '💻 电脑插件一键发帖', shortLabel: '电脑插件发', icon: Send },
       { key: 'push_mobile_express', label: '📱 手机 2 步极速发', shortLabel: '手机极速发', icon: Smartphone },
       { key: 'push_qq_groups', label: '💬 QQ 群极速群发', shortLabel: 'QQ群群发', icon: MessageSquare },
-      { key: 'push_materials', label: '📚 素材库与合集归并', shortLabel: '素材合集', icon: BookMarked },
+      { key: 'push_materials', label: '📚 素材库与合集归并', shortLabel: '素材合集', icon: BookMarked, isVip: true },
     ],
   },
   {
@@ -373,7 +380,7 @@ onMounted(async () => {
   syncRouteFromUrl();
   window.addEventListener('hashchange', syncRouteFromUrl);
   void refreshUnreadBadge();
-  await refreshWorkspaceMode();
+  await Promise.all([refreshWorkspaceMode(), refreshLicense()]);
   // Only show onboarding demo modal on fresh instances with no real drive account bound yet
   if (!hasRealAccounts.value) {
     try {
@@ -457,6 +464,19 @@ onUnmounted(() => {
               />
               <span v-if="!sidebarCollapsed" class="text-xs truncate flex-1">{{ item.label }}</span>
               <span
+                v-if="!sidebarCollapsed && item.isVip"
+                class="px-1.5 py-0.5 rounded-md text-[9px] font-black tracking-wide shrink-0"
+                :class="
+                  activePage === item.key
+                    ? 'bg-amber-300/25 text-amber-200 border border-amber-300/40'
+                    : isVip
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-gradient-to-r from-amber-100 to-yellow-100 text-amber-800 border border-amber-300/80'
+                "
+              >
+                VIP
+              </span>
+              <span
                 v-if="!sidebarCollapsed && item.badge && item.badge() > 0"
                 class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold"
                 :class="activePage === item.key ? 'bg-white text-blue-700' : 'bg-rose-500 text-white'"
@@ -511,13 +531,22 @@ onUnmounted(() => {
             type="button"
             data-testid="top-rights-mode-btn"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold transition"
-            :class="planMeta.pillClass"
-            title="查看或切换 Open-Core 免费 / VIP 权益模式"
-            @click="showRightsModal = true"
+            :class="
+              isVip
+                ? 'panlema-vip-pill hover:brightness-95'
+                : 'bg-[#EEF4FF] hover:bg-blue-100 border-[#BFDBFE] text-[#1254CC]'
+            "
+            :title="isVip ? '已激活盘了嘛 VIP，点击查看权益或管理激活状态' : '当前为免费版，点击输入 VIP 激活码解锁升级版功能'"
+            @click="openVipModal()"
           >
-            <Crown class="w-3.5 h-3.5 text-[#C47F00]" />
-            <span class="hidden xl:inline">{{ planMeta.badge }}</span>
-            <span class="xl:hidden">{{ planMeta.shortLabel }}</span>
+            <Crown v-if="!isVip" class="w-3.5 h-3.5 text-[#1769F5]" />
+            <template v-if="isVip">
+              <span>👑 盘了嘛 VIP</span>
+            </template>
+            <template v-else>
+              <span class="hidden xl:inline">免费版 · 输入 VIP 激活码</span>
+              <span class="xl:hidden">输入 VIP 激活码</span>
+            </template>
           </button>
 
           <button
@@ -666,7 +695,7 @@ onUnmounted(() => {
           <SettingsView
             v-else-if="activePage === 'settings'"
             @navigate="navigate"
-            @open-rights="showRightsModal = true"
+            @open-rights="openVipModal()"
           />
         </div>
       </main>
@@ -753,7 +782,20 @@ onUnmounted(() => {
               @click="navigate(item.key)"
             >
               <component :is="item.icon" class="w-4 h-4 shrink-0" />
-              <span>{{ item.label }}</span>
+              <span class="flex-1 truncate">{{ item.label }}</span>
+              <span
+                v-if="item.isVip"
+                class="px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0"
+                :class="
+                  activePage === item.key
+                    ? 'bg-amber-300/25 text-amber-200'
+                    : isVip
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-100 text-amber-800 border border-amber-300'
+                "
+              >
+                VIP
+              </span>
             </button>
           </div>
         </div>
@@ -773,10 +815,11 @@ onUnmounted(() => {
       @close="showPwaInstall = false"
     />
 
-    <!-- Open-Core Free / VIP Rights Modal -->
+    <!-- Real VIP Activation Code Modal -->
     <RightsModal
-      :visible="showRightsModal"
-      @close="showRightsModal = false"
+      :visible="showVipModal"
+      :feature-name="vipModalFeature"
+      @close="closeVipModal"
     />
 
     <!-- Global Toast Notifications -->

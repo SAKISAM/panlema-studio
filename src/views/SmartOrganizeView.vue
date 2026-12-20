@@ -2,14 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { ResourceLibrary, SmartOrganizePlanItem } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import ShareBatchScrapeModal from '@/components/ShareBatchScrapeModal.vue';
 import { Sparkles, Bot, FolderTree, Film, ArrowRight, CheckCircle2, Loader2 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const libraries = ref<ResourceLibrary[]>([]);
@@ -56,6 +59,7 @@ watch(accountId, () => {
 });
 
 async function handleScan() {
+  if (!requireVipAction('AI 智能整理与影视刮削')) return;
   scanning.value = true;
   try {
     const res = await api.scanSmartOrganize({
@@ -68,13 +72,16 @@ async function handleScan() {
     adSkipped.value = res.adSkipped;
     toast.success(res.message);
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     scanning.value = false;
   }
 }
 
 async function handleApply() {
+  if (!requireVipAction('AI 智能整理与影视刮削')) return;
   const chosen = plan.value.filter((p) => p.selected);
   if (chosen.length === 0) {
     toast.error('请至少勾选一项整理方案');
@@ -87,7 +94,9 @@ async function handleApply() {
     plan.value = [];
     await loadDirs();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     applying.value = false;
   }

@@ -10,6 +10,7 @@ import { parseLinksFromText } from '../utils/linkParser.js';
 import * as sandbox from '../adapters/sandbox.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, runFourInOnePipeline, saveTaskRecord } from '../services/pipeline.js';
+import { isVipActivated, requireVip, sendVipRequired } from '../services/license.js';
 
 export const transferExtraRouter = Router();
 
@@ -99,6 +100,14 @@ transferExtraRouter.post(
     const createShare = req.body?.createShare !== false;
     const sharePasscode = String(req.body?.sharePasscode || '');
 
+    if (insertPromo && !isVipActivated()) {
+      const effectivePromoMode = req.body?.promoMode || getSettings().promoInsertMode || 'text';
+      if (effectivePromoMode === 'image' || effectivePromoMode === 'both') {
+        sendVipRequired(res, '图片广告植入');
+        return;
+      }
+    }
+
     const parsed = parseLinksFromText(rawText);
     if (parsed.length === 0) {
       throw new FriendlyError('没有识别到网盘链接，请检查粘贴的批量链接', 400);
@@ -134,6 +143,7 @@ transferExtraRouter.post(
 // ── TextConvert: In-Place Copy Link Replacement ──────────────────────────────
 transferExtraRouter.post(
   '/text-convert',
+  requireVip('文本原位转链'),
   wrap(async (req, res) => {
     const rawText = String(req.body?.rawText || '');
     const targetAccountId = String(req.body?.targetAccountId || '');
@@ -271,6 +281,7 @@ transferExtraRouter.get('/cross-transfer-jobs', (_req, res) => {
 
 transferExtraRouter.post(
   '/cross-transfer-jobs',
+  requireVip('跨网盘搬运'),
   wrap(async (req, res) => {
     const sourceAccountId = String(req.body?.sourceAccountId || '');
     const targetAccountId = String(req.body?.targetAccountId || '');
@@ -356,7 +367,7 @@ transferExtraRouter.post(
   })
 );
 
-transferExtraRouter.patch('/cross-transfer-jobs/:id', (req, res) => {
+transferExtraRouter.patch('/cross-transfer-jobs/:id', requireVip('跨网盘搬运'), (req, res) => {
   const id = String(req.params.id);
   const row = db.prepare('SELECT * FROM cross_transfer_jobs WHERE id = ?').get(id) as any;
   if (!row) {

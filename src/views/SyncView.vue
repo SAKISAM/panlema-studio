@@ -2,8 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { SyncFrequency, SyncTask } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
@@ -22,6 +24,7 @@ import {
 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, filterDemoList, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 
 const accounts = computed(() => visibleAccounts.value);
@@ -71,6 +74,7 @@ async function loadData() {
 }
 
 async function handleCreate() {
+  if (!requireVipAction('自动同步')) return;
   if (!sourceUrl.value.trim()) {
     toast.error('请先粘贴你要追更的源分享链接');
     return;
@@ -93,33 +97,41 @@ async function handleCreate() {
     sourcePasscode.value = '';
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     creating.value = false;
   }
 }
 
 async function handleRunOnce(task: SyncTask) {
+  if (!requireVipAction('自动同步')) return;
   runningId.value = task.id;
   try {
     const res = await api.runSyncTask(task.id);
     toast.success(res.log);
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     runningId.value = '';
   }
 }
 
 async function toggleStatus(task: SyncTask) {
+  if (!requireVipAction('自动同步')) return;
   const next = task.status === 'active' ? 'paused' : 'active';
   try {
     await api.updateSyncTask(task.id, { status: next });
     toast.info(next === 'active' ? '已恢复自动追更' : '已暂停这个追更任务');
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   }
 }
 

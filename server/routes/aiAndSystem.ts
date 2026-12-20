@@ -14,6 +14,7 @@ import * as quarkAdapter from '../adapters/quark.js';
 import { checkRealShareLink } from '../adapters/linkCheck.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
+import { requireVip } from '../services/license.js';
 
 export const aiAndSystemRouter = Router();
 
@@ -51,6 +52,7 @@ function classifyLocally(fileName: string): { category: string; folder: string; 
 
 aiAndSystemRouter.post(
   '/smart-organize/scan',
+  requireVip('AI 智能整理与影视刮削'),
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '');
     const parentId = String(req.body?.parentId || 'root');
@@ -165,6 +167,7 @@ aiAndSystemRouter.post(
 
 aiAndSystemRouter.post(
   '/smart-organize/apply',
+  requireVip('AI 智能整理与影视刮削'),
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '');
     const items: SmartOrganizePlanItem[] = Array.isArray(req.body?.items) ? req.body.items : [];
@@ -358,7 +361,7 @@ aiAndSystemRouter.get('/api-keys', (_req, res) => {
   res.json({ keys: rows.map(rowToApiKey) });
 });
 
-aiAndSystemRouter.post('/api-keys', (req, res) => {
+aiAndSystemRouter.post('/api-keys', requireVip('开放 API Key'), (req, res) => {
   const name = String(req.body?.name || '').trim() || '新建 OpenAPI 密钥';
   const permissions: string[] = Array.isArray(req.body?.permissions)
     ? req.body.permissions
@@ -376,7 +379,7 @@ aiAndSystemRouter.post('/api-keys', (req, res) => {
   res.status(201).json({ key: rowToApiKey(created), message: `已生成新 API Key「${name}」` });
 });
 
-aiAndSystemRouter.post('/api-keys/:id/reset', (req, res) => {
+aiAndSystemRouter.post('/api-keys/:id/reset', requireVip('开放 API Key'), (req, res) => {
   const id = String(req.params.id);
   const existing = db.prepare('SELECT * FROM api_keys WHERE id = ?').get(id) as any;
   if (!existing) {
@@ -390,7 +393,7 @@ aiAndSystemRouter.post('/api-keys/:id/reset', (req, res) => {
   res.json({ key: rowToApiKey(updated), message: 'API Key 已重置，旧密钥立即失效' });
 });
 
-aiAndSystemRouter.patch('/api-keys/:id', (req, res) => {
+aiAndSystemRouter.patch('/api-keys/:id', requireVip('开放 API Key'), (req, res) => {
   const id = String(req.params.id);
   const existing = db.prepare('SELECT * FROM api_keys WHERE id = ?').get(id) as any;
   if (!existing) {

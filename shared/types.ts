@@ -1011,3 +1011,29 @@ export interface ExtensionDownloadInfo {
   supportedDrives: Array<{ id: string; name: string }>;
   supportedPlatforms: Array<{ id: string; name: string; editorUrl: string }>;
 }
+
+// ── License & Free / VIP Activation Types ────────────────────────────────────
+export type LicenseTier = 'free' | 'vip';
+export type LicenseSource = 'none' | 'remote' | 'env' | 'custom' | 'builtin';
+
+export interface VipFeatureItem {
+  id: string;
+  title: string;
+  desc: string;
+}
+
+export interface LicenseStatusResponse {
+  tier: LicenseTier;
+  isVip: boolean;
+  activatedAt: string | null;
+  codeMasked: string | null;
+  expiresAt: string | null;
+  source: LicenseSource;
+  vipFeatures: VipFeatureItem[];
+}
+
+export interface LicenseActivateResponse extends LicenseStatusResponse {
+  ok: boolean;
+  message?: string;
+  error?: string;
+}

@@ -2,13 +2,16 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { SmartFollowItem } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import { Tv, Plus, RefreshCw, Pause, Play, Trash2, Star, Clock, Loader2, Share2 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, filterDemoList, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const rawItems = ref<SmartFollowItem[]>([]);
@@ -47,6 +50,7 @@ async function loadData() {
 }
 
 async function handleCreate() {
+  if (!requireVipAction('智能追更')) return;
   if (!title.value.trim()) {
     toast.error('请填写剧名或连载课程标题');
     return;
@@ -71,24 +75,30 @@ async function handleCreate() {
     sourceUrl.value = '';
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   }
 }
 
 async function handleCheck(item: SmartFollowItem) {
+  if (!requireVipAction('智能追更')) return;
   checkingId.value = item.id;
   try {
     const res = await api.checkSmartFollow(item.id);
     toast.success(res.message);
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     checkingId.value = '';
   }
 }
 
 async function toggleStatus(item: SmartFollowItem) {
+  if (!requireVipAction('智能追更')) return;
   await api.updateSmartFollow(item.id, item.status === 'active' ? 'paused' : 'active');
   await loadData();
 }

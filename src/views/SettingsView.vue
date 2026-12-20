@@ -20,15 +20,16 @@ import {
   Image as ImageIcon,
 } from 'lucide-vue-next';
 import { formatBytes } from '@/constants/drives';
-import { usePlanMode } from '@/composables/usePlanMode';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import { isVipRequiredError } from '@/api/vipError';
 
 const emit = defineEmits<{
   (e: 'navigate', page: NavPageKey): void;
   (e: 'openRights'): void;
 }>();
 
-const { mode: planMode, meta: planMeta, allModes: planModes, setMode: setPlanMode } = usePlanMode();
+const { licenseStatus, isVip, requireVipAction } = useLicense();
 const { refreshWorkspaceMode } = useWorkspaceMode();
 
 type SettingTab =
@@ -124,11 +125,21 @@ function addPromoTemplate() {
   });
 }
 
+function openSettingsImagePicker() {
+  if (!requireVipAction('图片广告植入')) return;
+  settingsImgInputRef.value?.click();
+}
+
 async function handleSettingsImageUpload(ev: Event) {
   if (!settings.value) return;
   const input = ev.target as HTMLInputElement;
   const files = Array.from(input.files || []);
   if (files.length === 0) return;
+
+  if (!requireVipAction('图片广告植入')) {
+    input.value = '';
+    return;
+  }
 
   uploadingPromoImg.value = true;
   try {
@@ -160,7 +171,9 @@ async function handleSettingsImageUpload(ev: Event) {
       toast.success(res.message);
     }
   } catch (err: any) {
-    toast.error(err.message || '图片上传失败');
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message || '图片上传失败');
+    }
   } finally {
     uploadingPromoImg.value = false;
     input.value = '';
@@ -373,7 +386,7 @@ onMounted(() => {
                 data-testid="settings-upload-promo-img-btn"
                 :disabled="uploadingPromoImg"
                 class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-1"
-                @click="settingsImgInputRef?.click()"
+                @click="openSettingsImagePicker"
               >
                 <Upload class="w-3.5 h-3.5" /> {{ uploadingPromoImg ? '上传中...' : '上传推广图片（≤10MB）' }}
               </button>
@@ -683,34 +696,32 @@ onMounted(() => {
             </select>
           </div>
 
-          <div class="rounded-2xl bg-[#FFFBEB] border border-[#F8B800] p-4 space-y-3">
+          <div
+            class="rounded-2xl border p-4 space-y-3"
+            :class="isVip ? 'bg-[#FFFBEB] border-[#F8B800]' : 'bg-[#EEF4FF]/60 border-[#BFDBFE]'"
+          >
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="font-extrabold text-slate-900 flex items-center gap-1.5 text-sm">
-                <Crown class="w-4 h-4 text-[#C47F00]" />
-                权益模式（Open-Core 免费版 / VIP 会员）
+                <Crown class="w-4 h-4" :class="isVip ? 'text-[#C47F00]' : 'text-[#1769F5]'" />
+                {{ isVip ? '👑 盘了嘛 VIP（已激活全部 9 项升级版权益）' : '免费版 · VIP 激活码管理' }}
               </div>
               <button
                 type="button"
                 data-testid="settings-open-rights-btn"
-                class="px-3 py-1.5 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-xs font-extrabold transition"
+                class="px-3.5 py-1.5 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-xs font-extrabold transition"
                 @click="emit('openRights')"
               >
-                查看免费版 vs VIP 完整对比 →
+                {{ isVip ? '查看 VIP 权益 / 管理激活 →' : '输入 VIP 激活码解锁 →' }}
               </button>
             </div>
-            <p class="text-xs text-slate-600">{{ planMeta.subtitle }}</p>
-            <div class="flex flex-wrap gap-2">
-              <button
-                v-for="pm in planModes"
-                :key="pm.id"
-                type="button"
-                class="px-3 py-1.5 rounded-xl text-xs font-bold border transition"
-                :class="planMode === pm.id ? 'bg-[#1769F5] border-[#1769F5] text-white' : 'bg-white border-[#E2DAC9] text-slate-700 hover:bg-[#F6F2E8]'"
-                @click="setPlanMode(pm.id)"
-              >
-                {{ pm.badge }}
-              </button>
-            </div>
+            <p class="text-xs text-slate-600">
+              <template v-if="isVip">
+                已于 {{ licenseStatus.activatedAt ? new Date(licenseStatus.activatedAt).toLocaleString('zh-CN', { hour12: false }) : '本机' }} 激活（激活码：<code>{{ licenseStatus.codeMasked || '***' }}</code>），多网盘不限账号、图片广告植入、文本原位转链、跨盘搬运、批量改名执行、监控追更、素材归并、AI 整理与开放 API 全部已解锁。
+              </template>
+              <template v-else>
+                当前为免费版：单真实网盘账号、一键转链（含广告清理与基础去水印）、我的网盘、双源盘搜、链接测活与三端极速发永久免费；输入 VIP 激活码可立即解锁全部 9 项升级版功能。
+              </template>
+            </p>
           </div>
 
           <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-4 space-y-1.5 text-xs text-slate-600">

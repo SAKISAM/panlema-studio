@@ -2,12 +2,15 @@
 import { computed, onMounted, ref } from 'vue';
 import type { ApiKeyRecord } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import { KeyRound, Plus, Copy, RefreshCw, Trash2, Terminal, CheckCircle2, Play } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const keys = ref<ApiKeyRecord[]>([]);
 const newKeyName = ref('');
 const testOutput = ref('');
@@ -22,21 +25,36 @@ async function loadKeys() {
 }
 
 async function handleCreate() {
-  const res = await api.createApiKey(newKeyName.value.trim() || '外部脚本调用密钥');
-  toast.success(res.message);
-  newKeyName.value = '';
-  await loadKeys();
+  if (!requireVipAction('开放 API Key')) return;
+  try {
+    const res = await api.createApiKey(newKeyName.value.trim() || '外部脚本调用密钥');
+    toast.success(res.message);
+    newKeyName.value = '';
+    await loadKeys();
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) toast.error(err.message);
+  }
 }
 
 async function handleReset(key: ApiKeyRecord) {
-  const res = await api.resetApiKey(key.id);
-  toast.info(res.message);
-  await loadKeys();
+  if (!requireVipAction('开放 API Key')) return;
+  try {
+    const res = await api.resetApiKey(key.id);
+    toast.info(res.message);
+    await loadKeys();
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) toast.error(err.message);
+  }
 }
 
 async function handleToggle(key: ApiKeyRecord) {
-  await api.toggleApiKey(key.id, !key.enabled);
-  await loadKeys();
+  if (!requireVipAction('开放 API Key')) return;
+  try {
+    await api.toggleApiKey(key.id, !key.enabled);
+    await loadKeys();
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) toast.error(err.message);
+  }
 }
 
 async function handleDelete(key: ApiKeyRecord) {

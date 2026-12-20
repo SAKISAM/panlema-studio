@@ -2,13 +2,16 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { RenamePreviewItem } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import { Wand2, Eye, ArrowRight, CheckCircle2, Loader2 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const accountId = ref('');
@@ -92,6 +95,7 @@ async function handlePreview() {
 }
 
 async function handleExecute() {
+  if (!requireVipAction('批量重命名工作台')) return;
   const toApply = previewItems.value.filter((p) => p.changed && selectedIds.value.includes(p.fileId));
   if (toApply.length === 0) {
     toast.error('没有勾选发生变化的改名项');
@@ -106,7 +110,9 @@ async function handleExecute() {
     toast.success(res.message);
     await handlePreview();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     executing.value = false;
   }

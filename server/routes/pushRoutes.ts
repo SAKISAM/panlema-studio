@@ -17,6 +17,7 @@ import type {
   PushTaskPoolItem,
 } from '../../shared/types.js';
 import { db, genId, pushNotification, writeSystemLog } from '../db.js';
+import { requireVip } from '../services/license.js';
 import {
   COVER_PALETTE_CANDIDATES,
   getPublicPushSettings,
@@ -1723,7 +1724,7 @@ pushRouter.get('/merge-groups', (_req, res) => {
   res.json({ groups: rows.map(rowToMergeGroup) });
 });
 
-pushRouter.post('/merge-groups', (req, res) => {
+pushRouter.post('/merge-groups', requireVip('素材合集归并'), (req, res) => {
   const materialIds: string[] = Array.isArray(req.body?.materialIds) ? req.body.materialIds : [];
   if (materialIds.length < 2) {
     res.status(400).json({ error: '请至少勾选 2 条已验证素材进行合集归并' });
@@ -1796,7 +1797,7 @@ pushRouter.delete('/merge-groups/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-pushRouter.post('/merge-groups/:id/push-queue', (req, res) => {
+pushRouter.post('/merge-groups/:id/push-queue', requireVip('素材合集归并'), (req, res) => {
   const id = String(req.params.id);
   const row = db.prepare('SELECT * FROM push_merge_groups WHERE id = ?').get(id) as any;
   if (!row) {

@@ -7,6 +7,7 @@ import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
+import { requireVip } from '../services/license.js';
 import {
   getMimeByFilename,
   resolvePromoAssetFilePath,
@@ -114,6 +115,7 @@ toolsRouter.post(
 // ── 2. Promo Image Asset Upload & Static Serving ─────────────────────────────
 toolsRouter.post(
   '/promo/upload-image',
+  requireVip('图片广告植入'),
   wrap(async (req, res) => {
     const fileName = String(req.body?.fileName || '扫码进资源群.png').trim();
     const base64 = String(req.body?.base64 || req.body?.dataUrl || '').trim();
@@ -165,6 +167,7 @@ toolsRouter.delete('/promo/assets/:filename', (req, res) => {
 // ── 2b. Standalone AdAdd: Multi-Folder Text / Image / Both Promo Insertion ───
 toolsRouter.post(
   '/tools/ad-add/execute',
+  requireVip('广告植入工作台'),
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '');
     const targetFolderIds: string[] = Array.isArray(req.body?.targetFolderIds)
@@ -347,6 +350,7 @@ toolsRouter.post(
 
 toolsRouter.post(
   '/tools/batch-rename/execute',
+  requireVip('批量重命名工作台'),
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '');
     const items: Array<{ fileId: string; newName: string; originalName?: string }> =

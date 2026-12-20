@@ -7,7 +7,15 @@ import type {
   ShareStatus,
   TaskRecord,
 } from '../../shared/types.js';
-import { db, genId, getSettings, hasRealAccounts, updateSettings } from '../db.js';
+import { countRealAccounts, db, genId, getSettings, hasRealAccounts, updateSettings } from '../db.js';
+import {
+  activateLicense,
+  deactivateLicense,
+  getLicenseStatus,
+  isVipActivated,
+  requireVip,
+  sendVipRequired,
+} from '../services/license.js';
 import { detectDriveFromUrl, DRIVE_NAMES, parseLinksFromText } from '../utils/linkParser.js';
 import { buildRenamePreview, cleanFileName, detectAdFile } from '../utils/adCleaner.js';
 import { SPEED_PROFILES } from '../utils/speedProfile.js';
@@ -62,6 +70,37 @@ apiRouter.get('/health', (_req, res) => {
   });
 });
 
+// ── License / Free & VIP Activation ──────────────────────────────────────────
+apiRouter.get('/license/status', (_req, res) => {
+  res.json(getLicenseStatus());
+});
+
+apiRouter.post(
+  '/license/activate',
+  wrap(async (req, res) => {
+    const code = String(req.body?.code || '');
+    const result = await activateLicense(code);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      ...result.status,
+      message: result.message,
+    });
+  })
+);
+
+apiRouter.post('/license/deactivate', (_req, res) => {
+  const status = deactivateLicense();
+  res.json({
+    ok: true,
+    ...status,
+    message: '已取消本地 VIP 激活状态，恢复免费版',
+  });
+});
+
 // ── 1. Link Parser & 4-in-1 Pipeline ─────────────────────────────────────────
 apiRouter.post('/parse-links', (req, res) => {
   const text = String(req.body?.text || '');
@@ -73,6 +112,17 @@ apiRouter.post(
   '/pipeline/run',
   wrap(async (req, res) => {
     const body = req.body as PipelineRunRequest;
+    const insertPromo = body?.options?.insertPromo !== false;
+    if (insertPromo && !isVipActivated()) {
+      const settings = getSettings();
+      const effectivePromoMode = body?.options?.promoMode || settings.promoInsertMode || 'text';
+      const hasExplicitImages =
+        Array.isArray(body?.options?.promoImageAssetIds) && body.options.promoImageAssetIds.length > 0;
+      if (effectivePromoMode === 'image' || effectivePromoMode === 'both' || hasExplicitImages) {
+        sendVipRequired(res, '图片广告植入');
+        return;
+      }
+    }
     const result = await runFourInOnePipeline(body);
     res.json(result);
   })
@@ -89,6 +139,10 @@ apiRouter.get('/accounts', (_req, res) => {
 apiRouter.post(
   '/accounts/qr/create',
   wrap(async (req, res) => {
+    if (countRealAccounts() >= 1 && !isVipActivated()) {
+      sendVipRequired(res, '多网盘不限账号');
+      return;
+    }
     const provider = String(req.body?.provider || 'quark').trim().toLowerCase();
     const alias = String(req.body?.alias || '').trim();
     if (provider !== 'quark' && provider !== 'baidu') {
@@ -172,6 +226,11 @@ apiRouter.post(
       const id = sandbox.createSandboxAccount(driveType, customName);
       const row = getAccountRow(id)!;
       res.status(201).json({ account: toDriveAccount(row) });
+      return;
+    }
+
+    if (countRealAccounts() >= 1 && !isVipActivated()) {
+      sendVipRequired(res, '多网盘不限账号');
       return;
     }
 
@@ -984,7 +1043,7 @@ apiRouter.get('/sync-tasks', (_req, res) => {
   });
 });
 
-apiRouter.post('/sync-tasks', (req, res) => {
+apiRouter.post('/sync-tasks', requireVip('自动同步'), (req, res) => {
   const name = String(req.body?.name || '').trim();
   const sourceUrl = String(req.body?.sourceUrl || '').trim();
   const sourcePasscode = String(req.body?.sourcePasscode || '').trim();
@@ -1046,13 +1105,14 @@ apiRouter.post('/sync-tasks', (req, res) => {
 
 apiRouter.post(
   '/sync-tasks/:id/run',
+  requireVip('自动同步'),
   wrap(async (req, res) => {
     const result = await runSyncTaskOnce(String(req.params.id));
     res.json(result);
   })
 );
 
-apiRouter.patch('/sync-tasks/:id', (req, res) => {
+apiRouter.patch('/sync-tasks/:id', requireVip('自动同步'), (req, res) => {
   const id = String(req.params.id);
   const existing = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(id) as any;
   if (!existing) {

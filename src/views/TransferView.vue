@@ -4,7 +4,9 @@ import type { DriveAccount, ParsedLink, PipelineItemResult, PipelineRunResult, P
 import { api } from '@/api/client';
 import { DRIVE_MAP, SAMPLE_MESSY_TEXT } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import { isVipRequiredError } from '@/api/vipError';
 import AddAccountModal from '@/components/AddAccountModal.vue';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
@@ -40,6 +42,7 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { isVip, requireVipAction } = useLicense();
 const {
   visibleAccounts,
   hasRealAccounts,
@@ -150,7 +153,8 @@ async function loadInitialData() {
     const [, setRes] = await Promise.all([refreshWorkspaceMode(), api.getSettings()]);
     savedAccFromSettings.value = setRes.settings.lastTargetAccountId || '';
     savedDirFromSettings.value = setRes.settings.lastTargetDir || '';
-    promoMode.value = setRes.settings.promoInsertMode || 'text';
+    const loadedMode = setRes.settings.promoInsertMode || 'text';
+    promoMode.value = !isVip.value && (loadedMode === 'image' || loadedMode === 'both') ? 'text' : loadedMode;
     promoTemplates.value = setRes.settings.promoTemplates || [];
     const preferred = pickPreferredAccount(visibleAccounts.value, savedAccFromSettings.value);
     if (preferred) {
@@ -206,7 +210,17 @@ function removeLink(id: string) {
   parsedLinks.value = parsedLinks.value.filter((l) => l.id !== id);
 }
 
+function selectPromoMode(next: PromoInsertMode) {
+  if ((next === 'image' || next === 'both') && !requireVipAction('图片广告植入')) {
+    return;
+  }
+  promoMode.value = next;
+}
+
 async function handleRunPipeline() {
+  if (insertPromo.value && (promoMode.value === 'image' || promoMode.value === 'both') && !requireVipAction('图片广告植入')) {
+    return;
+  }
   if (!targetAccountId.value) {
     toast.error('请先选择一个接收文件的网盘账号');
     return;
@@ -254,7 +268,9 @@ async function handleRunPipeline() {
       toast.error('本次处理未能成功，请查看下方提示原因');
     }
   } catch (err: any) {
-    toast.error(err.message || '执行失败，请稍后重试');
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message || '执行失败，请稍后重试');
+    }
   } finally {
     clearInterval(stepInterval);
     running.value = false;
@@ -553,27 +569,32 @@ onMounted(() => {
             <div v-if="insertPromo" class="flex flex-wrap gap-1 pt-0.5" @click.stop>
               <button
                 type="button"
+                data-testid="transfer-promo-mode-text"
                 class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
                 :class="promoMode === 'text' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
-                @click="promoMode = 'text'"
+                @click="selectPromoMode('text')"
               >
                 文本
               </button>
               <button
                 type="button"
-                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
+                data-testid="transfer-promo-mode-image"
+                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition inline-flex items-center gap-1"
                 :class="promoMode === 'image' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-600 border-[#DFDBD2]'"
-                @click="promoMode = 'image'"
+                @click="selectPromoMode('image')"
               >
                 图片{{ defaultPromoImage ? '' : '(未传)' }}
+                <span v-if="!isVip" class="px-1 rounded bg-amber-100 text-amber-800 text-[9px] font-black">VIP</span>
               </button>
               <button
                 type="button"
-                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
+                data-testid="transfer-promo-mode-both"
+                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition inline-flex items-center gap-1"
                 :class="promoMode === 'both' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
-                @click="promoMode = 'both'"
+                @click="selectPromoMode('both')"
               >
                 图文双插
+                <span v-if="!isVip" class="px-1 rounded bg-amber-100 text-amber-800 text-[9px] font-black">VIP</span>
               </button>
             </div>
             <div v-if="insertPromo && (promoMode === 'image' || promoMode === 'both') && defaultPromoImage" class="flex items-center gap-2 pt-1" @click.stop>

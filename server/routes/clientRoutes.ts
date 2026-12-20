@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { BrowserSyncResponse, ExtensionDownloadInfo } from '../../shared/types.js';
-import { db, genId } from '../db.js';
+import { countRealAccounts, db, genId } from '../db.js';
+import { isVipActivated, sendVipRequired } from '../services/license.js';
 import { DRIVE_NAMES } from '../utils/linkParser.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import * as baiduAdapter from '../adapters/baidu.js';
@@ -149,6 +150,11 @@ clientRoutesRouter.post(
         return;
       }
 
+      if (countRealAccounts() >= 1 && !isVipActivated()) {
+        sendVipRequired(res, '多网盘不限账号');
+        return;
+      }
+
       const id = genId('acc');
       db.prepare(
         `INSERT INTO accounts (
@@ -217,6 +223,11 @@ clientRoutesRouter.post(
         message: verifyRes.message || '浏览器登录态校验未通过，请重新登录网页版后再同步',
       };
       res.json(payload);
+      return;
+    }
+
+    if (countRealAccounts() >= 1 && !isVipActivated()) {
+      sendVipRequired(res, '多网盘不限账号');
       return;
     }
 

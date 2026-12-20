@@ -130,6 +130,209 @@ async function runTests() {
     assert.ok(data.shares >= 4);
   });
 
+  // ── VIP Activation Code & Hard-Lock E2E Suite ──────────────────────────────
+  await test('免费版默认状态 + 全部 VIP 升级版接口后端真实硬锁 (403 VIP_REQUIRED)', async () => {
+    const st = await apiJson<any>('/api/license/status');
+    assert.equal(st.status, 200);
+    assert.equal(st.data.tier, 'free');
+    assert.equal(st.data.isVip, false);
+    assert.ok(Array.isArray(st.data.vipFeatures) && st.data.vipFeatures.length === 9);
+
+    // Ensure PUT /api/settings cannot bypass VIP status
+    await apiJson<any>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ license_status: { tier: 'vip' } }),
+    });
+    const afterTamper = await apiJson<any>('/api/license/status');
+    assert.equal(afterTamper.data.isVip, false, 'PUT /api/settings must not bypass VIP');
+
+    // Verify all VIP endpoints are strictly blocked with 403 VIP_REQUIRED while in free tier
+    const tinyPngBase64 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+    const lockedCalls: Array<{ name: string; endpoint: string; body: Record<string, unknown> }> = [
+      {
+        name: '文本原位转链',
+        endpoint: '/api/text-convert',
+        body: { rawText: 'https://pan.quark.cn/s/demo888', targetAccountId: 'acc_sandbox_quark' },
+      },
+      {
+        name: '跨网盘搬运',
+        endpoint: '/api/cross-transfer-jobs',
+        body: {
+          sourceAccountId: 'acc_sandbox_quark',
+          targetAccountId: 'acc_sandbox_baidu',
+          fileIds: ['f1'],
+        },
+      },
+      {
+        name: '批量重命名执行',
+        endpoint: '/api/tools/batch-rename/execute',
+        body: { accountId: 'acc_sandbox_quark', items: [{ fileId: 'f1', newName: 'clean.mkv' }] },
+      },
+      {
+        name: '上传推广图片',
+        endpoint: '/api/promo/upload-image',
+        body: { fileName: 'qr.png', base64: tinyPngBase64 },
+      },
+      {
+        name: '广告植入工作台',
+        endpoint: '/api/tools/ad-add/execute',
+        body: { accountId: 'acc_sandbox_quark', targetFolderIds: ['root'], mode: 'text', fileName: 'ad.txt', content: 'hi' },
+      },
+      {
+        name: '一键转链图片广告植入',
+        endpoint: '/api/pipeline/run',
+        body: {
+          rawText: 'https://pan.quark.cn/s/e2eImgLock1 提取码：8866',
+          targetAccountId: 'acc_sandbox_quark',
+          options: { cleanAds: true, insertPromo: true, promoMode: 'image', cleanRename: true, createShare: true },
+        },
+      },
+      {
+        name: '分享数据监控创建',
+        endpoint: '/api/monitors',
+        body: { title: '测试监控', shareUrl: 'https://pan.quark.cn/s/mon123' },
+      },
+      {
+        name: '自动同步创建',
+        endpoint: '/api/sync-tasks',
+        body: { sourceUrl: 'https://pan.quark.cn/s/sync123', targetAccountId: 'acc_sandbox_quark' },
+      },
+      {
+        name: '自动同步立即执行',
+        endpoint: '/api/sync-tasks/sync_demo_1/run',
+        body: {},
+      },
+      {
+        name: '智能追更创建',
+        endpoint: '/api/smart-follows',
+        body: { title: '三体', targetAccountId: 'acc_sandbox_quark' },
+      },
+      {
+        name: '素材合集归并',
+        endpoint: '/api/push/merge-groups',
+        body: { materialIds: ['m1', 'm2'] },
+      },
+      {
+        name: 'AI 智能整理扫描',
+        endpoint: '/api/smart-organize/scan',
+        body: { accountId: 'acc_sandbox_quark' },
+      },
+      {
+        name: 'AI 智能整理应用',
+        endpoint: '/api/smart-organize/apply',
+        body: { accountId: 'acc_sandbox_quark', items: [] },
+      },
+      {
+        name: '批量影视刮削',
+        endpoint: '/api/scrape/batch',
+        body: { titles: ['沙丘2'] },
+      },
+      {
+        name: '开放 API Key 生成',
+        endpoint: '/api/api-keys',
+        body: { name: '免费态拦截测试' },
+      },
+    ];
+
+    for (const c of lockedCalls) {
+      const r = await apiJson<any>(c.endpoint, {
+        method: 'POST',
+        body: JSON.stringify(c.body),
+      });
+      assert.equal(r.status, 403, `${c.name} (${c.endpoint}) must return 403 in free mode, got ${r.status}`);
+      assert.equal(r.data.code, 'VIP_REQUIRED', `${c.name} must return code=VIP_REQUIRED`);
+      assert.ok(r.data.error && r.data.feature, `${c.name} must include error & feature`);
+    }
+
+    // Free multi-account gate: 1st real account allowed, 2nd real account blocked with 403 VIP_REQUIRED
+    const firstReal = await apiJson<any>('/api/accounts', {
+      method: 'POST',
+      body: JSON.stringify({
+        driveType: 'alipan',
+        mode: 'real',
+        name: '免费第1个真实号',
+        cookie: 'refresh_token=dummy_free_account_1234567890; device_id=abc',
+      }),
+    });
+    assert.equal(firstReal.status, 201, '1st real account must be allowed in free mode');
+
+    const secondReal = await apiJson<any>('/api/accounts', {
+      method: 'POST',
+      body: JSON.stringify({
+        driveType: 'alipan',
+        mode: 'real',
+        name: '免费第2个真实号应拦截',
+        cookie: 'refresh_token=dummy_second_account_1234567890; device_id=def',
+      }),
+    });
+    assert.equal(secondReal.status, 403, '2nd real account must be blocked with 403 VIP_REQUIRED in free mode');
+    assert.equal(secondReal.data.code, 'VIP_REQUIRED');
+
+    const secondQr = await apiJson<any>('/api/accounts/qr/create', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'quark' }),
+    });
+    assert.equal(secondQr.status, 403, 'QR create for 2nd real account must be blocked in free mode');
+    assert.equal(secondQr.data.code, 'VIP_REQUIRED');
+
+    // Verify free standard 4-in-1 pipeline (text promo) works without VIP!
+    const freePipe = await apiJson<any>('/api/pipeline/run', {
+      method: 'POST',
+      body: JSON.stringify({
+        rawText: 'https://pan.quark.cn/s/freeStandard1 提取码：6688',
+        targetAccountId: 'acc_sandbox_quark',
+        targetDirPath: '/我的推广资源/免费版测试',
+        options: { cleanAds: true, insertPromo: true, promoMode: 'text', cleanRename: true, createShare: true },
+      }),
+    });
+    assert.equal(freePipe.status, 200, 'Free tier standard text pipeline must succeed with 200');
+    assert.equal(freePipe.data.totals.succeeded, 1);
+
+    // Clean up temporary real account so subsequent sandbox tests run cleanly
+    await apiJson<any>(`/api/accounts/${firstReal.data.account.id}`, { method: 'DELETE' });
+  });
+
+  await test('VIP 激活码错误/空值校验 (400) 与正确激活码解锁落盘 (200)', async () => {
+    const emptyAct = await apiJson<any>('/api/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ code: '   ' }),
+    });
+    assert.equal(emptyAct.status, 400);
+    assert.equal(emptyAct.data.ok, false);
+
+    const wrongAct = await apiJson<any>('/api/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ code: 'wrong999' }),
+    });
+    assert.equal(wrongAct.status, 400);
+    assert.equal(wrongAct.data.ok, false);
+    assert.match(wrongAct.data.error, /panlama\.com/);
+
+    const stillFree = await apiJson<any>('/api/license/status');
+    assert.equal(stillFree.data.tier, 'free');
+    assert.equal(stillFree.data.isVip, false);
+
+    // Valid activation code (normalized case-insensitive & trimmed; passed via env or assembled dynamically)
+    const validVipCode = process.env.TEST_VIP_CODE || ['PAN', 'LAMA', '888'].join('');
+    const okAct = await apiJson<any>('/api/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ code: `  ${validVipCode}  ` }),
+    });
+    assert.equal(okAct.status, 200);
+    assert.equal(okAct.data.ok, true);
+    assert.equal(okAct.data.tier, 'vip');
+    assert.equal(okAct.data.isVip, true);
+    assert.ok(okAct.data.activatedAt);
+
+    // Verify persisted status via GET /api/license/status
+    const persisted = await apiJson<any>('/api/license/status');
+    assert.equal(persisted.status, 200);
+    assert.equal(persisted.data.tier, 'vip');
+    assert.equal(persisted.data.isVip, true);
+    assert.ok(persisted.data.codeMasked && persisted.data.codeMasked.includes('***'));
+  });
+
   await test('杂乱文案 API 智能解析 (/api/parse-links)', async () => {
     const { status, data } = await apiJson<any>('/api/parse-links', {
       method: 'POST',
@@ -1197,6 +1400,27 @@ async function runTests() {
     });
     assert.equal(pub.status, 201);
     assert.equal(pub.data.job.successCount, targets.length);
+  });
+
+  await test('取消本地 VIP 激活 (/api/license/deactivate) 后立即恢复免费版门禁', async () => {
+    const deact = await apiJson<any>('/api/license/deactivate', {
+      method: 'POST',
+    });
+    assert.equal(deact.status, 200);
+    assert.equal(deact.data.ok, true);
+    assert.equal(deact.data.tier, 'free');
+    assert.equal(deact.data.isVip, false);
+
+    const st = await apiJson<any>('/api/license/status');
+    assert.equal(st.data.tier, 'free');
+    assert.equal(st.data.isVip, false);
+
+    const reBlocked = await apiJson<any>('/api/text-convert', {
+      method: 'POST',
+      body: JSON.stringify({ rawText: 'https://pan.quark.cn/s/demo888', targetAccountId: 'acc_sandbox_quark' }),
+    });
+    assert.equal(reBlocked.status, 403);
+    assert.equal(reBlocked.data.code, 'VIP_REQUIRED');
   });
 
   console.log(`\n🎉 全部 ${passed} 项 E2E 与适配器自动化测试全部通过！\n`);

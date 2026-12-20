@@ -2,8 +2,10 @@
 import { computed, onMounted, ref } from 'vue';
 import type { ShareMonitorRecord, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
@@ -23,6 +25,7 @@ import {
 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { hideDemoData, filterDemoList, refreshWorkspaceMode } = useWorkspaceMode();
 const rawMonitors = ref<ShareMonitorRecord[]>([]);
 const rawShares = ref<ShareRecord[]>([]);
@@ -56,6 +59,7 @@ async function loadData() {
 }
 
 async function handleCreate() {
+  if (!requireVipAction('分享数据监控')) return;
   try {
     const res = await api.createMonitor({
       shareId: selectedShareId.value || undefined,
@@ -74,11 +78,14 @@ async function handleCreate() {
     passcode.value = '';
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   }
 }
 
 async function handleCheck(mon: ShareMonitorRecord) {
+  if (!requireVipAction('分享数据监控')) return;
   checkingId.value = mon.id;
   try {
     const res = await api.checkMonitor(mon.id);
@@ -87,13 +94,16 @@ async function handleCheck(mon: ShareMonitorRecord) {
     await loadData();
     if (detailMonitor.value?.id === mon.id) detailMonitor.value = res.monitor;
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     checkingId.value = '';
   }
 }
 
 async function toggleStatus(mon: ShareMonitorRecord) {
+  if (!requireVipAction('分享数据监控')) return;
   const next = mon.status === 'active' ? 'paused' : 'active';
   await api.updateMonitor(mon.id, next);
   await loadData();

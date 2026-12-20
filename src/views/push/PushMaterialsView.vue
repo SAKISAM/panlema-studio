@@ -2,8 +2,10 @@
 import { computed, onMounted, ref } from 'vue';
 import type { PushDraftPayload, PushMaterial, PushMergeGroup } from '@shared/types';
 import { pushApi } from '@/api/pushClient';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
   Combine,
@@ -25,6 +27,7 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 
 const materials = ref<PushMaterial[]>([]);
 const mergeGroups = ref<PushMergeGroup[]>([]);
@@ -85,6 +88,7 @@ function toggleMat(id: string) {
 }
 
 async function handleCreateMergeGroup() {
+  if (!requireVipAction('素材合集归并')) return;
   if (selectedMatIds.value.length < 2) {
     toast.error('请至少勾选 2 条已验证素材再生成合集归并帖');
     return;
@@ -101,29 +105,38 @@ async function handleCreateMergeGroup() {
     toast.success(res.message);
     await loadData();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     merging.value = false;
   }
 }
 
 async function handlePushGroupToTarget(group: PushMergeGroup, target: 'desktop' | 'mobile' | 'qq') {
-  const res = await pushApi.pushMergeGroupToQueue(group.id);
-  const draft: PushDraftPayload = {
-    title: res.draft.title,
-    content: res.draft.content,
-    sourceType: 'merge_group',
-    sourceId: group.id,
-  };
-  if (target === 'desktop') {
-    toast.success('合集帖已送往「电脑插件一键发帖」');
-    emit('sendToPush', draft);
-  } else if (target === 'mobile') {
-    toast.success('合集帖已送往「手机 2 步极速发」');
-    emit('sendToMobileExpress', draft);
-  } else {
-    toast.success('合集帖已送往「QQ 群极速群发」');
-    emit('sendToQqGroups', draft);
+  if (!requireVipAction('素材合集归并')) return;
+  try {
+    const res = await pushApi.pushMergeGroupToQueue(group.id);
+    const draft: PushDraftPayload = {
+      title: res.draft.title,
+      content: res.draft.content,
+      sourceType: 'merge_group',
+      sourceId: group.id,
+    };
+    if (target === 'desktop') {
+      toast.success('合集帖已送往「电脑插件一键发帖」');
+      emit('sendToPush', draft);
+    } else if (target === 'mobile') {
+      toast.success('合集帖已送往「手机 2 步极速发」');
+      emit('sendToMobileExpress', draft);
+    } else {
+      toast.success('合集帖已送往「QQ 群极速群发」');
+      emit('sendToQqGroups', draft);
+    }
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   }
 }
 

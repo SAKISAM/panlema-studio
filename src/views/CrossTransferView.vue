@@ -2,8 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { CrossTransferJob, DriveFileItem } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import {
@@ -21,6 +23,7 @@ import {
 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, filterDemoList, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const rawJobs = ref<CrossTransferJob[]>([]);
@@ -83,6 +86,7 @@ function toggleFile(id: string) {
 }
 
 async function handleCreateJob() {
+  if (!requireVipAction('跨网盘搬运')) return;
   if (selectedFileIds.value.length === 0) {
     toast.error('请先勾选至少一个来源网盘的文件或文件夹');
     return;
@@ -101,20 +105,25 @@ async function handleCreateJob() {
     await loadData();
     detailJob.value = res.job;
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     creating.value = false;
   }
 }
 
 async function handleJobAction(job: CrossTransferJob, action: 'pause' | 'resume' | 'retry') {
+  if (!requireVipAction('跨网盘搬运')) return;
   try {
     const res = await api.updateCrossTransferJob(job.id, action);
     toast.info(res.message);
     await loadData();
     if (detailJob.value?.id === job.id) detailJob.value = res.job;
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   }
 }
 

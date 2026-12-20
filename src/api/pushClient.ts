@@ -24,6 +24,8 @@ import type {
   RuntimeProbeResult,
 } from '@shared/types';
 
+import { notifyVipRequired, VipRequiredError } from './vipError';
+
 async function pushReq<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -34,6 +36,14 @@ async function pushReq<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 403 && data?.code === 'VIP_REQUIRED') {
+      const feature = String(data?.feature || '');
+      notifyVipRequired(feature);
+      throw new VipRequiredError(
+        data?.error || '该功能为盘了嘛 VIP 升级版专属，请先输入 VIP 激活码解锁',
+        feature
+      );
+    }
     throw new Error(data?.error || '分发操作遇到了一点状况，请稍后再试');
   }
   return data as T;

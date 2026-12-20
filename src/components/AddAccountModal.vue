@@ -9,7 +9,10 @@ import type {
 } from '@shared/types';
 import { DRIVE_LIST, DRIVE_MAP, formatBytes } from '@/constants/drives';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import {
   X,
   CheckCircle2,
@@ -35,6 +38,8 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { isVip, requireVipAction } = useLicense();
+const { hasRealAccounts } = useWorkspaceMode();
 
 type BindTab = 'qr' | 'cookie';
 const activeTab = ref<BindTab>('qr');
@@ -116,6 +121,14 @@ function stopQrTimers(cancelRemote = false) {
 
 async function startQrLogin() {
   stopQrTimers(true);
+  if (hasRealAccounts.value && !isVip.value) {
+    qrLoading.value = false;
+    qrStatus.value = 'error';
+    qrError.value = '免费版已绑定 1 个真实网盘账号，绑定第 2 个及以上真实账号需输入 VIP 激活码解锁';
+    qrMessage.value = qrError.value;
+    requireVipAction('多网盘不限账号');
+    return;
+  }
   const nonce = ++requestNonce;
 
   qrLoading.value = true;
@@ -284,6 +297,9 @@ async function handleTestCookie() {
 }
 
 async function handleSaveReal() {
+  if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
+    return;
+  }
   if (!cookieText.value.trim()) {
     toast.error('请先粘贴你的浏览器 Cookie，或者直接切回左侧「手机扫码一键绑定」');
     return;
@@ -300,7 +316,9 @@ async function handleSaveReal() {
     emit('created', res.account);
     handleClose();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     saving.value = false;
   }

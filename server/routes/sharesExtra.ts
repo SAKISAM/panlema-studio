@@ -15,6 +15,7 @@ import * as quarkAdapter from '../adapters/quark.js';
 import { checkRealShareLink } from '../adapters/linkCheck.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
+import { requireVip } from '../services/license.js';
 
 export const sharesExtraRouter = Router();
 
@@ -307,7 +308,7 @@ sharesExtraRouter.get('/monitors', (_req, res) => {
   res.json({ monitors: rows.map(rowToMonitor) });
 });
 
-sharesExtraRouter.post('/monitors', (req, res) => {
+sharesExtraRouter.post('/monitors', requireVip('分享数据监控'), (req, res) => {
   const shareId = String(req.body?.shareId || '').trim();
   let title = String(req.body?.title || '').trim();
   let shareUrl = String(req.body?.shareUrl || '').trim();
@@ -383,6 +384,7 @@ sharesExtraRouter.post('/monitors', (req, res) => {
 
 sharesExtraRouter.post(
   '/monitors/:id/check',
+  requireVip('分享数据监控'),
   wrap(async (req, res) => {
     const id = String(req.params.id);
     const row = db.prepare('SELECT * FROM share_monitors WHERE id = ?').get(id) as any;
@@ -463,7 +465,7 @@ sharesExtraRouter.post(
   })
 );
 
-sharesExtraRouter.patch('/monitors/:id', (req, res) => {
+sharesExtraRouter.patch('/monitors/:id', requireVip('分享数据监控'), (req, res) => {
   const id = String(req.params.id);
   const existing = db.prepare('SELECT * FROM share_monitors WHERE id = ?').get(id) as any;
   if (!existing) {

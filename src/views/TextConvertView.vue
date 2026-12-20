@@ -2,8 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { PushDraftPayload } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, SAMPLE_MESSY_TEXT } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import { FileText, Sparkles, ArrowRight, Copy, Loader2, CheckCircle2, Send, Smartphone } from 'lucide-vue-next';
@@ -16,6 +18,7 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const targetAccountId = ref('');
@@ -66,6 +69,7 @@ function fillDemo() {
 }
 
 async function handleConvert() {
+  if (!requireVipAction('文本原位转链')) return;
   if (!rawText.value.trim()) {
     toast.error('请先粘贴包含网盘链接的推广文案');
     return;
@@ -85,7 +89,9 @@ async function handleConvert() {
     replacements.value = res.replacements;
     toast.success(res.summary);
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     running.value = false;
   }

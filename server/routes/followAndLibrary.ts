@@ -13,6 +13,7 @@ import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
+import { requireVip } from '../services/license.js';
 
 export const followAndLibraryRouter = Router();
 
@@ -66,7 +67,7 @@ followAndLibraryRouter.get('/smart-follows', (_req, res) => {
   res.json({ items: rows.map((r) => rowToSmartFollow(r, accMap)) });
 });
 
-followAndLibraryRouter.post('/smart-follows', (req, res) => {
+followAndLibraryRouter.post('/smart-follows', requireVip('智能追更'), (req, res) => {
   const title = String(req.body?.title || '').trim();
   const keywords = String(req.body?.keywords || title).trim();
   const sourceUrl = String(req.body?.sourceUrl || '').trim();
@@ -135,6 +136,7 @@ followAndLibraryRouter.post('/smart-follows', (req, res) => {
 
 followAndLibraryRouter.post(
   '/smart-follows/:id/check',
+  requireVip('智能追更'),
   wrap(async (req, res) => {
     const id = String(req.params.id);
     const row = db.prepare('SELECT * FROM smart_follows WHERE id = ?').get(id) as any;
@@ -235,7 +237,7 @@ followAndLibraryRouter.post(
   })
 );
 
-followAndLibraryRouter.patch('/smart-follows/:id', (req, res) => {
+followAndLibraryRouter.patch('/smart-follows/:id', requireVip('智能追更'), (req, res) => {
   const id = String(req.params.id);
   const existing = db.prepare('SELECT * FROM smart_follows WHERE id = ?').get(id) as any;
   if (!existing) {
@@ -439,6 +441,7 @@ const BUILTIN_MEDIA_DB: Array<{
 
 followAndLibraryRouter.post(
   '/scrape/batch',
+  requireVip('AI 智能整理与影视刮削'),
   wrap(async (req, res) => {
     const titles: string[] = Array.isArray(req.body?.titles) ? req.body.titles : [];
     const targetLibraryId = String(req.body?.targetLibraryId || '').trim();

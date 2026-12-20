@@ -1281,11 +1281,15 @@ function seedResourceCatalog(now: string): void {
   }
 }
 
-export function hasRealAccounts(): boolean {
+export function countRealAccounts(): number {
   const row = db
     .prepare("SELECT COUNT(*) as cnt FROM accounts WHERE mode = 'real'")
     .get() as { cnt: number };
-  return Number(row?.cnt || 0) > 0;
+  return Number(row?.cnt || 0);
+}
+
+export function hasRealAccounts(): boolean {
+  return countRealAccounts() > 0;
 }
 
 export function getSettings(): AppSettings {
@@ -1295,6 +1299,7 @@ export function getSettings(): AppSettings {
   }>;
   const result: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const row of rows) {
+    if (row.key.startsWith('license_')) continue;
     try {
       result[row.key] = JSON.parse(row.value);
     } catch {
@@ -1325,6 +1330,7 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   );
   for (const [k, v] of Object.entries(nextPartial)) {
+    if (k.startsWith('license_')) continue;
     if (v !== undefined) {
       upsert.run(k, JSON.stringify(v));
     }
