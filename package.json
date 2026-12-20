@@ -6,7 +6,7 @@
   "main": "desktop/main.cjs",
   "license": "MIT",
   "description": "盘了嘛工作台 (Panlema Studio) — 多网盘运营与多平台分发开源工作台",
-  "homepage": "https://panlema.com",
+  "homepage": "https://panlama.com",
   "repository": {
     "type": "git",
     "url": "https://github.com/SAKISAM/panlema-studio.git"

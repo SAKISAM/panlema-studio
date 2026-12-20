@@ -1,7 +1,7 @@
 # 盘了嘛工作台（Panlema Studio）开源架构文档
 
 > **项目定位**：面向网盘推广者、资源站长与自媒体创作者的开源多网盘运营与多平台内容分发工作台。  
-> **官方网站**：[panlema.com](https://panlema.com) · **开源仓库**：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio) · **开源协议**：MIT License (Open-Core)
+> **官方网站**：[panlama.com](https://panlama.com) · **开源仓库**：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio) · **开源协议**：MIT License (Open-Core)
 
 ---
 

@@ -151,7 +151,7 @@ jobs:
           body: |
             ## 盘了嘛工作台（Panlema Studio）${{ steps.meta.outputs.tag }} 全平台发布包
 
-            > 官方网站：[panlema.com](https://panlema.com) · 开源仓库：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio)
+            > 官方网站：[panlama.com](https://panlama.com) · 开源仓库：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio)
 
             - **Windows 安装包**：`Panlema-Studio-*-Windows-Setup.exe`（NSIS 安装向导，支持自定义路径，内置 11 大板块本地后端与 SQLite 持久化）
             - **macOS 安装包（Apple Silicon）**：`Panlema-Studio-*-macOS-arm64.dmg`（拖拽至 Applications 即可运行；首次打开如遇未签名提示，请在系统设置「隐私与安全性」中点击「仍要打开」）
