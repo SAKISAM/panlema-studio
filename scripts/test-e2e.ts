@@ -307,7 +307,8 @@ async function runTests() {
     });
     assert.equal(wrongAct.status, 400);
     assert.equal(wrongAct.data.ok, false);
-    assert.match(wrongAct.data.error, /panlama\.com/);
+    assert.match(wrongAct.data.error, /网盘指导老师企业微信/);
+    assert.equal(wrongAct.data.error.includes('panlama.com'), false, 'Error must point to teacher WeCom QR instead of panlama.com');
 
     const stillFree = await apiJson<any>('/api/license/status');
     assert.equal(stillFree.data.tier, 'free');

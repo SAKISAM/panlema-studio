@@ -115,7 +115,7 @@ async function activateVip(code: string): Promise<{ ok: boolean; message?: strin
   }
   return {
     ok: false,
-    error: res.error || '激活码无效，请核对后重试，或前往盘了嘛官网 panlama.com 获取 VIP 激活码',
+    error: res.error || '激活码无效，请核对后重试，或扫码添加网盘指导老师企业微信获取 VIP 激活码',
   };
 }
 

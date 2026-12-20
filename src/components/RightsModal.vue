@@ -7,11 +7,13 @@ import {
   ShieldCheck,
   X,
   KeyRound,
-  ExternalLink,
   AlertCircle,
   Loader2,
   Lock,
   LogOut,
+  QrCode,
+  ZoomIn,
+  MessageCircle,
 } from 'lucide-vue-next';
 import BrandMark from '@/components/BrandMark.vue';
 import { useLicense } from '@/composables/useLicense';
@@ -29,10 +31,13 @@ const emit = defineEmits<{
 const { licenseStatus, isVip, vipFeatures, activateVip, deactivateVip } = useLicense();
 const toast = useToast();
 
+const TEACHER_QR_SRC = '/teacher-wecom-qr.png';
+
 const codeInput = ref('');
 const submitting = ref(false);
 const deactivating = ref(false);
 const errorMsg = ref('');
+const showQrLightbox = ref(false);
 const inputRef = ref<HTMLInputElement | null>(null);
 
 const formattedActivatedAt = computed(() => {
@@ -52,11 +57,14 @@ watch(
     if (val) {
       errorMsg.value = '';
       codeInput.value = '';
+      showQrLightbox.value = false;
       if (!isVip.value) {
         void nextTick(() => {
           inputRef.value?.focus();
         });
       }
+    } else {
+      showQrLightbox.value = false;
     }
   }
 );
@@ -64,7 +72,7 @@ watch(
 async function handleActivate() {
   const trimmed = codeInput.value.trim();
   if (!trimmed) {
-    errorMsg.value = '请先输入 VIP 激活码后再点击解锁';
+    errorMsg.value = '请先输入 VIP 激活码后再点击解锁，或扫码添加网盘指导老师企业微信获取 VIP 激活码';
     return;
   }
 
@@ -74,7 +82,7 @@ async function handleActivate() {
     const res = await activateVip(trimmed);
     if (!res.ok) {
       errorMsg.value =
-        res.error || '激活码无效，请核对后重试，或前往盘了嘛官网 panlama.com 获取 VIP 激活码';
+        res.error || '激活码无效，请核对后重试，或扫码添加网盘指导老师企业微信获取 VIP 激活码';
       return;
     }
     toast.success(res.message || '🎉 VIP 激活成功！全部 9 项升级版功能已解锁');
@@ -153,68 +161,107 @@ async function handleDeactivate() {
           <div class="text-xs sm:text-sm text-amber-950 leading-relaxed">
             您正在使用 VIP 升级版专属功能：
             <strong class="text-amber-900 font-extrabold">「{{ featureName }}」</strong>。
-            请输入有效的 VIP 激活码完成解锁后立即使用。
+            请输入有效的 VIP 激活码完成解锁，或扫码添加网盘指导老师企业微信领取激活码。
           </div>
         </div>
 
-        <!-- FREE STATE: Activation Code Form -->
+        <!-- FREE STATE: Activation Code Form + Teacher WeCom QR Card -->
         <div
           v-if="!isVip"
-          class="rounded-2xl border-2 border-[#1769F5]/25 bg-[#F8FAFF] p-5 space-y-3.5"
+          class="rounded-2xl border-2 border-[#1769F5]/25 bg-[#F8FAFF] p-5 space-y-4"
         >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <label for="vip-activation-input" class="text-sm font-extrabold text-[#1F2437] flex items-center gap-2">
-              <KeyRound class="w-4 h-4 text-[#1769F5]" />
-              输入 VIP 激活码
-            </label>
-            <a
-              href="https://panlama.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="text-xs font-extrabold text-[#1769F5] hover:text-[#1254CC] inline-flex items-center gap-1"
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label for="vip-activation-input" class="text-sm font-extrabold text-[#1F2437] flex items-center gap-2">
+                <KeyRound class="w-4 h-4 text-[#1769F5]" />
+                输入 VIP 激活码
+              </label>
+              <button
+                type="button"
+                class="text-xs font-extrabold text-[#07C160] hover:text-[#06AE56] inline-flex items-center gap-1 transition"
+                @click="showQrLightbox = true"
+              >
+                <QrCode class="w-3.5 h-3.5" />
+                没有激活码？扫码添加网盘指导老师企业微信
+              </button>
+            </div>
+
+            <form class="flex flex-col sm:flex-row gap-2.5" @submit.prevent="handleActivate">
+              <input
+                id="vip-activation-input"
+                ref="inputRef"
+                v-model="codeInput"
+                data-testid="vip-code-input"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="请输入您的盘了嘛 VIP 激活码..."
+                class="flex-1 px-4 py-3 rounded-xl border-2 bg-white text-sm font-bold text-[#1F2437] focus:outline-none transition"
+                :class="
+                  errorMsg
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-[#CBD5E1] focus:border-[#1769F5]'
+                "
+                @input="errorMsg = ''"
+              />
+              <button
+                type="submit"
+                data-testid="vip-activate-btn"
+                :disabled="submitting"
+                class="px-6 py-3 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md shadow-[#1769F5]/25 transition shrink-0"
+              >
+                <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />
+                <Crown v-else class="w-4 h-4 text-amber-300" />
+                {{ submitting ? '正在验证...' : '立即验证并解锁 VIP' }}
+              </button>
+            </form>
+
+            <div
+              v-if="errorMsg"
+              data-testid="vip-error-msg"
+              class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-bold text-rose-700 flex items-center gap-2"
             >
-              前往盘了嘛官网 panlama.com 获取激活码
-              <ExternalLink class="w-3.5 h-3.5" />
-            </a>
+              <AlertCircle class="w-4 h-4 shrink-0 text-rose-600" />
+              <span>{{ errorMsg }}</span>
+            </div>
           </div>
 
-          <form class="flex flex-col sm:flex-row gap-2.5" @submit.prevent="handleActivate">
-            <input
-              id="vip-activation-input"
-              ref="inputRef"
-              v-model="codeInput"
-              data-testid="vip-code-input"
-              type="text"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="请输入您的盘了嘛 VIP 激活码..."
-              class="flex-1 px-4 py-3 rounded-xl border-2 bg-white text-sm font-bold text-[#1F2437] focus:outline-none transition"
-              :class="
-                errorMsg
-                  ? 'border-rose-400 focus:border-rose-500'
-                  : 'border-[#CBD5E1] focus:border-[#1769F5]'
-              "
-              @input="errorMsg = ''"
-            />
-            <button
-              type="submit"
-              data-testid="vip-activate-btn"
-              :disabled="submitting"
-              class="px-6 py-3 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md shadow-[#1769F5]/25 transition shrink-0"
-            >
-              <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />
-              <Crown v-else class="w-4 h-4 text-amber-300" />
-              {{ submitting ? '正在验证...' : '立即验证并解锁 VIP' }}
-            </button>
-          </form>
-
+          <!-- Compact Refined Teacher WeCom QR Card -->
           <div
-            v-if="errorMsg"
-            data-testid="vip-error-msg"
-            class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-bold text-rose-700 flex items-center gap-2"
+            data-testid="teacher-wecom-qr-card"
+            class="rounded-2xl bg-white border border-emerald-200/90 p-3.5 sm:p-4 flex flex-col sm:flex-row items-center gap-4 shadow-xs"
           >
-            <AlertCircle class="w-4 h-4 shrink-0 text-rose-600" />
-            <span>{{ errorMsg }}</span>
+            <button
+              type="button"
+              data-testid="teacher-wecom-qr-zoom-btn"
+              class="group flex flex-col items-center gap-1.5 rounded-2xl bg-white border-2 border-emerald-200 p-2 shrink-0 shadow-xs hover:border-emerald-400 transition cursor-zoom-in"
+              title="点击放大企业微信二维码"
+              @click="showQrLightbox = true"
+            >
+              <img
+                :src="TEACHER_QR_SRC"
+                data-testid="teacher-wecom-qr-img"
+                alt="网盘指导老师企业微信二维码"
+                class="w-24 h-24 object-contain rounded-lg"
+              />
+              <span class="w-full rounded-lg bg-emerald-50 group-hover:bg-emerald-100 text-emerald-800 text-[10px] font-extrabold py-0.5 flex items-center justify-center gap-0.5 transition">
+                <ZoomIn class="w-3 h-3" />
+                点击放大扫码
+              </span>
+            </button>
+
+            <div class="flex-1 min-w-0 space-y-1.5 text-center sm:text-left">
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">
+                <MessageCircle class="w-3.5 h-3.5 text-[#07C160]" />
+                添加网盘指导老师企业微信 · 获取 VIP 激活码
+              </div>
+              <p class="text-xs sm:text-[13px] font-bold text-[#1F2437] leading-relaxed">
+                微信扫码添加网盘指导老师企业微信，备注<span class="text-[#1769F5] font-extrabold">「盘了嘛VIP」</span>领取激活码。
+              </p>
+              <p class="text-[11px] text-slate-500 leading-relaxed">
+                添加后支持免费咨询 / 付费开通 VIP 激活码，并同步获取网盘拉新起号资料与软件使用答疑；点击左侧二维码可放大扫码。
+              </p>
+            </div>
           </div>
 
           <p class="text-[11px] text-slate-500 leading-relaxed">
@@ -258,15 +305,14 @@ async function handleDeactivate() {
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-amber-200/70">
-            <a
-              href="https://panlama.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="text-xs font-extrabold text-[#1769F5] hover:underline inline-flex items-center gap-1"
+            <button
+              type="button"
+              class="text-xs font-extrabold text-[#07C160] hover:underline inline-flex items-center gap-1"
+              @click="showQrLightbox = true"
             >
-              访问盘了嘛官网 panlama.com
-              <ExternalLink class="w-3.5 h-3.5" />
-            </a>
+              <QrCode class="w-3.5 h-3.5" />
+              查看网盘指导老师企业微信（专属答疑 / 售后）
+            </button>
             <button
               type="button"
               data-testid="vip-deactivate-btn"
@@ -327,16 +373,56 @@ async function handleDeactivate() {
               绑定第 1 个真实网盘账号、一键转链（含清理广告与基础去水印）、我的网盘管理、双源全网盘搜、链接测活与三端极速发帖全部免费开放。
             </div>
           </div>
-          <a
-            href="https://panlama.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="px-4 py-2 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0"
+          <button
+            type="button"
+            class="px-4 py-2 rounded-xl bg-[#07C160] hover:bg-[#06AE56] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+            @click="showQrLightbox = true"
           >
-            前往盘了嘛官网
-            <ExternalLink class="w-3.5 h-3.5" />
-          </a>
+            <QrCode class="w-3.5 h-3.5" />
+            扫码添加指导老师
+          </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Click-to-Zoom WeCom QR Lightbox -->
+    <div
+      v-if="showQrLightbox"
+      data-testid="teacher-wecom-qr-lightbox"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+      @click.self="showQrLightbox = false"
+    >
+      <div class="bg-white rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl border border-[#E2DAC9] relative">
+        <button
+          type="button"
+          data-testid="close-qr-lightbox-btn"
+          class="absolute top-3.5 right-3.5 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+          aria-label="关闭大图预览"
+          @click="showQrLightbox = false"
+        >
+          <X class="w-4 h-4" />
+        </button>
+
+        <div class="space-y-1 pt-1">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">
+            <MessageCircle class="w-3.5 h-3.5 text-[#07C160]" />
+            网盘指导老师企业微信
+          </div>
+          <h3 class="text-base font-extrabold text-[#1F2437]">微信扫一扫 · 获取 VIP 激活码</h3>
+        </div>
+
+        <div class="mx-auto w-64 h-64 rounded-2xl bg-white border-2 border-emerald-200 p-3 shadow-inner flex items-center justify-center">
+          <img
+            :src="TEACHER_QR_SRC"
+            data-testid="teacher-wecom-qr-lightbox-img"
+            alt="网盘指导老师企业微信二维码大图"
+            class="w-full h-full object-contain"
+          />
+        </div>
+
+        <p class="text-xs text-slate-600 leading-relaxed">
+          打开手机微信扫一扫，添加网盘指导老师企业微信，备注<strong class="text-[#1769F5]">「盘了嘛VIP」</strong>即可领取激活码。
+        </p>
       </div>
     </div>
   </div>

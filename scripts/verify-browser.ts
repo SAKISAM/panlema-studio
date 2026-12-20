@@ -157,14 +157,35 @@ async function main() {
     await page.waitForSelector('[data-testid="text-convert-view"]');
     await page.click('[data-testid="text-convert-demo-btn"]');
 
-    // 3a. Free-tier VIP Gate Verification: click VIP action -> Activation Modal pops up!
+    // 3a. Free-tier VIP Gate Verification: click VIP action -> Activation Modal pops up with real Teacher WeCom QR!
     await page.click('[data-testid="run-text-convert-btn"]');
     await page.waitForSelector('[data-testid="rights-modal"]');
     await page.waitForSelector('[data-testid="vip-blocked-feature-banner"]');
     const blockedBanner = (await page.textContent('[data-testid="vip-blocked-feature-banner"]')) || '';
     assert.ok(blockedBanner.includes('文本原位转链'), `Expected feature name in VIP modal, got: ${blockedBanner}`);
+
+    // Verify local Teacher WeCom QR image really loaded (naturalWidth > 0) and old website CTA is gone
+    await page.waitForSelector('[data-testid="teacher-wecom-qr-img"]');
+    await page.waitForFunction(() => {
+      const img = document.querySelector('[data-testid="teacher-wecom-qr-img"]') as HTMLImageElement | null;
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    }, { timeout: 10000 });
+    const modalText = (await page.textContent('[data-testid="rights-modal"]')) || '';
+    assert.ok(modalText.includes('网盘指导老师企业微信'), 'VIP modal must show teacher WeCom QR guidance');
+    assert.equal(modalText.includes('前往盘了嘛官网'), false, 'VIP modal must not contain old panlama.com activation code CTA');
+
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '38-vip-gate-blocked-modal.png') });
-    console.log('  📸 38-vip-gate-blocked-modal.png — 免费态点击 VIP 功能弹出真实激活码拦截弹窗');
+    console.log('  📸 38-vip-gate-blocked-modal.png — 免费态点击 VIP 功能弹出真实激活码拦截弹窗（含指导老师企业微信二维码）');
+
+    // Verify click-to-zoom lightbox for Teacher WeCom QR works and loads cleanly
+    await page.click('[data-testid="teacher-wecom-qr-zoom-btn"]');
+    await page.waitForSelector('[data-testid="teacher-wecom-qr-lightbox"]');
+    await page.waitForFunction(() => {
+      const img = document.querySelector('[data-testid="teacher-wecom-qr-lightbox-img"]') as HTMLImageElement | null;
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    }, { timeout: 10000 });
+    await page.click('[data-testid="close-qr-lightbox-btn"]');
+    await page.waitForSelector('[data-testid="teacher-wecom-qr-lightbox"]', { state: 'detached' });
 
     // 3b. Enter wrong activation code -> red error shown, MUST NOT unlock
     allowExpectedLicense400 = true;
@@ -172,7 +193,10 @@ async function main() {
     await page.click('[data-testid="vip-activate-btn"]');
     await page.waitForSelector('[data-testid="vip-error-msg"]');
     const wrongErrText = (await page.textContent('[data-testid="vip-error-msg"]')) || '';
-    assert.ok(wrongErrText.includes('激活码无效'), `Expected invalid code error, got: ${wrongErrText}`);
+    assert.ok(
+      wrongErrText.includes('激活码无效') && wrongErrText.includes('网盘指导老师企业微信'),
+      `Expected invalid code error referencing teacher WeCom, got: ${wrongErrText}`
+    );
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '39-vip-wrong-code-error.png') });
     console.log('  📸 39-vip-wrong-code-error.png — 输入错误激活码红色报错拦截不解锁');
     allowExpectedLicense400 = false;
