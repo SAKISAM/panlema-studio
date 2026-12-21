@@ -202,7 +202,7 @@ onMounted(() => {
         :class="platformFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-white border border-[#EAE6DF] text-slate-600'"
         @click="platformFilter = 'all'; loadAccounts()"
       >
-        全部 6 大平台
+        全部直连渠道
       </button>
       <button
         v-for="p in PUSH_PLATFORM_LIST"
@@ -315,7 +315,7 @@ onMounted(() => {
     <div v-if="showAddModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="showAddModal = false">
       <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
         <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div class="font-extrabold text-base">绑定新分发平台账号（6 大平台全支持）</div>
+          <div class="font-extrabold text-base">绑定新分发平台账号</div>
           <button type="button" class="p-1.5 rounded-full bg-white/15" @click="showAddModal = false"><X class="w-5 h-5" /></button>
         </div>
         <div class="p-6 space-y-4 max-h-[82vh] overflow-y-auto">

@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  CONTENT_PLATFORM_GROUPS,
+  CONTENT_PLATFORMS,
+  EDITOR_TYPE_LABELS,
+  POPULAR_CONTENT_PLATFORM_IDS,
+  getAllPlatformMatchPatterns,
+} from '../shared/syncPlatforms.js';
 
 const ROOT = process.cwd();
 const EXT_SRC = path.resolve(ROOT, 'extension');
@@ -11,6 +18,7 @@ const ZIP_PATH = path.resolve(ARTIFACTS_DIR, 'panlema-assistant-extension.zip');
 
 const COPY_ITEMS = [
   'manifest.json',
+  'platforms-data.js',
   'background.js',
   'sidepanel.html',
   'sidepanel.css',
@@ -18,6 +26,43 @@ const COPY_ITEMS = [
   'content-scripts',
   'icons',
 ];
+
+function generatePlatformsDataJs(): string {
+  assert.equal(CONTENT_PLATFORMS.length, 22, `Expected 22 content platforms, got ${CONTENT_PLATFORMS.length}`);
+  assert.equal(CONTENT_PLATFORM_GROUPS.length, 4, `Expected 4 content platform groups, got ${CONTENT_PLATFORM_GROUPS.length}`);
+
+  const payload = {
+    groups: CONTENT_PLATFORM_GROUPS,
+    platforms: CONTENT_PLATFORMS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      shortName: p.shortName,
+      group: p.group,
+      icon: p.icon,
+      brandColor: p.brandColor,
+      editorUrl: p.editorUrl,
+      loginUrl: p.loginUrl,
+      matchPatterns: p.matchPatterns,
+      cookieDomains: p.cookieDomains,
+      authCookieNames: p.authCookieNames,
+      editorType: p.editorType,
+      popular: p.popular,
+      fallbackHint: p.fallbackHint,
+      selectors: p.selectors,
+    })),
+    popularIds: POPULAR_CONTENT_PLATFORM_IDS,
+    editorTypeLabels: EDITOR_TYPE_LABELS,
+  };
+
+  return [
+    '// Auto-generated from shared/syncPlatforms.ts — Single Source of Truth (22 platforms)',
+    '// Do not edit manually; run `npm run build:extension` to regenerate.',
+    '(function (root) {',
+    `  root.PANLEMA_SYNC_DATA = ${JSON.stringify(payload, null, 2)};`,
+    "})(typeof globalThis !== 'undefined' ? globalThis : self);",
+    '',
+  ].join('\n');
+}
 
 function copyRecursive(src: string, dest: string) {
   const stat = fs.statSync(src);
@@ -42,9 +87,21 @@ function validateManifest(distDir: string) {
   assert.ok(manifest.side_panel?.default_path, 'manifest must define side_panel.default_path');
   assert.ok(manifest.background?.service_worker, 'manifest must define background.service_worker');
 
+  // Verify all 22 platforms' matchPatterns are covered in both host_permissions and content_scripts.matches
+  const hostPerms = new Set<string>(manifest.host_permissions || []);
+  const csMatches = new Set<string>(
+    (manifest.content_scripts || []).flatMap((cs: any) => cs.matches || [])
+  );
+
+  for (const pattern of getAllPlatformMatchPatterns()) {
+    assert.ok(hostPerms.has(pattern), `manifest.host_permissions missing platform pattern: ${pattern}`);
+    assert.ok(csMatches.has(pattern), `manifest.content_scripts.matches missing platform pattern: ${pattern}`);
+  }
+
   const requiredFiles = [
     manifest.side_panel.default_path,
     manifest.background.service_worker,
+    'platforms-data.js',
     ...Object.values(manifest.icons || {}),
     ...(manifest.content_scripts || []).flatMap((cs: any) => cs.js || []),
   ] as string[];
@@ -60,7 +117,11 @@ function validateManifest(distDir: string) {
 }
 
 function main() {
-  console.log('\n📦 开始构建 盘了嘛助手 (Panlema Assistant) Chrome / Edge (MV3) 开源浏览器插件...\n');
+  console.log('\n📦 开始构建 盘了嘛助手 (Panlema Assistant) Chrome / Edge (MV3) 开源浏览器插件（22 平台版）...\n');
+
+  // 0. Sync Single Source of Truth -> extension/platforms-data.js
+  const generatedJs = generatePlatformsDataJs();
+  fs.writeFileSync(path.join(EXT_SRC, 'platforms-data.js'), generatedJs, 'utf-8');
 
   // 1. Clean and copy into extension/dist
   fs.rmSync(EXT_DIST, { recursive: true, force: true });
@@ -72,7 +133,7 @@ function main() {
     copyRecursive(src, path.join(EXT_DIST, item));
   }
 
-  // 2. Validate MV3 manifest and all assets
+  // 2. Validate MV3 manifest, 22-platform domain coverage, and all assets
   const manifest = validateManifest(EXT_DIST);
 
   // 3. Package artifacts/panlema-assistant-extension.zip
@@ -104,6 +165,7 @@ function main() {
     execFileSync('unzip', ['-t', ZIP_PATH], { stdio: 'pipe' });
   }
 
+  console.log(`✅ 单一数据源同步完成: shared/syncPlatforms.ts -> extension/platforms-data.js (${CONTENT_PLATFORMS.length} 个平台 / ${CONTENT_PLATFORM_GROUPS.length} 大分组)`);
   console.log(`✅ 插件构建目录: ${EXT_DIST}`);
   console.log(`✅ 插件离线压缩包: ${ZIP_PATH} (${(zipStat.size / 1024).toFixed(1)} KB)`);
   console.log(`✅ Manifest 校验通过: ${manifest.name} v${manifest.version} (MV${manifest.manifest_version})\n`);

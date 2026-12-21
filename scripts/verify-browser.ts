@@ -327,10 +327,21 @@ async function main() {
     const autoFilledUrl = await page.inputValue('[data-testid="push-post-url-input"]');
     assert.ok(autoFilledUrl.startsWith('https://'), `Expected auto-filled shareUrl in /push/posts, got: ${autoFilledUrl}`);
     await page.waitForSelector('[data-testid="desktop-platform-list"]');
+    const desktopGroupCount = await page.locator('[data-testid^="desktop-platform-group-"]').count();
+    assert.equal(desktopGroupCount, 4, `Expected 4 platform groups in /push/posts, got ${desktopGroupCount}`);
+    const desktopPlatformCount = await page.locator('[data-testid^="platform-card-"]').count();
+    assert.equal(desktopPlatformCount, 22, `Expected 22 platform cards in /push/posts, got ${desktopPlatformCount}`);
+    // Verify search filter works cleanly and resets to 22
+    await page.fill('[data-testid="desktop-platform-search"]', '掘金');
+    await page.waitForTimeout(150);
+    const filteredDesktopCount = await page.locator('[data-testid^="platform-card-"]').count();
+    assert.equal(filteredDesktopCount, 1, `Expected 1 platform matching 掘金, got ${filteredDesktopCount}`);
+    await page.fill('[data-testid="desktop-platform-search"]', '');
+    await page.waitForTimeout(150);
     await page.click('[data-testid="copy-all-post-btn"]');
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '25-push-posts.png'), fullPage: true });
-    console.log('  📸 25-push-posts.png — 板块10 电脑端浏览器插件一键同步发帖（6大主流平台）');
+    console.log('  📸 25-push-posts.png — 板块10 电脑端浏览器插件一键同步发帖（22 个主流内容平台 · 4 大分类）');
 
     // 29. Push Materials & Merge Groups (/push/materials)
     await page.click('[data-testid="nav-push_materials"]');
@@ -372,6 +383,9 @@ async function main() {
     await page.waitForSelector('[data-testid="client-download-view"]');
     await page.waitForSelector('[data-testid="desktop-installer-card"]');
     await page.waitForSelector('[data-testid="download-extension-zip-btn"]');
+    await page.waitForSelector('[data-testid="client-extension-platforms"]');
+    const clientExtText = (await page.textContent('[data-testid="client-extension-platforms"]')) || '';
+    assert.ok(clientExtText.includes('22 个主流内容平台') && clientExtText.includes('掘金') && clientExtText.includes('头条号'), 'Client download view must showcase all 22 platforms');
     await page.waitForFunction(() => {
       const img = document.querySelector('[data-testid="mobile-pwa-qr-img"]') as HTMLImageElement | null;
       return Boolean(img && img.complete && img.naturalWidth >= 150 && img.src.startsWith('data:image/png;base64,'));
@@ -441,17 +455,28 @@ async function main() {
     });
     await extPage.goto(`file://${extHtmlPath}`, { waitUntil: 'load' });
     await extPage.waitForSelector('[data-testid="extension-sidepanel"]');
-    // Exercise tabs to verify zero JS errors across all 4 tabs
+    // Exercise tabs to verify zero JS errors across all 4 tabs and full 22-platform grouped UI
     await extPage.click('[data-testid="ext-tab-sync"]');
     await extPage.waitForSelector('[data-testid="ext-platform-grid"]');
+    const extGroupCount = await extPage.locator('[data-testid^="ext-group-"]').count();
+    assert.equal(extGroupCount, 4, `Expected 4 platform groups in extension sync tab, got ${extGroupCount}`);
     const platformCount = await extPage.locator('[data-testid="ext-platform-grid"] .sp-platform-item').count();
-    assert.equal(platformCount, 6, `Expected 6 creative platforms in extension sync tab, got ${platformCount}`);
+    assert.equal(platformCount, 22, `Expected 22 creative platforms in extension sync tab, got ${platformCount}`);
+    // Exercise search, select all, group toggle, and reset to popular
+    await extPage.fill('[data-testid="ext-platform-search"]', 'CSDN');
+    await extPage.waitForTimeout(120);
+    assert.equal(await extPage.locator('[data-testid="ext-platform-grid"] .sp-platform-item').count(), 1);
+    await extPage.fill('[data-testid="ext-platform-search"]', '');
+    await extPage.waitForTimeout(120);
+    await extPage.click('[data-testid="ext-select-all"]');
+    await extPage.click('[data-testid="ext-toggle-group-tech"]');
+    await extPage.click('[data-testid="ext-select-popular"]');
     await extPage.click('[data-testid="ext-tab-sniff"]');
     await extPage.click('[data-testid="ext-tab-settings"]');
     await extPage.click('[data-testid="ext-tab-sync"]');
     await extPage.waitForTimeout(250);
     await extPage.screenshot({ path: path.join(SCREENSHOT_DIR, '37-extension-sidepanel.png'), fullPage: true });
-    console.log('  📸 37-extension-sidepanel.png — Chrome / Edge MV3 插件侧边栏（6 大主流创作平台文章同步助手）');
+    console.log('  📸 37-extension-sidepanel.png — Chrome / Edge MV3 插件侧边栏（22 个主流内容平台 · 4 大分类）');
 
     await browser.close();
 

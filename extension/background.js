@@ -1,65 +1,21 @@
 // 盘了嘛助手 (Panlema Assistant) MV3 Background Service Worker
-// Coordinates SidePanel opening, browser cookie sync (zero cookie leak),
-// 6-platform login status detection, page link sniffing, and multi-platform sync.
+// Coordinates SidePanel opening, browser drive account sync (zero credential leak),
+// 22-platform login status detection, webpage cloud link sniffing, and multi-platform sync.
+
+import './platforms-data.js';
 
 const DEFAULT_BACKEND_URL = 'http://127.0.0.1:3005';
 
-const PLATFORMS = [
-  {
-    id: 'mp',
-    name: '微信公众号',
-    icon: '💚',
-    cookieDomains: ['https://mp.weixin.qq.com'],
-    authCookieNames: ['slave_sid', 'data_ticket', 'bizuin'],
-    loginUrl: 'https://mp.weixin.qq.com/',
-    editorUrl: 'https://mp.weixin.qq.com/',
-  },
-  {
-    id: 'zhihu',
-    name: '知乎专栏',
-    icon: '💙',
-    cookieDomains: ['https://www.zhihu.com', 'https://zhuanlan.zhihu.com'],
-    authCookieNames: ['z_c0'],
-    loginUrl: 'https://www.zhihu.com/signin',
-    editorUrl: 'https://zhuanlan.zhihu.com/write',
-  },
-  {
-    id: 'weibo',
-    name: '新浪微博',
-    icon: '🔥',
-    cookieDomains: ['https://weibo.com', 'https://www.weibo.com'],
-    authCookieNames: ['SUB', 'SUBP'],
-    loginUrl: 'https://weibo.com/newlogin',
-    editorUrl: 'https://weibo.com/',
-  },
-  {
-    id: 'baiduTieba',
-    name: '百度贴吧',
-    icon: '🏷️',
-    cookieDomains: ['https://tieba.baidu.com', 'https://www.baidu.com'],
-    authCookieNames: ['BDUSS', 'BDUSS_BFESS'],
-    loginUrl: 'https://tieba.baidu.com/',
-    editorUrl: 'https://tieba.baidu.com/',
-  },
-  {
-    id: 'bilibili',
-    name: 'B站专栏',
-    icon: '📺',
-    cookieDomains: ['https://www.bilibili.com', 'https://member.bilibili.com'],
-    authCookieNames: ['SESSDATA', 'DedeUserID'],
-    loginUrl: 'https://passport.bilibili.com/login',
-    editorUrl: 'https://member.bilibili.com/platform/upload/text/edit',
-  },
-  {
-    id: 'xiaohongshu',
-    name: '小红书创作',
-    icon: '📕',
-    cookieDomains: ['https://creator.xiaohongshu.com', 'https://www.xiaohongshu.com'],
-    authCookieNames: ['web_session', 'galaxy_creator_session_id', 'a1'],
-    loginUrl: 'https://creator.xiaohongshu.com/login',
-    editorUrl: 'https://creator.xiaohongshu.com/publish/publish',
-  },
-];
+function getSyncData() {
+  return (
+    globalThis.PANLEMA_SYNC_DATA || {
+      groups: [],
+      platforms: [],
+      popularIds: [],
+      editorTypeLabels: { 'rich-text': '富文本', markdown: 'Markdown', 'short-post': '图文动态' },
+    }
+  );
+}
 
 async function initSidePanelBehavior() {
   try {
@@ -116,7 +72,7 @@ async function collectCookiesForDomains(domains) {
 
 async function handleSyncDriveCookie(provider) {
   if (provider !== 'quark' && provider !== 'baidu') {
-    return { ok: false, message: '仅支持同步夸克网盘或百度网盘登录态' };
+    return { ok: false, message: '仅支持一键关联夸克网盘或百度网盘账号' };
   }
 
   const domains =
@@ -135,7 +91,7 @@ async function handleSyncDriveCookie(provider) {
       ok: false,
       needLogin: true,
       loginUrl: loginPage,
-      message: `未检测到浏览器中的${provider === 'quark' ? '夸克' : '百度'}登录态，请先在网页端登录后再点击复用`,
+      message: `请先在浏览器中登录${provider === 'quark' ? '夸克' : '百度'}网盘网页版，再点击一键关联`,
     };
   }
 
@@ -153,44 +109,50 @@ async function handleSyncDriveCookie(provider) {
         message: data?.error || data?.message || '同步到盘了嘛工作台后端失败，请检查服务是否启动',
       };
     }
-    // Never pass raw cookie back to sidepanel
+    // Never pass raw credentials back to sidepanel
     return {
       ok: Boolean(data.ok),
       verified: Boolean(data.verified),
       action: data.action,
       account: data.account || null,
-      message: data.message || '同步完成',
+      message: data.message || '关联完成',
     };
   } catch {
     return {
       ok: false,
-      message: `无法连接后端服务 (${backendUrl})，请确认盘了嘛工作台已启动`,
+      message: `无法连接工作台服务 (${backendUrl})，请确认盘了嘛工作台已启动`,
     };
   }
 }
 
 async function handleCheckPlatformLogins() {
+  const { platforms } = getSyncData();
   const results = [];
 
-  for (const p of PLATFORMS) {
-    const domains = p.cookieDomains;
-    const editorUrl = p.editorUrl;
-    const loginUrl = p.loginUrl;
-
+  for (const p of platforms) {
+    const domains = Array.isArray(p.cookieDomains) ? p.cookieDomains : [];
+    const authNames = Array.isArray(p.authCookieNames) ? p.authCookieNames : [];
     let loggedIn = false;
-    if (domains.length > 0) {
+
+    if (domains.length > 0 && authNames.length > 0) {
       const map = await collectCookiesForDomains(domains);
-      loggedIn = p.authCookieNames.some((name) => map.has(name));
+      loggedIn = authNames.some((name) => map.has(name));
     }
 
     results.push({
       id: p.id,
       name: p.name,
+      shortName: p.shortName,
+      group: p.group,
       icon: p.icon,
+      brandColor: p.brandColor,
+      editorType: p.editorType,
+      popular: Boolean(p.popular),
       loggedIn,
-      loginUrl,
-      editorUrl,
-      statusText: loggedIn ? '已登录 · 可同步' : '未登录 · 点去登录',
+      loginUrl: p.loginUrl,
+      editorUrl: p.editorUrl,
+      fallbackHint: p.fallbackHint,
+      statusText: loggedIn ? '已登录' : '去登录',
     });
   }
 
@@ -207,7 +169,7 @@ async function ensureContentScript(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ['content-scripts/platform-sync.js'],
+      files: ['platforms-data.js', 'content-scripts/platform-sync.js'],
     });
     return true;
   } catch {
@@ -262,7 +224,7 @@ async function handleSniffActiveTab() {
   }
 }
 
-function waitForTabComplete(tabId, timeoutMs = 15000) {
+function waitForTabComplete(tabId, timeoutMs = 18000) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = () => {
@@ -283,6 +245,7 @@ function waitForTabComplete(tabId, timeoutMs = 15000) {
 }
 
 async function handleSyncToPlatforms(payload) {
+  const { platforms } = getSyncData();
   const selectedIds = Array.isArray(payload?.platforms) ? payload.platforms : [];
   if (selectedIds.length === 0) {
     return { ok: false, message: '请先勾选至少 1 个目标创作平台' };
@@ -291,7 +254,7 @@ async function handleSyncToPlatforms(payload) {
   const opened = [];
   for (let i = 0; i < selectedIds.length; i++) {
     const pid = selectedIds[i];
-    const meta = PLATFORMS.find((p) => p.id === pid);
+    const meta = platforms.find((p) => p.id === pid);
     if (!meta) continue;
 
     const targetUrl = meta.editorUrl;
@@ -300,10 +263,10 @@ async function handleSyncToPlatforms(payload) {
       const tab = await chrome.tabs.create({ url: targetUrl, active: i === 0 });
       if (tab && tab.id) {
         const tabId = tab.id;
-        // Asynchronously wait for load and inject auto-fill without blocking opening remaining tabs
+        // Asynchronously wait for page load and inject editor fill without blocking remaining tabs
         void (async () => {
-          await waitForTabComplete(tabId, 16000);
-          await new Promise((r) => setTimeout(r, 900));
+          await waitForTabComplete(tabId, 18000);
+          await new Promise((r) => setTimeout(r, 1000));
           const injected = await ensureContentScript(tabId);
           if (injected) {
             try {
@@ -312,6 +275,9 @@ async function handleSyncToPlatforms(payload) {
                 payload: {
                   platformId: pid,
                   platformName: meta.name,
+                  editorType: meta.editorType,
+                  fallbackHint: meta.fallbackHint,
+                  selectors: meta.selectors,
                   title: payload.title || '',
                   content: payload.content || '',
                   shareUrl: payload.shareUrl || '',
@@ -333,7 +299,7 @@ async function handleSyncToPlatforms(payload) {
   return {
     ok: opened.length > 0,
     opened,
-    message: `已打开 ${opened.length} 个平台发帖页，页面加载后将自动填充标题/正文并弹出快捷粘贴条！`,
+    message: `已打开 ${opened.length} 个平台创作页，页面加载后将自动填入标题正文并备好一键粘贴条！`,
   };
 }
 

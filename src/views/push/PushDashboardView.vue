@@ -111,14 +111,14 @@ onMounted(() => {
     <PageGuideBanner
       page-key="push_dashboard"
       purpose="多平台分发总控仪表盘：一眼看清今日/累计发帖数、发布成功率、自动排发任务、过期账号告警、近 7/14 天趋势与最近发帖活动！"
-      :steps="['先看红色「过期账号告警」并前往平台账号一键测活或论坛批量签到', '点击右上角「去一键发帖」立即把网盘纯净链接分发到 6 大平台', '切换近 7 天 / 14 天趋势图掌握各渠道发帖产出节奏']"
+      :steps="['先看红色「过期账号告警」并前往平台账号一键测活', '点击右上角「去一键发帖」立即把网盘纯净链接同步到 22 个主流内容平台', '切换近 7 天 / 14 天趋势图掌握各渠道发帖产出节奏']"
     />
 
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
       <div>
         <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold mb-1.5">
           <TrendingUp class="w-3.5 h-3.5" />
-          盘了嘛多平台分发引擎 · 6 大渠道自动推发大盘
+          盘了嘛多平台分发引擎 · 22 个主流内容平台与直连渠道大盘
         </div>
         <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">分发仪表盘</h1>
         <p class="text-sm text-slate-500 mt-1">实时汇总 QQ 频道、微信公众号、微博、百度贴吧与 QQ 群的分发产出与健康度。</p>
@@ -200,7 +200,7 @@ onMounted(() => {
             <CheckCircle2 class="w-4 h-4 text-emerald-600" />
           </div>
           <div class="mt-2 text-3xl font-extrabold text-emerald-700">{{ data.successRate }}%</div>
-          <div class="mt-2 text-[11px] font-semibold text-emerald-700/80">覆盖全部 6 大平台渠道</div>
+          <div class="mt-2 text-[11px] font-semibold text-emerald-700/80">覆盖全部多平台分发渠道</div>
         </div>
 
         <div class="studio-card p-5 cursor-pointer hover:border-indigo-300 transition" @click="emit('navigate', 'push_tasks')">
@@ -293,7 +293,7 @@ onMounted(() => {
 
         <!-- 6-Platform Breakdown + Quick Entries -->
         <section class="lg:col-span-4 studio-card p-5 space-y-4">
-          <h2 class="font-extrabold text-base text-slate-900">6 大平台分发占比</h2>
+          <h2 class="font-extrabold text-base text-slate-900">各平台分发占比</h2>
           <div class="space-y-2.5">
             <div v-for="ps in data.platformStats" :key="ps.platform" class="space-y-1">
               <div class="flex items-center justify-between text-xs font-bold">

@@ -468,7 +468,7 @@ async function handleCreateSandbox() {
                 {{ qrProviderConfig.steps }}
               </div>
               <p class="text-xs text-slate-600">
-                全程不用按 F12、不用找 Cookie，手机点一下「确认登录」，这里立刻自动绑好并显示真实网盘空间！
+                全程零配置、不用手动抓包复制任何信息，手机点一下「确认登录」，这里立刻自动绑好并显示真实网盘空间！
               </p>
             </div>
           </div>

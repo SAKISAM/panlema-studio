@@ -3,6 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type { BrowserSyncResponse, ExtensionDownloadInfo } from '../../shared/types.js';
+import {
+  CONTENT_PLATFORM_GROUPS,
+  getExtensionSupportedPlatforms,
+} from '../../shared/syncPlatforms.js';
 import { countRealAccounts, db, genId } from '../db.js';
 import { isVipActivated, sendVipRequired } from '../services/license.js';
 import { DRIVE_NAMES } from '../utils/linkParser.js';
@@ -18,14 +22,7 @@ const wrap = (fn: AsyncHandler) => (req: Request, res: Response, next: NextFunct
   Promise.resolve(fn(req, res, next)).catch(next);
 };
 
-const EXTENSION_PLATFORMS = [
-  { id: 'mp', name: '微信公众号', editorUrl: 'https://mp.weixin.qq.com/' },
-  { id: 'zhihu', name: '知乎专栏', editorUrl: 'https://zhuanlan.zhihu.com/write' },
-  { id: 'weibo', name: '新浪微博', editorUrl: 'https://weibo.com/' },
-  { id: 'baiduTieba', name: '百度贴吧', editorUrl: 'https://tieba.baidu.com/' },
-  { id: 'bilibili', name: 'B站专栏', editorUrl: 'https://member.bilibili.com/platform/upload/text/edit' },
-  { id: 'xiaohongshu', name: '小红书创作平台', editorUrl: 'https://creator.xiaohongshu.com/publish/publish' },
-];
+const EXTENSION_PLATFORMS = getExtensionSupportedPlatforms();
 
 function formatFileSize(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -90,12 +87,12 @@ clientRoutesRouter.post(
     const alias = String(req.body?.alias || '').trim();
 
     if (providerRaw !== 'quark' && providerRaw !== 'baidu') {
-      throw new FriendlyError('浏览器登录态一键同步目前支持「夸克网盘 (quark)」和「百度网盘 (baidu)」', 400);
+      throw new FriendlyError('一键关联目前支持「夸克网盘 (quark)」和「百度网盘 (baidu)」', 400);
     }
 
     if (!cookie || !cookie.includes('=') || cookie.length < 10) {
       throw new FriendlyError(
-        `未检测到有效的${DRIVE_NAMES[providerRaw]}浏览器登录 Cookie，请先在当前浏览器登录${DRIVE_NAMES[providerRaw]}网页版再点同步`,
+        `未检测到有效的${DRIVE_NAMES[providerRaw]}已登录会话，请先在当前浏览器登录${DRIVE_NAMES[providerRaw]}网页版再点同步`,
         400
       );
     }
@@ -144,7 +141,7 @@ clientRoutesRouter.post(
           action: 'updated',
           provider,
           account: toDriveAccount(updated),
-          message: `已一键刷新「${updated.name}」的浏览器登录态并测活成功！`,
+          message: `已一键刷新「${updated.name}」的已登录账号并测活成功！`,
         };
         res.json(payload);
         return;
@@ -180,7 +177,7 @@ clientRoutesRouter.post(
         action: 'created',
         provider,
         account: toDriveAccount(created),
-        message: `已自动接入并测活「${created.name}」，免抄 Cookie 立即可以转链！`,
+        message: `已自动接入并测活「${created.name}」，立即可以开始转链！`,
       };
       res.status(201).json(payload);
       return;
@@ -196,7 +193,7 @@ clientRoutesRouter.post(
         action: 'skipped',
         provider,
         account: toDriveAccount(existingOnline),
-        message: `浏览器中的${DRIVE_NAMES[provider]}登录态已过期，已安全保留你原有的在线账号「${existingOnline.name}」，请先在网页端重新登录后再同步`,
+        message: `浏览器中的${DRIVE_NAMES[provider]}会话已过期，已安全保留你原有的在线账号「${existingOnline.name}」，请先在网页端重新登录后再同步`,
       };
       res.json(payload);
       return;
@@ -212,7 +209,7 @@ clientRoutesRouter.post(
         `UPDATE accounts
          SET cookie = ?, status = 'expired', status_message = ?, updated_at = ?
          WHERE id = ?`
-      ).run(cookie, verifyRes.message || '浏览器登录态已失效，请重新登录', now, existingExpired.id);
+      ).run(cookie, verifyRes.message || '网页会话已失效，请重新登录', now, existingExpired.id);
       const updated = getAccountRow(existingExpired.id)!;
       const payload: BrowserSyncResponse = {
         ok: false,
@@ -220,7 +217,7 @@ clientRoutesRouter.post(
         action: 'updated',
         provider,
         account: toDriveAccount(updated),
-        message: verifyRes.message || '浏览器登录态校验未通过，请重新登录网页版后再同步',
+        message: verifyRes.message || '账号校验未通过，请重新登录网页版后再同步',
       };
       res.json(payload);
       return;
@@ -242,7 +239,7 @@ clientRoutesRouter.post(
       fallbackName,
       provider,
       cookie,
-      verifyRes.message || '浏览器登录态已失效，请重新登录',
+      verifyRes.message || '网页会话已失效，请重新登录',
       `${DRIVE_NAMES[provider]}未登录`,
       now,
       now
@@ -254,13 +251,21 @@ clientRoutesRouter.post(
       action: 'created',
       provider,
       account: toDriveAccount(created),
-      message: verifyRes.message || '浏览器登录态校验未通过，请重新登录网页版后再同步',
+      message: verifyRes.message || '账号校验未通过，请重新登录网页版后再同步',
     };
     res.json(payload);
   })
 );
 
-// ── 2. Extension Package Info ────────────────────────────────────────────────
+// ── 2. Extension Package Info & 22 Content Platforms ─────────────────────────
+clientRoutesRouter.get('/push/content-platforms', (_req, res) => {
+  res.json({
+    total: EXTENSION_PLATFORMS.length,
+    groups: CONTENT_PLATFORM_GROUPS,
+    platforms: EXTENSION_PLATFORMS,
+  });
+});
+
 clientRoutesRouter.get('/downloads/extension-info', (_req, res) => {
   const { zipPath, distManifestPath, srcManifestPath } = getExtensionPaths();
   const manifestPath = fs.existsSync(distManifestPath) ? distManifestPath : srcManifestPath;

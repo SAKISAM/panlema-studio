@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import QRCode from 'qrcode';
 import type { ExtensionDownloadInfo, NavPageKey } from '@shared/types';
+import { CONTENT_PLATFORM_GROUPS, CONTENT_PLATFORMS } from '@shared/syncPlatforms';
 import { api } from '@/api/client';
 import { useToast } from '@/composables/useToast';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -253,22 +254,36 @@ onMounted(async () => {
             <div class="space-y-2">
               <div class="text-xs font-extrabold text-slate-500">盘了嘛助手自带 4 大核心超能力</div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <div class="rounded-xl bg-[#EEF4FF] border border-[#BFDBFE] p-2.5 font-bold text-[#1254CC]">🔗 1 键复用夸克/百度登录态（免 F12 抄 Cookie）</div>
-                <div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-2.5 font-bold text-indigo-900">🔍 任意网页一键嗅探网盘链接与提取码</div>
-                <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 font-bold text-emerald-900">🚀 6 大主流创作平台自动开页填表（0 风控）</div>
+                <div class="rounded-xl bg-[#EEF4FF] border border-[#BFDBFE] p-2.5 font-bold text-[#1254CC]">🔗 1 键关联夸克/百度账号（零配置上手）</div>
+                <div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-2.5 font-bold text-indigo-900">🔍 任意网页一键抓取网盘链接与提取码</div>
+                <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 font-bold text-emerald-900">🚀 22 个主流内容平台一键同步发布（覆盖 20+ 平台）</div>
                 <div class="rounded-xl bg-amber-50/70 border border-amber-200 p-2.5 font-bold text-amber-900">⚙️ 自由连本机桌面端或自建小主机后端</div>
               </div>
             </div>
 
-            <!-- 7 Supported Platforms Badges -->
-            <div v-if="extInfo?.supportedPlatforms" class="flex flex-wrap gap-1.5">
-              <span
-                v-for="p in extInfo.supportedPlatforms"
-                :key="p.id"
-                class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold"
-              >
-                {{ p.name }}
-              </span>
+            <!-- 22 Supported Platforms Grouped Matrix -->
+            <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-3.5 space-y-2.5" data-testid="client-extension-platforms">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-[#1F2437]">✅ 完整覆盖 {{ CONTENT_PLATFORMS.length }} 个主流内容平台（4 大分类）</span>
+                <span class="text-[11px] font-bold text-[#1769F5]">图文 / 社媒 / 知识 / 技术</span>
+              </div>
+              <div class="space-y-2">
+                <div v-for="group in CONTENT_PLATFORM_GROUPS" :key="group.id" class="space-y-1">
+                  <div class="text-[11px] font-bold text-slate-500">
+                    {{ group.icon }} {{ group.name }}（{{ CONTENT_PLATFORMS.filter((p) => p.group === group.id).length }}）
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    <span
+                      v-for="p in CONTENT_PLATFORMS.filter((item) => item.group === group.id)"
+                      :key="p.id"
+                      class="px-2 py-0.5 rounded-lg bg-white border border-[#E2DAC9] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <span>{{ p.icon }}</span>
+                      <span>{{ p.shortName }}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <!-- 3-Step Visual Install Guide -->

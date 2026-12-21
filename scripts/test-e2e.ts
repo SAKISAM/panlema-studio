@@ -8,6 +8,11 @@ import * as baiduAdapter from '../server/adapters/baidu.js';
 import { parseLinksFromText } from '../server/utils/linkParser.js';
 import { cleanFileName, detectAdFile } from '../server/utils/adCleaner.js';
 import { DEFAULT_AD_KEYWORDS, DEFAULT_AD_EXTENSIONS, DEFAULT_RENAME_RULES } from '../server/db.js';
+import {
+  CONTENT_PLATFORM_GROUPS,
+  CONTENT_PLATFORMS,
+  getAllPlatformMatchPatterns,
+} from '../shared/syncPlatforms.js';
 
 const TEST_PORT = 3405;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
@@ -1298,16 +1303,71 @@ async function runTests() {
     }
   });
 
-  await test('浏览器插件分发接口：/api/downloads/extension-info 与 zip 离线包下载解压校验', async () => {
+  await test('浏览器插件分发接口：/api/downloads/extension-info、/api/push/content-platforms 与 22 平台 zip 离线包全量校验', async () => {
+    const EXPECTED_22_IDS = [
+      'wechat',
+      'zhihu',
+      'toutiao',
+      'baijiahao',
+      'sohu',
+      'netease',
+      'penguin',
+      'xiaohongshu',
+      'weibo',
+      'bilibili',
+      'tieba',
+      'dayu',
+      'jianshu',
+      'douban',
+      'xueqiu',
+      'yidian',
+      'csdn',
+      'juejin',
+      'cnblogs',
+      'oschina',
+      'segmentfault',
+      'cto51',
+    ];
+
+    // 1. Single Source of Truth integrity
+    assert.equal(CONTENT_PLATFORMS.length, 22, 'Single source of truth must have 22 platforms');
+    assert.equal(CONTENT_PLATFORM_GROUPS.length, 4, 'Single source of truth must have 4 groups');
+    const ssoIds = CONTENT_PLATFORMS.map((p) => p.id);
+    for (const id of EXPECTED_22_IDS) {
+      assert.ok(ssoIds.includes(id), `shared/syncPlatforms.ts missing platform: ${id}`);
+    }
+
+    // 2. Backend /api/push/content-platforms endpoint
+    const cpRes = await apiJson<any>('/api/push/content-platforms');
+    assert.equal(cpRes.status, 200);
+    assert.equal(cpRes.data.total, 22);
+    assert.equal(cpRes.data.groups.length, 4);
+    assert.equal(cpRes.data.platforms.length, 22);
+    for (const id of EXPECTED_22_IDS) {
+      assert.ok(
+        cpRes.data.platforms.some((p: any) => p.id === id && p.editorUrl?.startsWith('https://')),
+        `/api/push/content-platforms missing valid platform: ${id}`
+      );
+    }
+
+    // 3. Backend /api/downloads/extension-info
     const infoRes = await apiJson<any>('/api/downloads/extension-info');
     assert.equal(infoRes.status, 200);
     assert.equal(infoRes.data.available, true);
     assert.equal(infoRes.data.manifestVersion, 3);
+    assert.equal(infoRes.data.version, '1.2.0');
     assert.equal(infoRes.data.fileName, 'panlema-assistant-extension.zip');
     assert.ok(infoRes.data.name.includes('盘了嘛助手'));
     assert.ok(infoRes.data.sizeBytes > 1000);
-    assert.ok(Array.isArray(infoRes.data.supportedPlatforms) && infoRes.data.supportedPlatforms.length === 6);
+    assert.ok(Array.isArray(infoRes.data.supportedPlatforms) && infoRes.data.supportedPlatforms.length === 22);
+    for (const id of EXPECTED_22_IDS) {
+      assert.ok(
+        infoRes.data.supportedPlatforms.some((p: any) => p.id === id),
+        `/api/downloads/extension-info missing platform: ${id}`
+      );
+    }
 
+    // 4. Download & unzip artifacts/panlema-assistant-extension.zip
     const zipRes = await fetch(`${BASE_URL}/api/downloads/extension`);
     assert.equal(zipRes.status, 200);
     const zipBuf = Buffer.from(await zipRes.arrayBuffer());
@@ -1322,9 +1382,42 @@ async function runTests() {
 
     const extManifest = JSON.parse(fs.readFileSync(path.join(tmpUnzipDir, 'manifest.json'), 'utf-8'));
     assert.equal(extManifest.manifest_version, 3);
+    assert.equal(extManifest.version, '1.2.0');
+    assert.ok(fs.existsSync(path.join(tmpUnzipDir, 'platforms-data.js')));
     assert.ok(fs.existsSync(path.join(tmpUnzipDir, 'background.js')));
     assert.ok(fs.existsSync(path.join(tmpUnzipDir, 'sidepanel.html')));
     assert.ok(fs.existsSync(path.join(tmpUnzipDir, 'content-scripts', 'platform-sync.js')));
+
+    // Verify all 22 platforms' match patterns are declared in manifest host_permissions & content_scripts.matches
+    const hostPerms = new Set<string>(extManifest.host_permissions || []);
+    const csMatches = new Set<string>(
+      (extManifest.content_scripts || []).flatMap((cs: any) => cs.matches || [])
+    );
+    for (const pattern of getAllPlatformMatchPatterns()) {
+      assert.ok(hostPerms.has(pattern), `zip manifest host_permissions missing: ${pattern}`);
+      assert.ok(csMatches.has(pattern), `zip manifest content_scripts.matches missing: ${pattern}`);
+    }
+
+    // Verify platforms-data.js inside zip contains all 22 platform IDs & 0 forbidden strings
+    const platformsDataText = fs.readFileSync(path.join(tmpUnzipDir, 'platforms-data.js'), 'utf-8');
+    for (const id of EXPECTED_22_IDS) {
+      assert.ok(platformsDataText.includes(`"id": "${id}"`), `zip platforms-data.js missing: ${id}`);
+    }
+
+    const textFilesToAudit = [
+      'manifest.json',
+      'platforms-data.js',
+      'background.js',
+      'sidepanel.html',
+      'sidepanel.js',
+      'content-scripts/platform-sync.js',
+    ];
+    for (const rel of textFilesToAudit) {
+      const txt = fs.readFileSync(path.join(tmpUnzipDir, rel), 'utf-8');
+      for (const forbidden of ['acc_f9de8e20891b', 'PanBot', '盘了么', '修罗', 'Xiuno']) {
+        assert.equal(txt.includes(forbidden), false, `Extension file ${rel} must NOT contain ${forbidden}`);
+      }
+    }
   });
 
   await test('浏览器登录态同步接口：/api/accounts/browser-sync 校验、幂等 upsert 与严格脱敏', async () => {

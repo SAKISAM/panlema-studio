@@ -109,11 +109,11 @@ const stages: Array<{
   {
     step: 6,
     title: '第六步 · 极简多平台分发推广（电脑插件 + 手机极速发 + QQ群）',
-    subtitle: '零配置小白 10 秒上手：电脑用盘了嘛助手插件一键同步 6 大平台（公众号/知乎/微博/贴吧/B站/小红书），手机 2 步复制跳 App 发帖，QQ 群 3 步极速群发！',
+    subtitle: '零配置小白 10 秒上手：电脑用盘了嘛助手插件一键同步 22 个主流内容平台（覆盖 20+ 图文/社媒/知识/技术平台），手机 2 步复制跳 App 发帖，QQ 群 3 步极速群发！',
     color: 'from-rose-600 to-indigo-600',
     icon: Send,
     actions: [
-      { label: '💻 电脑插件一键发帖', desc: '导入新链接，通过盘了嘛助手浏览器插件一键同步 6 大主流创作平台', page: 'push_posts' },
+      { label: '💻 电脑插件一键发帖', desc: '导入新链接，通过盘了嘛助手浏览器插件一键同步 22 个主流内容平台（4 大分类）', page: 'push_posts' },
       { label: '📱 手机 2 步极速发', desc: '自动生成高清推广配图卡 + 5 大平台文案，复制后直达跳转 App 发帖', page: 'push_mobile_express' },
       { label: '💬 QQ 群极速群发', desc: '零配置 3 步傻瓜群发：选资源 → 勾群名 → 一键复制跳 QQ 打卡发送', page: 'push_qq_groups' },
       { label: '📚 素材库与合集归并', desc: '把多条测活绿灯分享一键归并为高转化合集帖，直送三大分发入口', page: 'push_materials' },
@@ -195,7 +195,7 @@ onMounted(async () => {
           </div>
           <div>
             <div class="font-extrabold text-sm sm:text-base text-slate-900 group-hover:text-[#1769F5]">📦 桌面安装包 / 盘了嘛助手插件 / 手机桌标（三端分发中心）</div>
-            <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">下载 Chrome/Edge 文章同步助手离线包（免 F12 抄 Cookie），或手机扫码添加到主屏幕！</p>
+            <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">下载 Chrome/Edge 盘了嘛助手插件包（一键同步 22 个主流内容平台，零配置上手），或手机扫码添加到主屏幕！</p>
           </div>
         </div>
         <ArrowRight class="w-5 h-5 text-blue-600 shrink-0 group-hover:translate-x-0.5 transition" />

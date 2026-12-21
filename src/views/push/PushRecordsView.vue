@@ -135,7 +135,7 @@ onMounted(() => {
         />
       </div>
       <select v-model="platformFilter" class="lg:col-span-3 px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" @change="loadRecords">
-        <option value="all">全部 6 大平台</option>
+        <option value="all">全部发帖渠道</option>
         <option v-for="p in PUSH_PLATFORM_LIST" :key="p.id" :value="p.id">{{ p.emoji }} {{ p.name }}</option>
       </select>
       <select v-model="accountFilter" class="lg:col-span-3 px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" @change="loadRecords">

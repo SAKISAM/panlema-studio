@@ -997,6 +997,19 @@ export interface BrowserSyncResponse {
   message: string;
 }
 
+export interface ExtensionPlatformItem {
+  id: string;
+  name: string;
+  shortName?: string;
+  group?: 'media' | 'social' | 'knowledge' | 'tech';
+  groupName?: string;
+  icon?: string;
+  brandColor?: string;
+  editorUrl: string;
+  editorType?: 'rich-text' | 'markdown' | 'short-post';
+  popular?: boolean;
+}
+
 export interface ExtensionDownloadInfo {
   available: boolean;
   name: string;
@@ -1009,7 +1022,7 @@ export interface ExtensionDownloadInfo {
   downloadUrl: string;
   supportedBrowsers: string[];
   supportedDrives: Array<{ id: string; name: string }>;
-  supportedPlatforms: Array<{ id: string; name: string; editorUrl: string }>;
+  supportedPlatforms: ExtensionPlatformItem[];
 }
 
 // ── License & Free / VIP Activation Types ────────────────────────────────────

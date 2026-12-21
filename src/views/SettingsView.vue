@@ -727,7 +727,7 @@ onMounted(() => {
           <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-4 space-y-1.5 text-xs text-slate-600">
             <div class="font-extrabold text-slate-900 flex items-center gap-1.5"><Info class="w-4 h-4 text-[#1769F5]" /> 关于盘了嘛工作台（Panlema Studio）</div>
             <div>版本：<strong>Panlema Studio v1.0.0（全 11 板块开源桌面版）</strong> · MIT Open-Core 开源协议</div>
-            <div>已完整覆盖 11 大功能板块、10 类网盘适配、6 大多平台自动分发引擎、真实夸克/百度扫码登录、独立清理/植入/改名工作台、盘了嘛助手浏览器插件、交互式新人指引与开放 API。</div>
+            <div>已完整覆盖 11 大功能板块、10 类网盘适配、22 个主流内容平台一键同步（覆盖 20+ 图文/社媒/知识/技术平台）、真实夸克/百度扫码登录、独立清理/植入/改名工作台、盘了嘛助手浏览器插件、交互式新人指引与开放 API。</div>
           </div>
         </div>
 
@@ -735,7 +735,7 @@ onMounted(() => {
         <div v-else class="space-y-4">
           <h2 class="text-lg font-extrabold text-slate-900">12. 多平台分发快捷入口</h2>
           <p class="text-xs text-slate-600 leading-relaxed">
-            多平台分发已全面重构为 4 大极简零配置工作台：电脑端走「盘了嘛助手」浏览器插件一键同步 6 大主流创作平台（微信公众号、知乎、微博、百度贴吧、B站、小红书），手机端 2 步存图复制跳 App 发帖，QQ 群支持 3 步傻瓜群发（高级自动机器人可选折叠展开）。
+            多平台分发已全面重构为 4 大极简零配置工作台：电脑端走「盘了嘛助手」浏览器插件一键同步 22 个主流内容平台（覆盖 20+ 图文/社媒/知识/技术平台），手机端 2 步存图复制跳 App 发帖，QQ 群支持 3 步傻瓜群发（高级自动机器人可选折叠展开）。
           </p>
           <div class="flex flex-wrap gap-2.5">
             <button

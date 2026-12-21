@@ -9,6 +9,14 @@ import type {
   PushRecord,
   ShareRecord,
 } from '@shared/types';
+import {
+  CONTENT_PLATFORM_GROUPS,
+  CONTENT_PLATFORMS,
+  EDITOR_TYPE_LABELS,
+  POPULAR_CONTENT_PLATFORM_IDS,
+  type ContentPlatformGroupId,
+  type ContentPlatformSpec,
+} from '@shared/syncPlatforms';
 import { api } from '@/api/client';
 import { pushApi } from '@/api/pushClient';
 import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
@@ -28,6 +36,7 @@ import {
   X,
   Puzzle,
   Image as ImageIcon,
+  Search,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -42,88 +51,18 @@ const emit = defineEmits<{
 const toast = useToast();
 const { hideDemoData, refreshWorkspaceMode } = useWorkspaceMode();
 
-interface DesktopPlatformSpec {
-  id: string;
-  apiPlatform: string;
-  name: string;
-  shortName: string;
-  icon: string;
-  editorUrl: string;
-  badgeClass: string;
-  tip: string;
-}
-
-const DESKTOP_PLATFORMS: DesktopPlatformSpec[] = [
-  {
-    id: 'mp',
-    apiPlatform: 'mp',
-    name: '微信公众号',
-    shortName: '公众号',
-    icon: '💚',
-    editorUrl: 'https://mp.weixin.qq.com/',
-    badgeClass: 'bg-emerald-50 border-emerald-200 text-emerald-800',
-    tip: '文章同步助手自动填表，人工点群发 0 风控',
-  },
-  {
-    id: 'zhihu',
-    apiPlatform: 'mp',
-    name: '知乎专栏',
-    shortName: '知乎',
-    icon: '💙',
-    editorUrl: 'https://zhuanlan.zhihu.com/write',
-    badgeClass: 'bg-blue-50 border-blue-200 text-blue-800',
-    tip: '自动填充专栏标题与正文，挂网盘链接引流',
-  },
-  {
-    id: 'weibo',
-    apiPlatform: 'weibo',
-    name: '新浪微博',
-    shortName: '微博',
-    icon: '🔥',
-    editorUrl: 'https://weibo.com/',
-    badgeClass: 'bg-rose-50 border-rose-200 text-rose-800',
-    tip: '直达微博发布框，复制即发超话引流帖',
-  },
-  {
-    id: 'baiduTieba',
-    apiPlatform: 'baiduTieba',
-    name: '百度贴吧',
-    shortName: '贴吧',
-    icon: '🏷️',
-    editorUrl: 'https://tieba.baidu.com/',
-    badgeClass: 'bg-amber-50 border-amber-200 text-amber-800',
-    tip: '打开贴吧发帖框自动填入标题和网盘资源',
-  },
-  {
-    id: 'bilibili',
-    apiPlatform: 'mp',
-    name: 'B站专栏',
-    shortName: 'B站',
-    icon: '📺',
-    editorUrl: 'https://member.bilibili.com/platform/upload/text/edit',
-    badgeClass: 'bg-sky-50 border-sky-200 text-sky-800',
-    tip: 'B站专栏/动态创作页一键同步图文',
-  },
-  {
-    id: 'xiaohongshu',
-    apiPlatform: 'mp',
-    name: '小红书创作平台',
-    shortName: '小红书',
-    icon: '📕',
-    editorUrl: 'https://creator.xiaohongshu.com/publish/publish',
-    badgeClass: 'bg-pink-50 border-pink-200 text-pink-800',
-    tip: '小红书图文发布页自动填标题正文，配图即发',
-  },
-];
-
 // Composer fields
 const title = ref('');
 const content = ref('');
 const shareUrl = ref('');
 const passcode = ref('');
 const driveType = ref<DriveType>('quark');
-const selectedPlatformIds = ref<string[]>(['mp', 'zhihu', 'weibo', 'xiaohongshu']);
+const selectedPlatformIds = ref<string[]>([...POPULAR_CONTENT_PLATFORM_IDS]);
 const sentPlatformSet = ref<Record<string, boolean>>({});
+
+// Platform filter & search
+const activeGroupFilter = ref<'all' | ContentPlatformGroupId>('all');
+const platformSearch = ref('');
 
 // Station data
 const shares = ref<ShareRecord[]>([]);
@@ -132,6 +71,32 @@ const records = ref<PushRecord[]>([]);
 const imageTemplates = ref<PromoTemplate[]>([]);
 const importModalTab = ref<'shares' | 'materials' | null>(null);
 const showHistory = ref(false);
+
+const groupedPlatforms = computed(() => {
+  const q = platformSearch.value.trim().toLowerCase();
+  return CONTENT_PLATFORM_GROUPS.filter(
+    (g) => activeGroupFilter.value === 'all' || g.id === activeGroupFilter.value
+  )
+    .map((group) => {
+      const items = CONTENT_PLATFORMS.filter((p) => {
+        if (p.group !== group.id) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.shortName.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          group.name.toLowerCase().includes(q) ||
+          EDITOR_TYPE_LABELS[p.editorType].toLowerCase().includes(q)
+        );
+      });
+      return { group, items };
+    })
+    .filter((section) => section.items.length > 0);
+});
+
+const totalVisibleCount = computed(() =>
+  groupedPlatforms.value.reduce((acc, s) => acc + s.items.length, 0)
+);
 
 const fullCopyText = computed(() => {
   const parts: string[] = [];
@@ -158,7 +123,7 @@ watch(
     passcode.value = draft.passcode || '';
     driveType.value = draft.driveType || 'quark';
     sentPlatformSet.value = {};
-    toast.success(`已自动装填「${draft.title || '新分享资源'}」，点下方按钮即可复制或用插件一键同步！`);
+    toast.success(`已自动装填「${draft.title || '新分享资源'}」，点下方按钮即可复制或用插件一键同步到 22 个主流平台！`);
     emit('consumedDraft');
   },
   { immediate: true }
@@ -188,7 +153,7 @@ async function loadAll() {
 
 async function copyToClipboard(text: string, label: string) {
   if (!text.trim()) {
-    toast.error('请先填写标题/正文，或点上方「导入最近转链」');
+    toast.error('请先填写标题/正文，或点上方「导入转链」');
     return false;
   }
   try {
@@ -240,7 +205,7 @@ function fillQuickDemo() {
   passcode.value = '8866';
   content.value =
     '🔥【纯净无广告】沙丘2 + 星际穿越 4K IMAX 重制合集\n\n✅ 已自动清理全部推广二维码与多余网址\n👉 夸克直达：https://pan.quark.cn/s/studio4k88a1\n🔑 提取码：8866\n\n💡 建议先转存到自己网盘再观看，防止和谐失效～';
-  toast.info('已填入演示图文，点下方按钮立刻复制或打开插件一键同步！');
+  toast.info('已填入演示图文，点下方按钮立刻复制或一键同步到 22 个主流内容平台！');
 }
 
 function togglePlatform(id: string) {
@@ -251,7 +216,36 @@ function togglePlatform(id: string) {
   }
 }
 
-async function handleCopyAndOpenPlatform(p: DesktopPlatformSpec) {
+function selectPopularPlatforms() {
+  selectedPlatformIds.value = [...POPULAR_CONTENT_PLATFORM_IDS];
+  toast.info(`已勾选 ${POPULAR_CONTENT_PLATFORM_IDS.length} 个高频常用平台`);
+}
+
+function selectAllPlatforms() {
+  selectedPlatformIds.value = CONTENT_PLATFORMS.map((p) => p.id);
+  toast.info(`已全选全部 ${CONTENT_PLATFORMS.length} 个主流内容平台`);
+}
+
+function clearSelectedPlatforms() {
+  selectedPlatformIds.value = [];
+}
+
+function toggleGroupSelection(groupId: ContentPlatformGroupId) {
+  const groupIds = CONTENT_PLATFORMS.filter((p) => p.group === groupId).map((p) => p.id);
+  const allChecked = groupIds.every((id) => selectedPlatformIds.value.includes(id));
+  if (allChecked) {
+    selectedPlatformIds.value = selectedPlatformIds.value.filter((id) => !groupIds.includes(id));
+  } else {
+    selectedPlatformIds.value = Array.from(new Set([...selectedPlatformIds.value, ...groupIds]));
+  }
+}
+
+function isGroupAllSelected(groupId: ContentPlatformGroupId): boolean {
+  const groupIds = CONTENT_PLATFORMS.filter((p) => p.group === groupId).map((p) => p.id);
+  return groupIds.length > 0 && groupIds.every((id) => selectedPlatformIds.value.includes(id));
+}
+
+async function handleCopyAndOpenPlatform(p: ContentPlatformSpec) {
   const ok = await copyToClipboard(fullCopyText.value, `${p.name}发帖图文`);
   if (!ok) return;
   sentPlatformSet.value[p.id] = true;
@@ -279,11 +273,14 @@ async function handleBatchSyncGuide() {
   }
   const ok = await copyToClipboard(fullCopyText.value, '全部发帖图文');
   if (!ok) return;
-  const names = DESKTOP_PLATFORMS.filter((p) => selectedPlatformIds.value.includes(p.id))
+  const matched = CONTENT_PLATFORMS.filter((p) => selectedPlatformIds.value.includes(p.id));
+  const previewNames = matched
+    .slice(0, 6)
     .map((p) => p.shortName)
     .join(' / ');
+  const suffix = matched.length > 6 ? ` 等 ${matched.length} 个平台` : '';
   toast.success(
-    `已复制全部图文！打开 Chrome/Edge 右上角「盘了嘛助手」侧边栏 →「多平台同步」即可一键自动填表发布到 ${names}！`
+    `已复制全部图文！打开浏览器右上角「盘了嘛助手」侧边栏 →「22平台同步」，即可一键打开并带入内容到 ${previewNames}${suffix}！`
   );
 }
 
@@ -297,11 +294,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-6xl mx-auto" data-testid="push-posts-view">
+  <div class="space-y-6 max-w-7xl mx-auto" data-testid="push-posts-view">
     <PageGuideBanner
       page-key="push_posts"
-      purpose="电脑端零配置一键发帖台（文章同步助手模式）：不需要填任何 AppSecret、Cookie 或复杂协议！写好或导入刚转链出的资源，点一下复制图文或打开「盘了嘛助手」浏览器插件，一键同步到 6 大主流创作平台！"
-      :steps="['点「导入最近转链 / 素材库」自动带入标题、新网盘链接和配图', '勾选要发布的 6 大主流平台（公众号 / 知乎 / 微博 / 贴吧 / B站 / 小红书）', '点「一键复制全部图文」或直接点平台卡片直达发帖页（装插件后可自动填表）']"
+      purpose="电脑端零配置一键发帖台：不用填任何接口密钥或复杂参数！写好或导入刚转链出的资源，点一下复制图文或打开「盘了嘛助手」浏览器插件，一键同步到 22 个主流内容平台（覆盖 20+ 图文/社媒/知识/技术平台）！"
+      :steps="['点「导入转链 / 素材库」自动带入标题、新网盘链接和配图', '按 4 大分类自由勾选要发布的 22 个主流内容平台', '点「一键复制全部图文」或直接点任意平台卡片直达创作页（装插件后可自动带入标题正文）']"
     />
 
     <!-- Hero Banner: Browser Extension Zero-Config Publishing -->
@@ -309,11 +306,11 @@ onMounted(() => {
       <div class="space-y-1.5">
         <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold">
           <Puzzle class="w-3.5 h-3.5 text-amber-300" />
-          电脑端推荐 · 盘了嘛助手 Chrome / Edge 插件（文章同步助手模式）
+          电脑端推荐 · 盘了嘛助手 Chrome / Edge 插件（覆盖 20+ 主流内容平台）
         </div>
-        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">💻 电脑端 · 浏览器插件一键同步发帖</h1>
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">💻 电脑端 · 22 个主流内容平台一键同步发帖</h1>
         <p class="text-xs sm:text-sm text-blue-100">
-          免配置、免抄 Cookie、0 封号风控！写一次内容，直接同步 <strong>微信公众号、知乎、微博、百度贴吧、B站、小红书</strong> 6 大平台。
+          零配置上手、安全 0 风控！写一次内容，直达 <strong>图文自媒体（7）/ 社媒种草（5）/ 知识社区（4）/ 技术博客（6）</strong> 全部 22 个主流平台。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -337,11 +334,11 @@ onMounted(() => {
       </div>
     </section>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
       <!-- Left: Simple Content Editor -->
-      <section class="lg:col-span-7 studio-card p-5 space-y-4">
+      <section class="xl:col-span-5 studio-card p-5 space-y-4 xl:sticky xl:top-20">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-extrabold text-base text-slate-900">第 1 步 · 导入刚转链的资源或编辑图文</h2>
+          <h2 class="font-extrabold text-base text-slate-900">第 1 步 · 导入资源或编辑图文</h2>
           <div class="flex flex-wrap gap-1.5">
             <button type="button" class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold inline-flex items-center gap-1" @click="importModalTab = 'shares'">
               <Link2 class="w-3.5 h-3.5" /> 导入转链 ({{ shares.length }})
@@ -391,7 +388,7 @@ onMounted(() => {
           </div>
 
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">发帖正文（支持直接编辑微调）</label>
+            <label class="block text-xs font-bold text-slate-600 mb-1">发帖正文（支持图文与 Markdown 平台通用）</label>
             <textarea
               v-model="content"
               data-testid="push-post-content-input"
@@ -415,19 +412,9 @@ onMounted(() => {
               <div class="text-[11px] text-amber-800/80">发帖时可直接拖拽/上传这张引流二维码或海报图。</div>
             </div>
           </div>
-        </div>
-      </section>
 
-      <!-- Right: 6 Mainstream Platforms One-Click Copy + Extension Sync -->
-      <section class="lg:col-span-5 studio-card p-5 space-y-4 flex flex-col justify-between">
-        <div class="space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="font-extrabold text-base text-slate-900">第 2 步 · 同步到 6 大主流平台</h2>
-            <span class="text-xs font-bold text-blue-600">已选 {{ selectedPlatformIds.length }}/6</span>
-          </div>
-
-          <!-- Big Primary Action Buttons -->
-          <div class="space-y-2">
+          <!-- Primary Copy & Extension Sync Buttons -->
+          <div class="space-y-2 pt-1">
             <button
               type="button"
               data-testid="copy-all-post-btn"
@@ -444,49 +431,159 @@ onMounted(() => {
               @click="handleBatchSyncGuide"
             >
               <Puzzle class="w-4 h-4 text-amber-600" />
-              🧩 配合盘了嘛助手插件一键同步选中平台
+              🧩 用盘了嘛助手插件一键同步已选 {{ selectedPlatformIds.length }} 个平台
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: 22 Mainstream Content Platforms in 4 Groups -->
+      <section class="xl:col-span-7 studio-card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-extrabold text-base text-slate-900">
+              第 2 步 · 一键直达 22 个主流内容平台（4 大分类）
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              已勾选 <strong class="text-blue-600">{{ selectedPlatformIds.length }}/{{ CONTENT_PLATFORMS.length }}</strong> 个平台 · 点任意卡片右侧「复制并去发」立刻直达发布页
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              data-testid="select-popular-platforms-btn"
+              class="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold"
+              @click="selectPopularPlatforms"
+            >
+              ⭐ 全选常用 ({{ POPULAR_CONTENT_PLATFORM_IDS.length }})
+            </button>
+            <button
+              type="button"
+              data-testid="select-all-platforms-btn"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+              @click="selectAllPlatforms"
+            >
+              全选 22 个
+            </button>
+            <button
+              type="button"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-500 text-xs font-bold"
+              @click="clearSelectedPlatforms"
+            >
+              清空
+            </button>
+          </div>
+        </div>
+
+        <!-- Group Filter Pills & Search -->
+        <div class="space-y-2.5">
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition"
+              :class="activeGroupFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-[#FAF9F6] border border-[#EAE6DF] text-slate-600 hover:bg-slate-100'"
+              @click="activeGroupFilter = 'all'"
+            >
+              全部 ({{ CONTENT_PLATFORMS.length }})
+            </button>
+            <button
+              v-for="g in CONTENT_PLATFORM_GROUPS"
+              :key="g.id"
+              type="button"
+              :data-testid="`platform-group-tab-${g.id}`"
+              class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
+              :class="activeGroupFilter === g.id ? 'bg-blue-600 text-white' : 'bg-[#FAF9F6] border border-[#EAE6DF] text-slate-700 hover:bg-blue-50'"
+              @click="activeGroupFilter = g.id"
+            >
+              {{ g.icon }} {{ g.name }} ({{ CONTENT_PLATFORMS.filter((p) => p.group === g.id).length }})
             </button>
           </div>
 
-          <!-- 6 Platform Cards -->
-          <div class="space-y-2 pt-1" data-testid="desktop-platform-list">
-            <div
-              v-for="p in DESKTOP_PLATFORMS"
-              :key="p.id"
-              class="rounded-2xl border p-3 flex items-center justify-between gap-2 transition"
-              :class="selectedPlatformIds.includes(p.id) ? 'border-blue-400 bg-blue-50/35' : 'border-[#EAE6DF] bg-[#FAF9F6]'"
-            >
-              <label class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  :checked="selectedPlatformIds.includes(p.id)"
-                  class="rounded text-blue-600"
-                  @change="togglePlatform(p.id)"
-                />
-                <span class="px-2 py-0.5 rounded-lg border text-xs font-bold shrink-0" :class="p.badgeClass">
-                  {{ p.icon }} {{ p.shortName }}
-                </span>
-                <div class="min-w-0">
-                  <div class="font-bold text-xs text-slate-900 truncate">{{ p.name }}</div>
-                  <div class="text-[11px] text-slate-500 truncate">{{ p.tip }}</div>
-                </div>
-              </label>
+          <div class="relative">
+            <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              v-model="platformSearch"
+              data-testid="desktop-platform-search"
+              type="search"
+              placeholder="搜索平台名、分类或编辑器类型（如：公众号、小红书、掘金、CSDN、Markdown）..."
+              class="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </div>
+        </div>
 
+        <!-- 4 Grouped Platform Cards -->
+        <div class="space-y-4" data-testid="desktop-platform-list">
+          <div v-if="totalVisibleCount === 0" class="py-10 text-center text-xs text-slate-400">
+            没有匹配的平台，清空搜索词即可查看全部 22 个主流内容平台
+          </div>
+
+          <div
+            v-for="section in groupedPlatforms"
+            :key="section.group.id"
+            :data-testid="`desktop-platform-group-${section.group.id}`"
+            class="rounded-2xl border border-[#EAE6DF] bg-[#FCFBF8] p-3.5 space-y-2.5"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="font-extrabold text-xs sm:text-sm text-slate-900">
+                  {{ section.group.icon }} {{ section.group.name }}
+                </span>
+                <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold">
+                  {{ section.items.length }} 个
+                </span>
+              </div>
               <button
                 type="button"
-                :data-testid="`open-platform-${p.id}`"
-                class="px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition"
-                :class="
-                  sentPlatformSet[p.id]
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-900 hover:bg-blue-600 text-white'
-                "
-                @click="handleCopyAndOpenPlatform(p)"
+                class="text-xs font-bold text-blue-600 hover:underline shrink-0"
+                @click="toggleGroupSelection(section.group.id)"
               >
-                <CheckCircle2 v-if="sentPlatformSet[p.id]" class="w-3.5 h-3.5" />
-                <ExternalLink v-else class="w-3.5 h-3.5 text-amber-300" />
-                {{ sentPlatformSet[p.id] ? '已打开' : '复制并去发' }}
+                {{ isGroupAllSelected(section.group.id) ? '取消本组' : '勾选本组' }}
               </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div
+                v-for="p in section.items"
+                :key="p.id"
+                :data-testid="`platform-card-${p.id}`"
+                class="rounded-xl border border-l-4 p-2.5 flex items-center justify-between gap-2 transition"
+                :style="{ borderLeftColor: p.brandColor }"
+                :class="selectedPlatformIds.includes(p.id) ? 'border-blue-400 bg-blue-50/40' : 'border-[#EAE6DF] bg-white'"
+              >
+                <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    :checked="selectedPlatformIds.includes(p.id)"
+                    class="rounded text-blue-600 shrink-0"
+                    @change="togglePlatform(p.id)"
+                  />
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-extrabold text-xs text-slate-900 truncate">{{ p.icon }} {{ p.name }}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold shrink-0">
+                        {{ EDITOR_TYPE_LABELS[p.editorType] }}
+                      </span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 truncate mt-0.5">{{ p.tip }}</div>
+                  </div>
+                </label>
+
+                <button
+                  type="button"
+                  :data-testid="`open-platform-${p.id}`"
+                  class="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 transition"
+                  :class="
+                    sentPlatformSet[p.id]
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-900 hover:bg-blue-600 text-white'
+                  "
+                  @click="handleCopyAndOpenPlatform(p)"
+                >
+                  <CheckCircle2 v-if="sentPlatformSet[p.id]" class="w-3 h-3" />
+                  <ExternalLink v-else class="w-3 h-3 text-amber-300" />
+                  {{ sentPlatformSet[p.id] ? '已打开' : '复制去发' }}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -508,7 +605,7 @@ onMounted(() => {
       </button>
 
       <div v-if="showHistory" class="divide-y divide-[#F0ECE4] max-h-72 overflow-y-auto pt-1">
-        <div v-if="records.length === 0" class="py-6 text-center text-xs text-slate-400">暂无分发记录，点击上方任意平台「复制并去发」自动留痕</div>
+        <div v-if="records.length === 0" class="py-6 text-center text-xs text-slate-400">暂无分发记录，点击上方任意平台「复制去发」自动留痕</div>
         <div v-for="rec in records" :key="rec.id" class="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div class="flex items-center gap-2 min-w-0">
             <CheckCircle2 class="w-4 h-4 text-emerald-500 shrink-0" />
