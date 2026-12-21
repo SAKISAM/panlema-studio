@@ -10,6 +10,11 @@ on:
         description: '发布版本号标签（默认 v1.0.0）'
         required: false
         default: 'v1.0.0'
+      only_android:
+        description: '仅快速构建并验证安卓 APK（默认 false，同时构建全平台）'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -18,6 +23,7 @@ jobs:
   build-windows:
     name: Build Windows Setup (.exe)
     runs-on: windows-latest
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only_android != true }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -51,6 +57,7 @@ jobs:
   build-macos:
     name: Build macOS DMG (arm64)
     runs-on: macos-latest
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only_android != true }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -143,7 +150,7 @@ jobs:
           if echo "$SIGN_INFO" | grep -q "Sealed Resources=none"; then
             echo "❌ 签名异常：Sealed Resources=none"
             exit 1
-          fi
+          }
           echo "$SIGN_INFO" | grep -qE "Info\.plist entries=[0-9]+" || {
             echo "❌ 签名异常：缺少 Info.plist entries"
             exit 1
@@ -247,6 +254,7 @@ jobs:
   build-extension:
     name: Build Panlema Assistant Extension (.zip)
     runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only_android != true }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -272,11 +280,156 @@ jobs:
           path: artifacts/panlema-assistant-extension.zip
           if-no-files-found: error
 
+  build-android:
+    name: Build Signed Android Release APK (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Build web bundle and sync Capacitor Android project
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Compile Android Release APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Zipalign, sign APK & verify Gates A and B
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          VERSION="$(node -p "require('./package.json').version")"
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED_APK" ]; then
+            echo "❌ 未找到未签名 Release APK: $UNSIGNED_APK"
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$(ls -d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)"
+          echo "Using Android SDK build-tools: $BUILD_TOOLS"
+          test -x "$BUILD_TOOLS/zipalign"
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/aapt2"
+
+          KEYSTORE_PATH="/tmp/panlema-release.jks"
+          trap 'rm -f "$KEYSTORE_PATH" /tmp/app-release-aligned.apk' EXIT
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "🔐 Using repository secret Android Release Keystore."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            KS_PASS="${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
+          else
+            echo "🔑 Generating standards-compliant RSA 2048 Release Keystore (v1+v2+v3 signing)..."
+            KS_PASS="panlema-studio-release-2026"
+            KEY_ALIAS="panlema"
+            KEY_PASS="$KS_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Panlema Studio, OU=Mobile, O=Panlema, L=Hangzhou, ST=Zhejiang, C=CN"
+          fi
+
+          mkdir -p release
+          ALIGNED_APK="/tmp/app-release-aligned.apk"
+          FINAL_APK="release/Panlema-Studio-${VERSION}-Android.apk"
+
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:${KS_PASS}" \
+            --key-pass "pass:${KEY_PASS}" \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          echo "=== Gate A: apksigner verify --verbose --print-certs ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$FINAL_APK"
+          echo "✅ Gate A passed: Android APK signature verified (v1+v2+v3)."
+
+          echo "=== Gate B: aapt2 dump badging & APK asset inspection ==="
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK")"
+          echo "$BADGING" | head -n 30
+
+          echo "$BADGING" | grep -q "package: name='cn.panlema.studio'" || {
+            echo "❌ Gate B failed: APK 包名不是 cn.panlema.studio"
+            exit 1
+          }
+          echo "$BADGING" | grep -qE "application(-label)?:.*'盘了嘛工作台'" || {
+            echo "❌ Gate B failed: APK 应用名不是 盘了嘛工作台"
+            exit 1
+          }
+
+          APK_LIST="$(unzip -l "$FINAL_APK")"
+          echo "$APK_LIST" | grep -q "assets/public/index.html" || {
+            echo "❌ Gate B failed: APK 缺少 assets/public/index.html"
+            exit 1
+          }
+          echo "$APK_LIST" | grep -q "assets/public/teacher-wecom-qr.png" || {
+            echo "❌ Gate B failed: APK 缺少 assets/public/teacher-wecom-qr.png"
+            exit 1
+          }
+
+          ls -lh "$FINAL_APK"
+          echo "✅ Gate B passed: Package ID, app label, SPA index.html & teacher-wecom-qr.png all verified!"
+
+      - name: Upload Android Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: panlema-studio-android
+          path: release/Panlema-Studio-*-Android.apk
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows, build-macos, build-extension]
+    needs: [build-windows, build-macos, build-extension, build-android]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
+      needs.build-android.result == 'success' &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-extension.result == 'success' || needs.build-extension.result == 'skipped')
     steps:
       - name: Resolve release tag
         id: meta
@@ -298,10 +451,16 @@ jobs:
 
       - name: Generate SHA256 checksums
         working-directory: dist-release
+        shell: bash
         run: |
           ls -lh
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.only_android }}" = "true" ]; then
+            sha256sum * > SHA256SUMS-Android.txt
+            cat SHA256SUMS-Android.txt
+          else
+            sha256sum * > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -315,6 +474,7 @@ jobs:
 
             > 官方网站：[panlama.com](https://panlama.com) · 开源仓库：[SAKISAM/panlema-studio](https://github.com/SAKISAM/panlema-studio)
 
+            - **Android 安卓独立版**：`Panlema-Studio-*-Android.apk`（100% 手机端独立运行，无需电脑后台！内置官方网页一键登录夸克/百度、本地转链洗广告、直接存图到相册并拉起系统分享，已通过 `apksigner` v1+v2+v3 签名与 `aapt2` 双重门禁验收）
             - **Windows 安装包**：`Panlema-Studio-*-Windows-Setup.exe`（NSIS 安装向导，支持自定义路径，内置 11 大板块本地后端与 SQLite 持久化）
             - **macOS 安装包（Apple Silicon）**：`Panlema-Studio-*-macOS-arm64.dmg`（已完成完整递归 ad-hoc 签名并通过 `codesign --verify --deep --strict` 校验，拖拽至 Applications 即可运行）
             - **开源浏览器插件**：`panlema-assistant-extension.zip`（盘了嘛助手 · Panlema Assistant · Chrome / Edge MV3 免翻墙离线包）

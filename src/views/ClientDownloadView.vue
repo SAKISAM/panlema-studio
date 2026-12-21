@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import type { ExtensionDownloadInfo, NavPageKey } from '@shared/types';
 import { CONTENT_PLATFORM_GROUPS, CONTENT_PLATFORMS } from '@shared/syncPlatforms';
 import { api } from '@/api/client';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import BrandMark from '@/components/BrandMark.vue';
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const isAndroidApp = computed(() => isAndroidNative());
 
 const extInfo = ref<ExtensionDownloadInfo | null>(null);
 const loading = ref(true);
@@ -93,6 +95,14 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="client-download-view">
+    <div
+      v-if="isAndroidApp"
+      class="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 text-xs sm:text-sm text-emerald-950 leading-relaxed"
+    >
+      <strong>📱 你正在使用盘了嘛工作台安卓独立 App（cn.panlema.studio）：</strong>
+      本机已具备完整网盘登录、转链、广告清理、双源盘搜与极速发文能力；下方的 Windows / macOS 安装包与 Chrome / Edge 插件为电脑端配套工具，可在电脑访问官网或发布页下载。
+    </div>
+
     <PageGuideBanner
       page-key="client_downloads"
       purpose="盘了嘛三端分发中心：一站式获取「盘了嘛工作台」Windows/macOS 桌面安装包、「盘了嘛助手」开源 Chrome/Edge 浏览器插件，以及「手机 2 步极速发」PWA 桌标！"
@@ -186,17 +196,26 @@ onMounted(async () => {
             </button>
           </div>
 
-          <!-- Architecture Highlight -->
-          <div class="rounded-2xl bg-[#EEF4FF]/70 border border-[#BFDBFE] p-4 flex flex-col justify-between gap-2.5">
-            <div class="flex items-center gap-2 font-extrabold text-sm text-[#1254CC]">
-              <HardDrive class="w-4 h-4" />
-              云端 GitHub Actions 零污染出包
+            <!-- Android APK Highlight -->
+          <div class="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 flex flex-col justify-between gap-2.5">
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-extrabold text-sm text-emerald-950">🤖 安卓独立版 APK</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">真机直装</span>
+              </div>
+              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-1.0.0-Android.apk</div>
+              <p class="text-xs text-slate-600 leading-relaxed">
+                100% 手机端独立运行，无需电脑后台！内置官方网页一键登录夸克/百度、本地转链洗广告、直接存图到相册并拉起系统分享。
+              </p>
             </div>
-            <ul class="space-y-1.5 text-xs text-slate-700 leading-relaxed">
-              <li>✅ 推送 <code class="font-mono font-bold">v*</code> 标签或手动点 Workflow 即自动产出全平台成品</li>
-              <li>✅ 数据库自动持久化至系统 <code class="font-mono">userData/panlema-studio.db</code></li>
-              <li>✅ 自动检测空闲端口（默认 3005，冲突顺延），双击零配置</li>
-            </ul>
+            <button
+              type="button"
+              class="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
+              @click="emit('navigate', 'push_mobile_express')"
+            >
+              <Smartphone class="w-3.5 h-3.5" />
+              体验手机极速发文
+            </button>
           </div>
         </div>
       </div>

@@ -265,7 +265,7 @@ async function handleDeactivate() {
           </div>
 
           <p class="text-[11px] text-slate-500 leading-relaxed">
-            激活状态持久化保存在您本机 SQLite 数据库中；免费版核心功能（单账号转链、广告清理、盘搜、测活、三端极速发）永久免费使用，无需激活码。
+            激活状态安全保存在您本机离线存储中；免费版核心功能（单账号转链、广告清理、盘搜、测活、三端极速发）永久免费使用，无需激活码。
           </p>
         </div>
 

@@ -11,3 +11,10 @@ promo-assets/
 .DS_Store
 .env
 .env.local
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+*.jks
+*.keystore

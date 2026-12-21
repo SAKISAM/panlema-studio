@@ -439,6 +439,56 @@ async function main() {
     await mobilePage.screenshot({ path: path.join(SCREENSHOT_DIR, '35-mobile-nav-drawer.png') });
     console.log('  📸 35-mobile-nav-drawer.png — 手机端完整 11 大板块抽屉（零精简）');
 
+    // 13b. Android Native Mode Viewport (390x844) Verification: 5-Tab Nav, Official WebView Login Tab, 0 Horizontal Overflow
+    const androidPage = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      locale: 'zh-CN',
+    });
+    androidPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(`[android] ${msg.text()}`);
+    });
+    androidPage.on('pageerror', (err) => pageErrors.push(`[android] ${String(err)}`));
+    androidPage.on('response', (res) => {
+      if (res.status() >= 400) failedResponses.push(`[android] ${res.status()} ${res.url()}`);
+    });
+    await androidPage.addInitScript(() => {
+      localStorage.setItem('panlema_studio_onboarding_seen_v1', '1');
+      (window as any).__PANLEMA_ANDROID_MODE__ = true;
+    });
+    await androidPage.goto(`${BASE_URL}/?android_mode=1`, { waitUntil: 'networkidle' });
+    await androidPage.waitForSelector('[data-testid="mobile-bottom-nav"]');
+    await androidPage.waitForSelector('[data-testid="mobile-tab-overview"]');
+    await androidPage.waitForSelector('[data-testid="mobile-tab-transfer"]');
+    await androidPage.waitForSelector('[data-testid="mobile-tab-search"]');
+    await androidPage.waitForSelector('[data-testid="mobile-tab-express"]');
+    await androidPage.waitForSelector('[data-testid="mobile-tab-all"]');
+    await androidPage.waitForTimeout(300);
+
+    const overflowHome = await androidPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflowHome <= 1, `Android home 390x844 horizontal overflow detected: ${overflowHome}px`);
+    await androidPage.screenshot({ path: path.join(SCREENSHOT_DIR, '41-android-transfer-home.png') });
+
+    // Switch to 总览 (Drives) and open AddAccountModal -> verify WebView login tab is first!
+    await androidPage.click('[data-testid="mobile-tab-overview"]');
+    await androidPage.waitForSelector('[data-testid="add-account-btn"]');
+    await androidPage.click('[data-testid="add-account-btn"]');
+    await androidPage.waitForSelector('[data-testid="webview-bind-panel"]');
+    await androidPage.waitForSelector('[data-testid="android-webview-quark-btn"]');
+    await androidPage.waitForTimeout(200);
+    const overflowModal = await androidPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflowModal <= 1, `Android bind modal 390x844 horizontal overflow detected: ${overflowModal}px`);
+    await androidPage.screenshot({ path: path.join(SCREENSHOT_DIR, '42-android-webview-bind.png') });
+    await androidPage.click('[data-testid="close-add-account-modal"]');
+
+    // Switch to 搜盘 & 极速发文 and verify zero overflow
+    await androidPage.click('[data-testid="mobile-tab-search"]');
+    await androidPage.waitForSelector('[data-testid="search-results"]');
+    await androidPage.waitForTimeout(200);
+    const overflowSearch = await androidPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflowSearch <= 1, `Android search 390x844 horizontal overflow detected: ${overflowSearch}px`);
+    await androidPage.screenshot({ path: path.join(SCREENSHOT_DIR, '43-android-search.png') });
+    console.log('  📸 41/42/43 — 安卓独立模式 390x844（5-Tab底栏 / 官方网页一键登录首显 / 0横向溢出）');
+
     // 14. Chrome / Edge MV3 Extension SidePanel Direct UI Verification
     const extHtmlPath = path.resolve(process.cwd(), 'extension', 'dist', 'sidepanel.html');
     assert.ok(fs.existsSync(extHtmlPath), '请先运行 npm run build:extension 构建浏览器插件');

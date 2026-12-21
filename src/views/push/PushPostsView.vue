@@ -19,6 +19,7 @@ import {
 } from '@shared/syncPlatforms';
 import { api } from '@/api/client';
 import { pushApi } from '@/api/pushClient';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
@@ -50,6 +51,7 @@ const emit = defineEmits<{
 
 const toast = useToast();
 const { hideDemoData, refreshWorkspaceMode } = useWorkspaceMode();
+const isAndroidApp = computed(() => isAndroidNative());
 
 // Composer fields
 const title = ref('');
@@ -295,6 +297,24 @@ onMounted(() => {
 
 <template>
   <div class="space-y-6 max-w-7xl mx-auto" data-testid="push-posts-view">
+    <div
+      v-if="isAndroidApp"
+      data-testid="android-desktop-companion-notice"
+      class="rounded-2xl bg-[#EEF4FF] border border-[#BFDBFE] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+    >
+      <div class="text-xs sm:text-sm text-[#1F2437] leading-relaxed">
+        <strong class="text-[#1254CC]">💻 电脑端配套功能说明：</strong>
+        浏览器插件一键多平台同步属于电脑桌面端（Chrome / Edge）配套能力；在安卓手机上，建议直接使用「极速发文」一键存高清海报到相册并拉起系统分享到微信/小红书/抖音/QQ！
+      </div>
+      <button
+        type="button"
+        class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#1769F5] text-white text-xs font-extrabold shrink-0"
+        @click="emit('navigate', 'push_mobile_express')"
+      >
+        切到手机极速发文 →
+      </button>
+    </div>
+
     <PageGuideBanner
       page-key="push_posts"
       purpose="电脑端零配置一键发帖台：不用填任何接口密钥或复杂参数！写好或导入刚转链出的资源，点一下复制图文或打开「盘了嘛助手」浏览器插件，一键同步到 22 个主流内容平台（覆盖 20+ 图文/社媒/知识/技术平台）！"

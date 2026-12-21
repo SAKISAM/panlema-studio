@@ -3,6 +3,11 @@ import { computed, onMounted, ref, watch } from 'vue';
 import type { DriveType, PushDraftPayload, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_MAP } from '@/constants/drives';
+import {
+  isAndroidNative,
+  nativeSaveImageToGallery,
+  nativeShareContent,
+} from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -239,12 +244,28 @@ async function copyToClipboardSafe(text: string): Promise<boolean> {
   }
 }
 
-function downloadCardImage(filenamePrefix = 'panlema-promo') {
+async function downloadCardImage(filenamePrefix = 'panlema-promo') {
   if (!cardDataUrl.value) regenerateCard();
   if (!cardDataUrl.value) return;
+  const filename = `${filenamePrefix}-${cardRatio.value.replace(':', 'x')}-${Date.now()}.png`;
+  if (isAndroidNative()) {
+    try {
+      const res = await nativeSaveImageToGallery({
+        base64: cardDataUrl.value,
+        filename,
+        mimeType: 'image/png',
+      });
+      if (res.saved) {
+        toast.success(`✅ 高清海报已保存到手机相册（${res.path || 'Pictures/Panlema'}）！`);
+        return;
+      }
+    } catch (err: any) {
+      toast.error(err?.message || '保存到相册失败，请长按图片保存');
+    }
+  }
   const a = document.createElement('a');
   a.href = cardDataUrl.value;
-  a.download = `${filenamePrefix}-${cardRatio.value.replace(':', 'x')}.png`;
+  a.download = filename;
   a.click();
 }
 
@@ -258,6 +279,22 @@ async function handleStep1Prepare(spec: ExpressPlatformSpec) {
   const copyText = getPlatformCopy(spec);
   await copyToClipboardSafe(copyText);
 
+  if (isAndroidNative()) {
+    try {
+      await nativeSaveImageToGallery({
+        base64: cardDataUrl.value,
+        filename: `panlema-${spec.id}-${Date.now()}.png`,
+        mimeType: 'image/png',
+      });
+      toast.success(`✅ 第 1 步完成：已复制【${spec.name}】文案并把高清海报存入手机相册！`);
+    } catch {
+      showLongPressModal.value = true;
+      toast.success(`✅ 已复制【${spec.name}】文案！可点下方保存配图`);
+    }
+    step1DoneMap.value[spec.id] = true;
+    return;
+  }
+
   const isTouchMobile =
     typeof navigator !== 'undefined' && /iphone|ipad|ipod|android/i.test(navigator.userAgent);
 
@@ -266,14 +303,33 @@ async function handleStep1Prepare(spec: ExpressPlatformSpec) {
     showLongPressModal.value = true;
     toast.success(`✅ 已复制【${spec.name}】成品文案！长按弹出配图可存相册，随后点第 2 步直达 App！`);
   } else {
-    downloadCardImage(`panlema-${spec.id}`);
+    void downloadCardImage(`panlema-${spec.id}`);
     toast.success(`✅ 第 1 步完成：已复制【${spec.name}】成品文案并下载高清配图！`);
   }
 
   step1DoneMap.value[spec.id] = true;
 }
 
-function handleStep2LaunchApp(spec: ExpressPlatformSpec) {
+async function handleStep2LaunchApp(spec: ExpressPlatformSpec) {
+  if (isAndroidNative()) {
+    if (cardRatio.value !== spec.defaultRatio) {
+      cardRatio.value = spec.defaultRatio;
+      regenerateCard();
+    }
+    const copyText = getPlatformCopy(spec);
+    try {
+      await nativeShareContent({
+        text: copyText,
+        imageBase64: cardDataUrl.value,
+        title: `分享到 ${spec.name}`,
+      });
+      toast.success(`已复制文案并拉起系统分享面板，直接选择「${spec.name}」发送！`);
+      return;
+    } catch {
+      // Fall back to scheme launch below
+    }
+  }
+
   const isTouchMobile =
     typeof navigator !== 'undefined' && /iphone|ipad|ipod|android/i.test(navigator.userAgent);
 

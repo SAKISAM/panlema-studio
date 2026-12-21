@@ -34,8 +34,26 @@ import type {
 } from '@shared/types';
 
 import { notifyVipRequired, VipRequiredError } from './vipError';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
+import { handleMobileApiRequest } from '@/mobile-engine/router';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  if (isAndroidNative()) {
+    const mobileRes = await handleMobileApiRequest(url, init);
+    if (!mobileRes.ok) {
+      if (mobileRes.status === 403 && mobileRes.data?.code === 'VIP_REQUIRED') {
+        const feature = String(mobileRes.data?.feature || '');
+        notifyVipRequired(feature);
+        throw new VipRequiredError(
+          mobileRes.data?.error || '该功能为盘了嘛 VIP 升级版专属，请先输入 VIP 激活码解锁',
+          feature
+        );
+      }
+      throw new Error(mobileRes.data?.error || '刚才操作没成功，请稍后再试一次');
+    }
+    return mobileRes.data as T;
+  }
+
   const res = await fetch(url, {
     ...init,
     headers: {
@@ -65,6 +83,27 @@ export const api = {
   },
 
   async activateLicense(code: string): Promise<LicenseActivateResponse> {
+    if (isAndroidNative()) {
+      const mobileRes = await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      });
+      if (!mobileRes.ok) {
+        return {
+          ok: false,
+          tier: 'free',
+          isVip: false,
+          activatedAt: null,
+          codeMasked: null,
+          expiresAt: null,
+          source: 'none',
+          vipFeatures: [],
+          error: mobileRes.data?.error || '激活码无效，请核对后重试，或扫码添加网盘指导老师企业微信获取 VIP 激活码',
+        };
+      }
+      return mobileRes.data as LicenseActivateResponse;
+    }
+
     const res = await fetch('/api/license/activate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

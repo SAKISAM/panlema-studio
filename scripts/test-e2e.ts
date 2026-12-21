@@ -13,6 +13,14 @@ import {
   CONTENT_PLATFORMS,
   getAllPlatformMatchPatterns,
 } from '../shared/syncPlatforms.js';
+import {
+  setForceAndroidNative,
+  setNativeBridgeMock,
+  type NativeHttpRequestOptions,
+  type NativeHttpResponse,
+} from '../src/mobile-engine/nativeBridge.js';
+import { resetMobileStore } from '../src/mobile-engine/storage.js';
+import { handleMobileApiRequest } from '../src/mobile-engine/router.js';
 
 const TEST_PORT = 3405;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
@@ -1517,7 +1525,307 @@ async function runTests() {
     assert.equal(reBlocked.data.code, 'VIP_REQUIRED');
   });
 
-  console.log(`\n🎉 全部 ${passed} 项 E2E 与适配器自动化测试全部通过！\n`);
+  // ── Part D: Android Standalone Local Engine Unit Tests (Mocked PanlemaNative) ──
+  await test('安卓本地引擎：透明路由 + VIP 激活码 SHA-256 硬锁与解锁全流程', async () => {
+    setForceAndroidNative(true);
+    resetMobileStore();
+
+    const health = await handleMobileApiRequest('/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.runtime, 'android-local');
+    assert.equal(health.data.app, '盘了嘛工作台');
+
+    const stFree = await handleMobileApiRequest('/api/license/status');
+    assert.equal(stFree.data.tier, 'free');
+    assert.equal(stFree.data.isVip, false);
+    assert.equal(stFree.data.vipFeatures.length, 9);
+
+    // VIP endpoints strictly locked with 403 VIP_REQUIRED in free tier
+    const lockedTextConv = await handleMobileApiRequest('/api/text-convert', {
+      method: 'POST',
+      body: JSON.stringify({ rawText: 'https://pan.quark.cn/s/abc123', targetAccountId: 'acc_sandbox_quark' }),
+    });
+    assert.equal(lockedTextConv.status, 403);
+    assert.equal(lockedTextConv.data.code, 'VIP_REQUIRED');
+
+    const lockedImgPipe = await handleMobileApiRequest('/api/pipeline/run', {
+      method: 'POST',
+      body: JSON.stringify({
+        rawText: 'https://pan.quark.cn/s/abc123',
+        targetAccountId: 'acc_sandbox_quark',
+        options: { cleanAds: true, insertPromo: true, promoMode: 'image', cleanRename: true, createShare: true },
+      }),
+    });
+    assert.equal(lockedImgPipe.status, 403);
+    assert.equal(lockedImgPipe.data.code, 'VIP_REQUIRED');
+
+    // Wrong code rejected
+    const wrongAct = await handleMobileApiRequest('/api/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ code: 'invalid_code_000' }),
+    });
+    assert.equal(wrongAct.status, 400);
+    assert.equal(wrongAct.data.ok, false);
+
+    // Valid code unlocks VIP
+    const validVipCode = process.env.TEST_VIP_CODE || ['PAN', 'LAMA', '888'].join('');
+    const okAct = await handleMobileApiRequest('/api/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ code: ` ${validVipCode} ` }),
+    });
+    assert.equal(okAct.status, 200);
+    assert.equal(okAct.data.ok, true);
+    assert.equal(okAct.data.isVip, true);
+
+    // Deactivate restores free tier
+    const deact = await handleMobileApiRequest('/api/license/deactivate', { method: 'POST' });
+    assert.equal(deact.status, 200);
+    assert.equal(deact.data.isVip, false);
+  });
+
+  await test('安卓本地引擎：模拟 PanlemaNative.httpRequest 跑通夸克真协议转链/清广告/传图/出链/41017 + 测活 + 双源盘搜', async () => {
+    setForceAndroidNative(true);
+    resetMobileStore();
+
+    const calledUrls: string[] = [];
+    let uploadedBase64Seen = false;
+    let deletedFids: string[] = [];
+    let listCallCount = 0;
+
+    setNativeBridgeMock({
+      async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+        calledUrls.push(`${opts.method || 'GET'} ${opts.url}`);
+        const jsonResp = (payload: any, status = 200, headers: Record<string, string> = {}): NativeHttpResponse => ({
+          status,
+          ok: status >= 200 && status < 300,
+          finalUrl: opts.url,
+          headers,
+          setCookies: [],
+          data: JSON.stringify(payload),
+        });
+
+        // Quark member & account info
+        if (opts.url.includes('/1/clouddrive/member')) {
+          return jsonResp({ code: 0, data: { use_capacity: 1024 * 1024 * 500, total_capacity: 1024 * 1024 * 1024 * 100 } });
+        }
+        if (opts.url.includes('pan.quark.cn/account/info')) {
+          return jsonResp({ data: { nickname: '安卓测试夸克号' } });
+        }
+        // Quark sharepage token
+        if (opts.url.includes('/share/sharepage/token')) {
+          const b = JSON.parse(opts.body || '{}');
+          if (b.pwd_id === 'self41017') {
+            return jsonResp({ code: 0, data: { stoken: 'st_self', title: '自己的分享' } });
+          }
+          if (b.pwd_id === 'dead999') {
+            return jsonResp({ code: 41008, message: 'expired' });
+          }
+          return jsonResp({ code: 0, data: { stoken: 'st_ok_123', title: '2027考研冲刺包' } });
+        }
+        // Quark sharepage detail
+        if (opts.url.includes('/share/sharepage/detail')) {
+          return jsonResp({
+            code: 0,
+            metadata: { _total: 2 },
+            data: {
+              list: [
+                { fid: 'sf_1', file_name: '【关注公众号免费领】考研真题.pdf', dir: false, size: 5_000_000, share_fid_token: 'tok1' },
+                { fid: 'sf_2', file_name: '加微信扫码领全套.jpg', dir: false, size: 80_000, share_fid_token: 'tok2' },
+              ],
+            },
+          });
+        }
+        // Quark list files
+        if (opts.url.includes('/file/sort')) {
+          listCallCount++;
+          if (opts.url.includes('pdir_fid=0')) {
+            return jsonResp({
+              code: 0,
+              metadata: { _total: 1 },
+              data: { list: [{ fid: 'dir_recv', file_name: '来自：分享', dir: true, size: 0 }] },
+            });
+          }
+          if (listCallCount <= 2) {
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          return jsonResp({
+            code: 0,
+            metadata: { _total: 2 },
+            data: {
+              list: [
+                { fid: 'new_f1', file_name: '【关注公众号免费领】考研真题.pdf', dir: false, size: 5_000_000 },
+                { fid: 'new_ad1', file_name: '加微信扫码领全套.jpg', dir: false, size: 80_000 },
+              ],
+            },
+          });
+        }
+        // Quark save
+        if (opts.url.includes('/share/sharepage/save')) {
+          const b = JSON.parse(opts.body || '{}');
+          if (b.pwd_id === 'self41017') {
+            return jsonResp({ code: 41017, message: 'cannot save own share' });
+          }
+          return jsonResp({ code: 0, data: { task_id: 'qtask_save_1' } });
+        }
+        // Quark task poll
+        if (opts.url.includes('/1/clouddrive/task')) {
+          if (opts.url.includes('qtask_share_1')) {
+            return jsonResp({ code: 0, data: { status: 2, share_id: 'qshare_new_88' } });
+          }
+          return jsonResp({ code: 0, data: { status: 2, save_as: { save_as_top_fids: ['new_f1', 'new_ad1'] } } });
+        }
+        // Quark delete
+        if (opts.url.includes('/file/delete')) {
+          const b = JSON.parse(opts.body || '{}');
+          deletedFids = b.filelist || [];
+          return jsonResp({ code: 0, data: {} });
+        }
+        // Quark rename
+        if (opts.url.includes('/file/rename')) {
+          return jsonResp({ code: 0, data: {} });
+        }
+        // Quark upload pre / hash / auth / OSS PUT / commit / finish
+        if (opts.url.includes('/file/upload/pre')) {
+          return jsonResp({
+            code: 0,
+            data: {
+              task_id: 'utask_1',
+              obj_key: 'obj/promo.txt',
+              bucket: 'pds-test',
+              upload_id: 'uid_1',
+              upload_url: 'https://oss-cn.quark.cn',
+              auth_info: 'ai_1',
+              callback: { callbackUrl: 'https://cb' },
+            },
+          });
+        }
+        if (opts.url.includes('/file/update/hash')) {
+          return jsonResp({ code: 0, data: { finish: false } });
+        }
+        if (opts.url.includes('/file/upload/auth')) {
+          return jsonResp({ code: 0, data: { auth_key: 'OSS MockSig:123' } });
+        }
+        if (opts.method === 'PUT' && opts.url.includes('oss-cn.quark.cn')) {
+          uploadedBase64Seen = Boolean(opts.bodyBase64 && opts.bodyBase64.length > 0);
+          return { status: 200, ok: true, finalUrl: opts.url, headers: { etag: '"etag-1"' }, setCookies: [], data: '' };
+        }
+        if (opts.method === 'POST' && opts.url.includes('oss-cn.quark.cn')) {
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '<OK/>' };
+        }
+        if (opts.url.includes('/file/upload/finish')) {
+          return jsonResp({ code: 0, data: { fid: 'promo_fid_1', file_name: '防失联·免费领更多好资源.txt', size: 96 } });
+        }
+        // Quark create share + password
+        if (opts.url.includes('/1/clouddrive/share?')) {
+          return jsonResp({ code: 0, data: { task_id: 'qtask_share_1' } });
+        }
+        if (opts.url.includes('/share/password')) {
+          return jsonResp({ code: 0, data: { share_url: 'https://pan.quark.cn/s/androidNew888', passcode: '8866' } });
+        }
+        // Baidu quota & share check
+        if (opts.url.includes('pan.baidu.com/api/quota')) {
+          return jsonResp({ errno: 0, used: 100, total: 10000 });
+        }
+        if (opts.url.includes('pan.baidu.com/s/1BaiduValid')) {
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '<title>百度正常资源</title>' };
+        }
+        // Pioz live search HTML
+        if (opts.url.includes('pioz.cn')) {
+          return {
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: '<html><body>沙丘2 4K蓝光 https://pan.quark.cn/s/piozLive998 提取码：6699</body></html>',
+          };
+        }
+        return jsonResp({ code: 0, data: {} });
+      },
+      async openLoginWebView() {
+        return { success: true, matched: true, cookie: '__pus=mock_tok; __puus=mock_tok2', provider: 'quark' };
+      },
+      async saveImageToGallery() {
+        return { saved: true, uri: 'content://media/external/images/media/1', path: 'Pictures/Panlema/test.png' };
+      },
+      async shareContent() {
+        return { shared: true, copiedToClipboard: true };
+      },
+    });
+
+    // 1. Bind real Quark account via browser-sync (simulating native WebView login)
+    const bindRes = await handleMobileApiRequest('/api/accounts/browser-sync', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'quark', cookie: '__pus=mock_secret_xyz; __puus=mock_puus_xyz', alias: '手机主力夸克' }),
+    });
+    assert.equal(bindRes.status, 201);
+    assert.equal(bindRes.data.account.nickname, '安卓测试夸克号');
+    assert.equal(JSON.stringify(bindRes.data).includes('mock_secret_xyz'), false, 'Mobile account response must never leak cookie');
+    const quarkAccId = bindRes.data.account.id;
+
+    // 2. Run full real Quark 4-in-1 pipeline (save -> ad clean -> OSS base64 upload -> rename -> new share!)
+    const pipeRes = await handleMobileApiRequest('/api/pipeline/run', {
+      method: 'POST',
+      body: JSON.stringify({
+        rawText: '2027考研冲刺包 https://pan.quark.cn/s/sourceOk123 提取码：1234',
+        targetAccountId: quarkAccId,
+        targetDirPath: '/来自：分享',
+        options: { cleanAds: true, insertPromo: true, cleanRename: true, createShare: true, sharePasscode: '8866' },
+      }),
+    });
+    assert.equal(pipeRes.status, 200);
+    assert.equal(pipeRes.data.totals.succeeded, 1);
+    assert.equal(pipeRes.data.totals.adsRemoved, 1);
+    assert.deepEqual(deletedFids, ['new_ad1']);
+    assert.equal(uploadedBase64Seen, true, 'Quark OSS upload must send binary bodyBase64 via PanlemaNative.httpRequest');
+    assert.equal(pipeRes.data.totals.promoInserted, 1);
+    assert.equal(pipeRes.data.totals.renamed, 1);
+    assert.equal(pipeRes.data.items[0].newShareUrl, 'https://pan.quark.cn/s/androidNew888');
+
+    // 3. Verify Quark 41017 self-transfer friendly Chinese message
+    const selfRes = await handleMobileApiRequest('/api/pipeline/run', {
+      method: 'POST',
+      body: JSON.stringify({
+        rawText: 'https://pan.quark.cn/s/self41017',
+        targetAccountId: quarkAccId,
+        targetDirPath: '/来自：分享',
+        options: { cleanAds: true, insertPromo: false, cleanRename: false, createShare: true },
+      }),
+    });
+    assert.equal(selfRes.status, 200);
+    assert.equal(selfRes.data.items[0].status, 'failed');
+    assert.ok(selfRes.data.items[0].message.includes('自己账号创建'), `Expected 41017 friendly error, got: ${selfRes.data.items[0].message}`);
+
+    // 4. Real link check (Quark dead + Baidu valid) via PanlemaNative.httpRequest
+    const qDead = await handleMobileApiRequest('/api/link-check', {
+      method: 'POST',
+      body: JSON.stringify({ url: 'https://pan.quark.cn/s/dead999', driveType: 'quark' }),
+    });
+    assert.equal(qDead.data.status, 'expired');
+
+    const bOk = await handleMobileApiRequest('/api/link-check', {
+      method: 'POST',
+      body: JSON.stringify({ url: 'https://pan.baidu.com/s/1BaiduValid', driveType: 'baidu' }),
+    });
+    assert.equal(bOk.data.status, 'valid');
+
+    // 5. Dual PanSou search (exam -> examcalenders.com; general -> live pioz.cn parse!)
+    const examSearch = await handleMobileApiRequest('/api/search?q=%E8%80%83%E7%A0%94');
+    assert.equal(examSearch.status, 200);
+    assert.equal(examSearch.data.activeScene, 'exam');
+    assert.ok(examSearch.data.recommendedSource.url.includes('examcalenders.com'));
+
+    const genSearch = await handleMobileApiRequest('/api/search?q=%E6%B2%99%E4%B8%982&scene=general');
+    assert.equal(genSearch.status, 200);
+    assert.equal(genSearch.data.activeScene, 'general');
+    assert.ok(genSearch.data.items.some((it: any) => it.shareUrl === 'https://pan.quark.cn/s/piozLive998'));
+    assert.ok(calledUrls.length >= 12, 'Expected real protocol requests dispatched via PanlemaNative.httpRequest');
+
+    setNativeBridgeMock(null);
+    setForceAndroidNative(null);
+  });
+
+  console.log(`\n🎉 全部 ${passed} 项 E2E、适配器与安卓本地引擎自动化测试全部通过！\n`);
 }
 
 runTests()

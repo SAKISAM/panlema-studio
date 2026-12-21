@@ -25,8 +25,26 @@ import type {
 } from '@shared/types';
 
 import { notifyVipRequired, VipRequiredError } from './vipError';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
+import { handleMobileApiRequest } from '@/mobile-engine/router';
 
 async function pushReq<T>(url: string, init?: RequestInit): Promise<T> {
+  if (isAndroidNative()) {
+    const mobileRes = await handleMobileApiRequest(url, init);
+    if (!mobileRes.ok) {
+      if (mobileRes.status === 403 && mobileRes.data?.code === 'VIP_REQUIRED') {
+        const feature = String(mobileRes.data?.feature || '');
+        notifyVipRequired(feature);
+        throw new VipRequiredError(
+          mobileRes.data?.error || '该功能为盘了嘛 VIP 升级版专属，请先输入 VIP 激活码解锁',
+          feature
+        );
+      }
+      throw new Error(mobileRes.data?.error || '分发操作遇到了一点状况，请稍后再试');
+    }
+    return mobileRes.data as T;
+  }
+
   const res = await fetch(url, {
     ...init,
     headers: {

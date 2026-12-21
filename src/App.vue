@@ -53,6 +53,8 @@ import {
 
 import BrandMark from '@/components/BrandMark.vue';
 import RightsModal from '@/components/RightsModal.vue';
+import { App as CapacitorApp } from '@capacitor/app';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 
@@ -134,11 +136,20 @@ const {
 } = useLicense();
 const {
   hasRealAccounts,
+  realAccounts,
   hideDemoData,
   sandboxAccounts,
   refreshWorkspaceMode,
   toggleShowDemoSandbox,
 } = useWorkspaceMode();
+
+const isAndroidApp = computed(() => isAndroidNative());
+const activeAccountSummary = computed(() => {
+  if (realAccounts.value.length > 0) {
+    return `${realAccounts.value.length} 个网盘在线`;
+  }
+  return '体验模式';
+});
 
 const ONBOARDING_KEY = 'panlema_studio_onboarding_seen_v1';
 
@@ -272,9 +283,10 @@ const ROUTE_TO_PAGE: Record<string, NavPageKey> = {
 };
 
 const mobileBottomItems: Array<{ key: NavPageKey; label: string; icon: any; testId: string }> = [
-  { key: 'transfer', label: '⚡ 转链', icon: Zap, testId: 'mobile-tab-transfer' },
-  { key: 'push_mobile_express', label: '🚀 极速发', icon: Rocket, testId: 'mobile-tab-express' },
-  { key: 'drives', label: '☁️ 网盘', icon: Cloud, testId: 'mobile-tab-drives' },
+  { key: 'drives', label: '总览', icon: Cloud, testId: 'mobile-tab-overview' },
+  { key: 'transfer', label: '一键转链', icon: Zap, testId: 'mobile-tab-transfer' },
+  { key: 'search', label: '搜盘', icon: Search, testId: 'mobile-tab-search' },
+  { key: 'push_mobile_express', label: '极速发文', icon: Rocket, testId: 'mobile-tab-express' },
 ];
 
 const activePageTitle = computed(() => {
@@ -376,11 +388,38 @@ watch(activePage, () => {
   }
 });
 
+let backButtonHandle: { remove: () => Promise<void> } | null = null;
+
 onMounted(async () => {
   syncRouteFromUrl();
   window.addEventListener('hashchange', syncRouteFromUrl);
   void refreshUnreadBadge();
   await Promise.all([refreshWorkspaceMode(), refreshLicense()]);
+  if (isAndroidNative()) {
+    try {
+      backButtonHandle = await CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+        if (mobileDrawerOpen.value) {
+          mobileDrawerOpen.value = false;
+          return;
+        }
+        if (showVipModal.value) {
+          closeVipModal();
+          return;
+        }
+        if (activePage.value !== 'transfer') {
+          navigate('transfer');
+          return;
+        }
+        if (canGoBack) {
+          window.history.back();
+        } else {
+          void CapacitorApp.exitApp();
+        }
+      });
+    } catch {
+      // Non-fatal in browser preview
+    }
+  }
   // Only show onboarding demo modal on fresh instances with no real drive account bound yet
   if (!hasRealAccounts.value) {
     try {
@@ -395,6 +434,9 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('hashchange', syncRouteFromUrl);
+  if (backButtonHandle) {
+    void backButtonHandle.remove().catch(() => {});
+  }
 });
 </script>
 
@@ -492,21 +534,27 @@ onUnmounted(() => {
     <!-- Main Area Wrapper -->
     <div class="flex-1 flex flex-col min-w-0 transition-all duration-200" :class="sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-68'">
       <!-- Global Top Header Bar (Desktop + Mobile) -->
-      <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAE6DF] px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
+      <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAE6DF] px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
           <button
             type="button"
             data-testid="mobile-menu-btn"
-            class="lg:hidden p-2 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] text-slate-700"
+            class="lg:hidden min-w-[40px] min-h-[40px] p-2 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] text-slate-700 flex items-center justify-center shrink-0"
             aria-label="打开完整菜单"
             @click="mobileDrawerOpen = true"
           >
             <Menu class="w-5 h-5" />
           </button>
-          <div class="font-extrabold text-sm sm:text-base text-slate-900 truncate">{{ activePageTitle }}</div>
+          <BrandMark size="sm" badge class="lg:hidden shrink-0" />
+          <div class="min-w-0">
+            <div class="font-extrabold text-sm sm:text-base text-slate-900 truncate">{{ activePageTitle }}</div>
+            <div v-if="isAndroidApp" class="lg:hidden text-[10px] font-bold text-emerald-700 truncate">
+              {{ activeAccountSummary }} · 本机独立运行
+            </div>
+          </div>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             v-if="hasRealAccounts && sandboxAccounts.length > 0"
             type="button"
@@ -530,7 +578,7 @@ onUnmounted(() => {
           <button
             type="button"
             data-testid="top-rights-mode-btn"
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold transition"
+            class="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-xl border text-xs font-extrabold transition shrink-0"
             :class="
               isVip
                 ? 'panlema-vip-pill hover:brightness-95'
@@ -539,20 +587,23 @@ onUnmounted(() => {
             :title="isVip ? '已激活盘了嘛 VIP，点击查看权益或管理激活状态' : '当前为免费版，点击输入 VIP 激活码解锁升级版功能'"
             @click="openVipModal()"
           >
-            <Crown v-if="!isVip" class="w-3.5 h-3.5 text-[#1769F5]" />
+            <Crown v-if="!isVip" class="w-3.5 h-3.5 text-[#1769F5] shrink-0" />
             <template v-if="isVip">
-              <span>👑 盘了嘛 VIP</span>
+              <span class="hidden sm:inline">👑 盘了嘛 VIP</span>
+              <span class="sm:hidden">👑 VIP</span>
             </template>
             <template v-else>
               <span class="hidden xl:inline">免费版 · 输入 VIP 激活码</span>
-              <span class="xl:hidden">输入 VIP 激活码</span>
+              <span class="hidden sm:inline xl:hidden">输入 VIP 激活码</span>
+              <span class="sm:hidden">VIP</span>
             </template>
           </button>
 
           <button
+            v-if="!isAndroidApp"
             type="button"
             data-testid="top-client-downloads-btn"
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF4FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1254CC] text-xs font-extrabold transition"
+            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF4FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1254CC] text-xs font-extrabold transition"
             @click="navigate('client_downloads')"
           >
             <Download class="w-3.5 h-3.5 text-[#1769F5]" />
@@ -563,7 +614,7 @@ onUnmounted(() => {
           <button
             type="button"
             data-testid="top-open-guide-btn"
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold transition"
+            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold transition"
             @click="navigate('guide')"
           >
             <GraduationCap class="w-4 h-4 text-amber-600" />
@@ -701,36 +752,36 @@ onUnmounted(() => {
       </main>
     </div>
 
-    <!-- Mobile Bottom Navigation Bar (4 Oversized Thumb-Friendly Tabs < 768px / Mobile) -->
+    <!-- Mobile Bottom Navigation Bar (5 Thumb-Friendly Tabs < 768px / Android) -->
     <nav
       data-testid="mobile-bottom-nav"
-      class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#EAE6DF] px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-1.5 shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#EAE6DF] px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
     >
       <button
         v-for="item in mobileBottomItems"
         :key="item.key"
         type="button"
         :data-testid="item.testId"
-        class="min-h-[54px] py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-xs font-extrabold transition active:scale-95"
+        class="min-h-[52px] py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-extrabold transition active:scale-95"
         :class="
           activePage === item.key
-            ? 'text-white bg-blue-600 shadow-md shadow-blue-600/25'
+            ? 'text-white bg-[#1769F5] shadow-md shadow-[#1769F5]/25'
             : 'text-slate-700 hover:bg-[#FAF9F6]'
         "
         @click="navigate(item.key)"
       >
-        <component :is="item.icon" class="w-5 h-5" :class="activePage === item.key ? 'text-amber-300' : 'text-slate-500'" />
-        <span>{{ item.label }}</span>
+        <component :is="item.icon" class="w-4 h-4" :class="activePage === item.key ? 'text-amber-300' : 'text-slate-500'" />
+        <span class="truncate max-w-full">{{ item.label }}</span>
       </button>
       <button
         type="button"
         data-testid="mobile-tab-all"
-        class="min-h-[54px] py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-xs font-extrabold transition active:scale-95"
+        class="min-h-[52px] py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-extrabold transition active:scale-95"
         :class="mobileDrawerOpen ? 'text-white bg-slate-900' : 'text-slate-700 bg-[#FAF9F6] border border-[#EAE6DF]'"
         @click="mobileDrawerOpen = true"
       >
-        <LayoutGrid class="w-5 h-5" />
-        <span>📋 全部功能</span>
+        <LayoutGrid class="w-4 h-4" />
+        <span>更多</span>
       </button>
     </nav>
 
@@ -759,7 +810,7 @@ onUnmounted(() => {
             <X class="w-5 h-5" />
           </button>
         </div>
-        <div class="px-3 pt-3">
+        <div v-if="!isAndroidApp" class="px-3 pt-3">
           <button
             type="button"
             class="w-full py-2.5 px-3 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-extrabold flex items-center justify-center gap-1.5"

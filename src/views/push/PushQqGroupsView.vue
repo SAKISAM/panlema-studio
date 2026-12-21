@@ -10,6 +10,7 @@ import type {
 } from '@shared/types';
 import { api } from '@/api/client';
 import { pushApi } from '@/api/pushClient';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { DRIVE_MAP, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
@@ -41,6 +42,7 @@ const emit = defineEmits<{
 
 const toast = useToast();
 const { hideDemoData, refreshWorkspaceMode } = useWorkspaceMode();
+const isAndroidApp = computed(() => isAndroidNative());
 
 // Step 1: Resource & QQ short message
 const shares = ref<ShareRecord[]>([]);
@@ -301,6 +303,14 @@ onMounted(() => {
 
 <template>
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="push-qq-groups-view">
+    <div
+      v-if="isAndroidApp"
+      class="rounded-2xl bg-[#EEF4FF] border border-[#BFDBFE] p-4 text-xs sm:text-sm text-[#1F2437] leading-relaxed"
+    >
+      <strong class="text-[#1254CC]">📱 安卓手机端提示：</strong>
+      上方「3 步复制转发 + 打卡」可在手机直接顺畅使用；底部的本地 QQ 机器人属于电脑桌面端配套能力，手机端无需配置。
+    </div>
+
     <PageGuideBanner
       page-key="push_qq_groups"
       purpose="极致简单的 3 步 QQ 群极速群发：不需要懂任何协议、端口或机器人 Token！像微信备忘录一样记几个群名，一键复制消息 → 跳 QQ 粘贴发群 → 点「✓ 已发」打卡计数！"

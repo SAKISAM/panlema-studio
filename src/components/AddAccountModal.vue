@@ -10,6 +10,7 @@ import type {
 import { DRIVE_LIST, DRIVE_MAP, formatBytes } from '@/constants/drives';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
+import { isAndroidNative, nativeOpenLoginWebView } from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
@@ -25,6 +26,7 @@ import {
   RefreshCw,
   Smartphone,
   Clock,
+  Globe,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -41,8 +43,14 @@ const toast = useToast();
 const { isVip, requireVipAction } = useLicense();
 const { hasRealAccounts } = useWorkspaceMode();
 
-type BindTab = 'qr' | 'cookie';
-const activeTab = ref<BindTab>('qr');
+const isAndroidApp = computed(() => isAndroidNative());
+
+type BindTab = 'webview' | 'qr' | 'cookie';
+const activeTab = ref<BindTab>(isAndroidNative() ? 'webview' : 'qr');
+const webviewProvider = ref<QrProvider>('quark');
+const webviewAlias = ref('');
+const webviewLoggingIn = ref(false);
+const webviewError = ref('');
 
 // ── QR Scan Login State ──────────────────────────────────────────────────────
 const qrProvider = ref<QrProvider>('quark');
@@ -252,20 +260,64 @@ watch(
   () => props.visible,
   (val) => {
     if (val) {
-      activeTab.value = 'qr';
+      activeTab.value = isAndroidNative() ? 'webview' : 'qr';
       qrProvider.value = props.initialProvider || 'quark';
+      webviewProvider.value = qrProvider.value;
       selectedDrive.value = qrProvider.value;
       qrAlias.value = '';
+      webviewAlias.value = '';
+      webviewError.value = '';
       testResult.value = null;
       cookieText.value = '';
       accountName.value = '';
-      void startQrLogin();
+      if (activeTab.value === 'qr') {
+        void startQrLogin();
+      }
     } else {
       requestNonce++;
       stopQrTimers(true);
     }
   }
 );
+
+async function handleNativeWebViewLogin(provider: QrProvider) {
+  if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
+    return;
+  }
+  webviewProvider.value = provider;
+  webviewLoggingIn.value = true;
+  webviewError.value = '';
+  try {
+    const res = await nativeOpenLoginWebView({
+      provider,
+      url: provider === 'baidu' ? 'https://pan.baidu.com/' : 'https://pan.quark.cn/',
+      targetCookieKeys: provider === 'baidu' ? ['BDUSS', 'STOKEN'] : ['__pus', '__puus', '__kps'],
+    });
+    if (res.cancelled) {
+      webviewError.value = '已取消网页登录，你可以随时再点一次按钮登录';
+      return;
+    }
+    if (!res.success || !res.cookie) {
+      webviewError.value = '还没有拿到登录状态，请在弹出的官方页面完成登录后再点右上角「完成授权」';
+      return;
+    }
+    const synced = await api.browserSyncAccount({
+      provider,
+      cookie: res.cookie,
+      alias: webviewAlias.value.trim() || undefined,
+    });
+    toast.success(`🎉 绑定成功！已自动连接「${synced.account?.name || (provider === 'baidu' ? '百度网盘' : '夸克网盘')}」`);
+    emit('created', synced.account || undefined);
+    handleClose();
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) {
+      webviewError.value = err?.message || '网页登录授权失败，请重试或改用扫码/粘贴方式';
+      toast.error(webviewError.value);
+    }
+  } finally {
+    webviewLoggingIn.value = false;
+  }
+}
 
 watch(selectedDrive, () => {
   testResult.value = null;
@@ -359,11 +411,11 @@ async function handleCreateSandbox() {
           <h3 class="text-xl font-extrabold text-slate-900 flex items-center gap-2">
             绑定我的网盘
             <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
-              零门槛扫码
+              {{ isAndroidApp ? '单机直登' : '零门槛扫码' }}
             </span>
           </h3>
           <p class="text-xs text-slate-500 mt-0.5">
-            登录凭证只保存在你自己的电脑本地数据库，绝不上传任何第三方服务器
+            {{ isAndroidApp ? '登录凭证只保存在你自己的手机本地存储中，绝不上传任何第三方服务器' : '登录凭证只保存在你自己的电脑本地数据库，绝不上传任何第三方服务器' }}
           </p>
         </div>
         <button
@@ -378,11 +430,30 @@ async function handleCreateSandbox() {
 
       <!-- Mode Switcher Tabs -->
       <div class="px-6 pt-3.5 bg-white">
-        <div class="grid grid-cols-1 sm:grid-cols-[1.35fr_1fr] gap-2 p-1.5 rounded-2xl bg-[#F4F2ED] border border-[#EAE6DF]">
+        <div
+          class="grid gap-2 p-1.5 rounded-2xl bg-[#F4F2ED] border border-[#EAE6DF]"
+          :class="isAndroidApp ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-[1.35fr_1fr]'"
+        >
+          <button
+            v-if="isAndroidApp"
+            type="button"
+            data-testid="tab-webview-bind"
+            class="min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            :class="
+              activeTab === 'webview'
+                ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-600/15'
+                : 'text-slate-600 hover:text-slate-900'
+            "
+            @click="switchTab('webview')"
+          >
+            <Globe class="w-4 h-4 shrink-0" />
+            <span>官方网页一键登录（推荐）</span>
+          </button>
+
           <button
             type="button"
             data-testid="tab-qr-bind"
-            class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            class="min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
             :class="
               activeTab === 'qr'
                 ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-600/15'
@@ -390,13 +461,13 @@ async function handleCreateSandbox() {
             "
             @click="switchTab('qr')"
           >
-            <span>📱 手机扫码一键绑定（10 秒搞定，推荐）</span>
+            <span>{{ isAndroidApp ? '📱 扫码登录' : '📱 手机扫码一键绑定（10 秒搞定，推荐）' }}</span>
           </button>
 
           <button
             type="button"
             data-testid="tab-cookie-bind"
-            class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            class="min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
             :class="
               activeTab === 'cookie'
                 ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300/60'
@@ -405,15 +476,74 @@ async function handleCreateSandbox() {
             @click="switchTab('cookie')"
           >
             <KeyRound class="w-4 h-4 shrink-0" />
-            <span>高级方式：手动粘贴 Cookie</span>
+            <span>{{ isAndroidApp ? '手动粘贴授权' : '高级方式：手动粘贴 Cookie' }}</span>
           </button>
         </div>
       </div>
 
       <!-- Body -->
       <div class="px-6 py-4 space-y-4 max-h-[82vh] overflow-y-auto">
-        <!-- ══════════ TAB 1: QR CODE SCAN BINDING (DEFAULT) ══════════ -->
-        <div v-if="activeTab === 'qr'" class="space-y-3.5" data-testid="qr-bind-panel">
+        <!-- ══════════ TAB 0 (ANDROID DEFAULT): NATIVE OFFICIAL WEBVIEW LOGIN ══════════ -->
+        <div v-if="activeTab === 'webview'" class="space-y-4" data-testid="webview-bind-panel">
+          <div class="rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 p-4 space-y-1.5">
+            <div class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <Globe class="w-4 h-4 text-[#1769F5]" />
+              单台安卓手机 10 秒直接登录（无需第二台手机扫码）
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              点击下方按钮后，会在本 App 内直接打开夸克/百度官方登录页面；输入手机号验证码登录成功后，点右上角「完成授权」即可自动保存并校验网盘空间，凭证仅存在你自己的手机里！
+            </p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1.5">
+              给这个网盘起个好记的名字（选填）
+            </label>
+            <input
+              v-model="webviewAlias"
+              type="text"
+              placeholder="例如：我的夸克主力号"
+              class="w-full px-4 py-3 rounded-xl border border-[#DFDBD2] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+            />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              data-testid="android-webview-quark-btn"
+              :disabled="webviewLoggingIn"
+              class="min-h-[52px] py-3.5 px-4 rounded-2xl bg-[#1769F5] hover:bg-[#1254CC] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md shadow-[#1769F5]/25 transition"
+              @click="handleNativeWebViewLogin('quark')"
+            >
+              <Loader2 v-if="webviewLoggingIn && webviewProvider === 'quark'" class="w-4 h-4 animate-spin" />
+              <Globe v-else class="w-4 h-4" />
+              登录夸克网盘（主力推荐）
+            </button>
+
+            <button
+              type="button"
+              data-testid="android-webview-baidu-btn"
+              :disabled="webviewLoggingIn"
+              class="min-h-[52px] py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition"
+              @click="handleNativeWebViewLogin('baidu')"
+            >
+              <Loader2 v-if="webviewLoggingIn && webviewProvider === 'baidu'" class="w-4 h-4 animate-spin" />
+              <Globe v-else class="w-4 h-4" />
+              登录百度网盘
+            </button>
+          </div>
+
+          <div
+            v-if="webviewError"
+            class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-bold text-rose-700 flex items-center gap-2"
+          >
+            <AlertCircle class="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{{ webviewError }}</span>
+          </div>
+        </div>
+
+        <!-- ══════════ TAB 1: QR CODE SCAN BINDING (DEFAULT ON DESKTOP) ══════════ -->
+        <div v-else-if="activeTab === 'qr'" class="space-y-3.5" data-testid="qr-bind-panel">
           <!-- Provider Switcher -->
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="flex items-center gap-2">
