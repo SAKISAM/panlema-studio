@@ -8,6 +8,7 @@ import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import { Tv, Plus, RefreshCw, Pause, Play, Trash2, Star, Clock, Loader2, Share2 } from 'lucide-vue-next';
 
 const toast = useToast();
@@ -25,6 +26,10 @@ const sourceUrl = ref('');
 const sourcePasscode = ref('');
 const targetAccountId = ref('');
 const targetDirPath = ref('/智能追更/新剧集');
+const targetDirId = ref('');
+const selectedAccount = computed(
+  () => accounts.value.find((a) => a.id === targetAccountId.value) || null
+);
 const resolution = ref<'4K' | '1080P' | '原盘' | '不限'>('4K');
 const checkTime = ref('20:00');
 const totalEpisodes = ref(24);
@@ -63,6 +68,7 @@ async function handleCreate() {
       sourcePasscode: sourcePasscode.value.trim(),
       targetAccountId: targetAccountId.value,
       targetDirPath: targetDirPath.value.trim() || `/智能追更/${title.value.trim()}`,
+      targetDirId: targetDirId.value || undefined,
       resolution: resolution.value,
       checkTime: checkTime.value,
       totalEpisodes: totalEpisodes.value,
@@ -150,7 +156,13 @@ onMounted(() => {
         <select v-model="targetAccountId" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
           <option v-for="acc in accounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
         </select>
-        <input v-model="targetDirPath" type="text" placeholder="/智能追更/目录名" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
+        <DirectoryPicker
+          v-model="targetDirPath"
+          v-model:dir-id="targetDirId"
+          :account="selectedAccount"
+          placeholder="/智能追更/目录名"
+          compact
+        />
         <div class="grid grid-cols-3 gap-2">
           <select v-model="resolution" class="px-2 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold">
             <option value="4K">4K</option>

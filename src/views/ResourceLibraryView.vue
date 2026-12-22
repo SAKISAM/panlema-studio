@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import type { ResourceLibrary } from '@shared/types';
+import { computed, onMounted, ref, watch } from 'vue';
+import type { ResourceLibrary, ResourceLibraryItem } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import ShareBatchScrapeModal from '@/components/ShareBatchScrapeModal.vue';
 import {
   Library,
@@ -16,9 +18,30 @@ import {
   Share2,
   ArrowLeft,
   FolderPlus,
+  FolderInput,
+  Loader2,
 } from 'lucide-vue-next';
 
 const toast = useToast();
+const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount, defaultDirForAccount } = useWorkspaceMode();
+const accounts = computed(() => visibleAccounts.value);
+const directAccountId = ref('');
+const directTargetDir = ref('/来自：分享');
+const directTargetDirId = ref('');
+const directSavingId = ref('');
+const selectedDirectAccount = computed(
+  () => accounts.value.find((a) => a.id === directAccountId.value) || null
+);
+
+watch(accounts, (list) => {
+  if (list.length > 0 && !list.some((a) => a.id === directAccountId.value)) {
+    const preferred = pickPreferredAccount(list);
+    if (preferred) {
+      directAccountId.value = preferred.id;
+      directTargetDir.value = defaultDirForAccount(preferred);
+    }
+  }
+});
 const libraries = ref<ResourceLibrary[]>([]);
 const activeTab = ref<'my' | 'shared'>('my');
 const selectedLibId = ref('');
@@ -113,8 +136,62 @@ async function exportLibraryText(lib: ResourceLibrary) {
   }
 }
 
-onMounted(() => {
+async function handleDirectSaveItem(it: ResourceLibraryItem) {
+  const accId = directAccountId.value || accounts.value[0]?.id || '';
+  if (!accId) {
+    toast.error('请先绑定一个网盘账号再执行一键直存');
+    return;
+  }
+  if (!it.shareUrl?.trim()) {
+    toast.error('该资源条目缺少有效分享链接');
+    return;
+  }
+  directSavingId.value = it.id;
+  try {
+    const res = await api.runPipeline({
+      links: [
+        {
+          url: it.shareUrl,
+          passcode: it.passcode,
+          driveType: it.driveType,
+          label: it.title,
+        },
+      ],
+      targetAccountId: accId,
+      targetDirPath: directTargetDir.value || '/来自：分享',
+      targetDirId: directTargetDirId.value || undefined,
+      options: {
+        cleanAds: true,
+        insertPromo: false,
+        cleanRename: true,
+        createShare: false,
+      },
+    });
+    if (res.totals.succeeded > 0) {
+      const first = res.items[0];
+      toast.success(`一键直存成功：「${it.title}」已存入 ${first?.savedFolderPath || directTargetDir.value}`);
+    } else {
+      toast.error(res.items[0]?.message || res.summary || '一键直存失败');
+    }
+  } catch (err: any) {
+    toast.error(err.message || '一键直存失败');
+  } finally {
+    directSavingId.value = '';
+  }
+}
+
+onMounted(async () => {
   void loadLibraries();
+  try {
+    const [, setRes] = await Promise.all([refreshWorkspaceMode(), api.getSettings()]);
+    const preferred = pickPreferredAccount(accounts.value, setRes.settings.lastTargetAccountId);
+    if (preferred) {
+      directAccountId.value = preferred.id;
+      directTargetDir.value = defaultDirForAccount(preferred, setRes.settings.lastTargetDir);
+    }
+  } catch {
+    // non-fatal
+  }
 });
 </script>
 
@@ -255,6 +332,30 @@ onMounted(() => {
           <button type="button" class="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleAddItem">确认收录</button>
         </div>
 
+        <div v-if="accounts.length > 0" class="rounded-2xl bg-emerald-50/50 border border-emerald-200/80 p-3 flex flex-col md:flex-row md:items-center gap-2.5">
+          <div class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 shrink-0">
+            <FolderInput class="w-4 h-4 text-emerald-600" />
+            卡片一键直存到：
+          </div>
+          <select
+            v-model="directAccountId"
+            class="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold text-slate-800"
+          >
+            <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
+              {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
+            </option>
+          </select>
+          <div class="flex-1 min-w-[220px]">
+            <DirectoryPicker
+              v-model="directTargetDir"
+              v-model:dir-id="directTargetDirId"
+              :account="selectedDirectAccount"
+              placeholder="/来自：分享"
+              compact
+            />
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div v-for="it in selectedLib.items" :key="it.id" class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-4 flex gap-3.5">
             <div
@@ -282,9 +383,22 @@ onMounted(() => {
               </div>
               <div class="flex items-center justify-between gap-2 text-xs">
                 <span class="font-mono text-blue-700 truncate">{{ it.shareUrl }}</span>
-                <button type="button" class="text-slate-400 hover:text-rose-600 shrink-0" @click="removeItem(it.id)">
-                  <Trash2 class="w-3.5 h-3.5" />
-                </button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    :data-testid="`library-direct-save-${it.id}`"
+                    :disabled="directSavingId === it.id"
+                    class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-[11px] inline-flex items-center gap-1"
+                    @click="handleDirectSaveItem(it)"
+                  >
+                    <Loader2 v-if="directSavingId === it.id" class="w-3 h-3 animate-spin" />
+                    <FolderInput v-else class="w-3 h-3" />
+                    一键直存
+                  </button>
+                  <button type="button" class="text-slate-400 hover:text-rose-600 shrink-0" @click="removeItem(it.id)">
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>

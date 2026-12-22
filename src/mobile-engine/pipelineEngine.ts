@@ -155,23 +155,58 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
   let totalPromoInserted = 0;
   let totalRenamed = 0;
   let totalSharesCreated = 0;
+  let totalShareDegraded = 0;
 
   for (const link of linksToProcess) {
     const itemSteps: TaskStep[] = [];
-    const isSandbox = account.mode === 'sandbox';
+    let effectiveAccount = account;
+    let isSandbox = account.mode === 'sandbox';
 
     try {
       itemSteps.push(makeStep('解析原链接', 'done', `识别为 ${DRIVE_NAMES[link.driveType]}：${link.label}`));
+
+      const shouldAutoMatch = req.autoMatchPlatform !== false;
+      if (!isSandbox && effectiveAccount.driveType !== link.driveType) {
+        if (!shouldAutoMatch) {
+          throw new MobileFriendlyError(
+            `跨平台不匹配：当前选中了「${DRIVE_NAMES[effectiveAccount.driveType]}」真实账号（${effectiveAccount.name}），无法直接转存「${DRIVE_NAMES[link.driveType]}」链接；请切换为「${DRIVE_NAMES[link.driveType]}」真实账号`,
+            400
+          );
+        }
+        const matched =
+          store.accounts.find((a) => a.mode === 'real' && a.driveType === link.driveType && a.status === 'online') ||
+          store.accounts.find((a) => a.mode === 'real' && a.driveType === link.driveType);
+        if (matched) {
+          effectiveAccount = matched;
+          isSandbox = matched.mode === 'sandbox';
+          itemSteps.push(
+            makeStep(
+              '自动匹配同平台账号',
+              'done',
+              `检测到「${DRIVE_NAMES[link.driveType]}」链接，已自动路由至已绑定账号「${matched.name}」`
+            )
+          );
+        } else {
+          throw new MobileFriendlyError(
+            `跨平台不匹配：未绑定「${DRIVE_NAMES[link.driveType]}」真实账号，无法自动转存该平台链接；请先扫码绑定「${DRIVE_NAMES[link.driveType]}」账号`,
+            400
+          );
+        }
+      }
 
       let savedFolderId = 'root';
       let savedFolderPath = targetDirPath;
       let savedFiles: DriveFileItem[] = [];
       let savedTopFids: string[] = [];
       let resourceTitle = link.label;
+      const explicitDirId =
+        effectiveAccount.id === account.id && req.targetDirId && req.targetDirId !== 'root'
+          ? String(req.targetDirId).trim()
+          : '';
 
       if (isSandbox) {
         const t = sandbox.sandboxTransferShare({
-          accountId: account.id,
+          accountId: effectiveAccount.id,
           sourceUrl: link.url,
           title: link.label,
           targetDirPath,
@@ -181,11 +216,13 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         savedFiles = t.savedFiles;
         savedTopFids = [savedFolderId];
         resourceTitle = t.title;
-      } else if (account.driveType === 'quark' && link.driveType === 'quark') {
-        const ensured = await quarkClient.ensureQuarkFolderPath(account.cookie, account.id, targetDirPath);
+      } else if (effectiveAccount.driveType === 'quark' && link.driveType === 'quark') {
+        const ensured = explicitDirId
+          ? { fid: explicitDirId, path: targetDirPath }
+          : await quarkClient.ensureQuarkFolderPath(effectiveAccount.cookie, effectiveAccount.id, targetDirPath);
         const t = await quarkClient.transferQuarkShare(
-          account.cookie,
-          account.id,
+          effectiveAccount.cookie,
+          effectiveAccount.id,
           link.url,
           link.passcode,
           ensured.fid,
@@ -196,11 +233,11 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         savedFiles = t.savedFiles;
         savedTopFids = t.savedTopFids.length > 0 ? t.savedTopFids : savedFiles.map((f) => f.id);
         resourceTitle = t.title || link.label;
-      } else if (account.driveType === 'baidu' && link.driveType === 'baidu') {
-        const ensured = await baiduClient.ensureBaiduFolderPath(account.cookie, account.id, targetDirPath);
+      } else if (effectiveAccount.driveType === 'baidu' && link.driveType === 'baidu') {
+        const ensured = await baiduClient.ensureBaiduFolderPath(effectiveAccount.cookie, effectiveAccount.id, targetDirPath);
         const t = await baiduClient.transferBaiduShare(
-          account.cookie,
-          account.id,
+          effectiveAccount.cookie,
+          effectiveAccount.id,
           link.url,
           link.passcode,
           ensured.path
@@ -210,24 +247,19 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         savedFiles = t.savedFiles;
         savedTopFids = t.savedTopFids.length > 0 ? t.savedTopFids : savedFiles.map((f) => f.id);
         resourceTitle = t.title || link.label;
-      } else if (account.driveType !== link.driveType) {
-        throw new MobileFriendlyError(
-          `跨平台不匹配：当前选中了「${DRIVE_NAMES[account.driveType]}」真实账号（${account.name}），无法直接转存「${DRIVE_NAMES[link.driveType]}」链接；请切换为「${DRIVE_NAMES[link.driveType]}」真实账号`,
-          400
-        );
       } else {
         throw new MobileFriendlyError(
-          `暂不支持「${DRIVE_NAMES[account.driveType]}」真实账号云端自动转存，目前真实模式已打通夸克网盘与百度网盘`,
+          `暂不支持「${DRIVE_NAMES[effectiveAccount.driveType]}」真实账号云端自动转存，目前真实模式已打通夸克网盘与百度网盘`,
           400
         );
       }
 
       let allTransferred: DriveFileItem[] = [...savedFiles];
-      if (!isSandbox && account.driveType === 'quark') {
+      if (!isSandbox && effectiveAccount.driveType === 'quark') {
         for (const top of savedFiles) {
           if (top.isDir) {
             try {
-              const nested = await quarkClient.listQuarkFilesRecursive(account.cookie, account.id, top.id, top.path, {
+              const nested = await quarkClient.listQuarkFilesRecursive(effectiveAccount.cookie, effectiveAccount.id, top.id, top.path, {
                 maxDepth: 3,
                 maxItems: 200,
               });
@@ -237,11 +269,11 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
             }
           }
         }
-      } else if (!isSandbox && account.driveType === 'baidu') {
+      } else if (!isSandbox && effectiveAccount.driveType === 'baidu') {
         for (const top of savedFiles) {
           if (top.isDir) {
             try {
-              const nested = await baiduClient.listBaiduFilesRecursive(account.cookie, account.id, top.path, {
+              const nested = await baiduClient.listBaiduFilesRecursive(effectiveAccount.cookie, effectiveAccount.id, top.path, {
                 maxDepth: 3,
                 maxItems: 200,
               });
@@ -253,7 +285,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         }
       }
 
-      itemSteps.push(makeStep('转存到我的网盘', 'done', `已转存 ${allTransferred.length} 项到 ${savedFolderPath}`));
+      itemSteps.push(makeStep('转存到我的网盘', 'done', `已转存 ${allTransferred.length} 项到「${effectiveAccount.name}」的 ${savedFolderPath}`));
 
       // Clean ads
       let adsRemovedCount = 0;
@@ -262,11 +294,11 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         const adFiles = allTransferred.filter((f) => detectAdFile(f, settings).isAd);
         if (adFiles.length > 0) {
           if (isSandbox) {
-            sandbox.deleteSandboxFiles(account.id, adFiles.map((f) => f.id));
-          } else if (account.driveType === 'quark') {
-            await quarkClient.deleteQuarkFiles(account.cookie, adFiles.map((f) => f.id));
-          } else if (account.driveType === 'baidu') {
-            await baiduClient.deleteBaiduFiles(account.cookie, adFiles.map((f) => f.path));
+            sandbox.deleteSandboxFiles(effectiveAccount.id, adFiles.map((f) => f.id));
+          } else if (effectiveAccount.driveType === 'quark') {
+            await quarkClient.deleteQuarkFiles(effectiveAccount.cookie, adFiles.map((f) => f.id));
+          } else if (effectiveAccount.driveType === 'baidu') {
+            await baiduClient.deleteBaiduFiles(effectiveAccount.cookie, adFiles.map((f) => f.path));
           }
           adsRemovedCount = adFiles.length;
           removedAdNames.push(...adFiles.map((f) => f.name));
@@ -296,7 +328,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
           const names: string[] = [];
           for (const p of promoItems) {
             const created = sandbox.createSandboxFile({
-              accountId: account.id,
+              accountId: effectiveAccount.id,
               parentId: savedFolderId,
               parentPath: savedFolderPath,
               name: p.fileName,
@@ -311,15 +343,15 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
           }
           promoInsertedName = names.join(' + ');
           itemSteps.push(makeStep('植入我的推广素材', 'done', `已自动放入「${promoInsertedName}」`));
-        } else if (account.driveType === 'quark') {
+        } else if (effectiveAccount.driveType === 'quark') {
           try {
             const singleDir = savedFiles.length === 1 && savedFiles[0].isDir ? savedFiles[0] : null;
             const pFid = singleDir ? singleDir.id : savedFolderId;
             const pPath = singleDir ? singleDir.path : savedFolderPath;
             const names: string[] = [];
             for (const p of promoItems) {
-              const up = await quarkClient.uploadQuarkBytes(account.cookie, pFid, p.fileName, p.bytes, p.mimeType, {
-                accountId: account.id,
+              const up = await quarkClient.uploadQuarkBytes(effectiveAccount.cookie, pFid, p.fileName, p.bytes, p.mimeType, {
+                accountId: effectiveAccount.id,
                 parentPath: pPath,
               });
               if (!singleDir) {
@@ -352,12 +384,12 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         for (const p of preview) {
           try {
             if (isSandbox) {
-              sandbox.renameSandboxFile(account.id, p.fileId, p.newName);
-            } else if (account.driveType === 'quark') {
-              await quarkClient.renameQuarkFile(account.cookie, p.fileId, p.newName);
-            } else if (account.driveType === 'baidu') {
+              sandbox.renameSandboxFile(effectiveAccount.id, p.fileId, p.newName);
+            } else if (effectiveAccount.driveType === 'quark') {
+              await quarkClient.renameQuarkFile(effectiveAccount.cookie, p.fileId, p.newName);
+            } else if (effectiveAccount.driveType === 'baidu') {
               const tf = allTransferred.find((f) => f.id === p.fileId);
-              if (tf?.path) await baiduClient.renameBaiduFile(account.cookie, tf.path, p.newName);
+              if (tf?.path) await baiduClient.renameBaiduFile(effectiveAccount.cookie, tf.path, p.newName);
             }
             renamedCount++;
             if (renamedSamples.length < 5) renamedSamples.push({ before: p.originalName, after: p.newName });
@@ -372,72 +404,88 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         itemSteps.push(makeStep('清洗文件名水印', 'skipped', '已按开关跳过'));
       }
 
-      // Create secondary share
+      // Create secondary share (graceful degradation on share failure)
       let newShareId: string | null = null;
       let newShareUrl: string | null = null;
       let newPasscode = (req.options.sharePasscode || '').trim();
-      if (req.options.createShare) {
-        let remoteShareId = '';
-        if (isSandbox) {
-          const sh = sandbox.sandboxCreateShare(account.driveType, resourceTitle, newPasscode);
-          newShareUrl = sh.shareUrl;
-          newPasscode = sh.passcode;
-        } else if (account.driveType === 'quark') {
-          const fids = savedTopFids.length > 0 ? savedTopFids : savedFiles.map((f) => f.id);
-          const sh = await quarkClient.createQuarkShare(
-            account.cookie,
-            fids,
-            resourceTitle,
-            newPasscode,
-            settings.defaultShareExpireDays
-          );
-          newShareUrl = sh.shareUrl;
-          newPasscode = sh.passcode;
-          remoteShareId = sh.shareId;
-        } else if (account.driveType === 'baidu') {
-          const fids = savedTopFids.length > 0 ? savedTopFids : savedFiles.map((f) => f.id);
-          const sh = await baiduClient.createBaiduShare(
-            account.cookie,
-            fids,
-            resourceTitle,
-            newPasscode,
-            settings.defaultShareExpireDays
-          );
-          newShareUrl = sh.shareUrl;
-          newPasscode = sh.passcode;
-          remoteShareId = sh.shareId;
-        }
+      let shareDegraded = false;
+      let shareErrorMessage = '';
 
-        if (newShareUrl) {
-          const now = new Date().toISOString();
-          const shareRec: ShareRecord = {
-            id: genId('shr'),
-            accountId: account.id,
-            accountName: account.name,
-            driveType: account.driveType,
-            title: resourceTitle,
-            sourceUrl: link.url,
-            shareUrl: newShareUrl,
-            passcode: newPasscode,
-            fileIds: savedTopFids,
-            targetDirPath: savedFolderPath,
-            status: 'valid',
-            statusMessage: '转链自动生成，链接绿灯正常',
-            viewsCount: 0,
-            savesCount: 0,
-            expireDays: settings.defaultShareExpireDays,
-            remoteShareId,
-            isSandbox,
-            lastCheckedAt: now,
-            createdAt: now,
-          };
-          store.shares.unshift(shareRec);
-          newShareId = shareRec.id;
-          totalSharesCreated++;
-          itemSteps.push(makeStep('生成我的新分享链接', 'done', `新链接已生成：${newShareUrl}`));
+      if (req.options.createShare) {
+        try {
+          let remoteShareId = '';
+          if (isSandbox) {
+            const sh = sandbox.sandboxCreateShare(effectiveAccount.driveType, resourceTitle, newPasscode);
+            newShareUrl = sh.shareUrl;
+            newPasscode = sh.passcode;
+          } else if (effectiveAccount.driveType === 'quark') {
+            const fids = savedTopFids.length > 0 ? savedTopFids : savedFiles.map((f) => f.id);
+            const sh = await quarkClient.createQuarkShare(
+              effectiveAccount.cookie,
+              fids,
+              resourceTitle,
+              newPasscode,
+              settings.defaultShareExpireDays
+            );
+            newShareUrl = sh.shareUrl;
+            newPasscode = sh.passcode;
+            remoteShareId = sh.shareId;
+          } else if (effectiveAccount.driveType === 'baidu') {
+            const fids = savedTopFids.length > 0 ? savedTopFids : savedFiles.map((f) => f.id);
+            const sh = await baiduClient.createBaiduShare(
+              effectiveAccount.cookie,
+              fids,
+              resourceTitle,
+              newPasscode,
+              settings.defaultShareExpireDays
+            );
+            newShareUrl = sh.shareUrl;
+            newPasscode = sh.passcode;
+            remoteShareId = sh.shareId;
+          }
+
+          if (newShareUrl) {
+            const now = new Date().toISOString();
+            const shareRec: ShareRecord = {
+              id: genId('shr'),
+              accountId: effectiveAccount.id,
+              accountName: effectiveAccount.name,
+              driveType: effectiveAccount.driveType,
+              title: resourceTitle,
+              sourceUrl: link.url,
+              shareUrl: newShareUrl,
+              passcode: newPasscode,
+              fileIds: savedTopFids,
+              targetDirPath: savedFolderPath,
+              status: 'valid',
+              statusMessage: '转链自动生成，链接绿灯正常',
+              viewsCount: 0,
+              savesCount: 0,
+              expireDays: settings.defaultShareExpireDays,
+              remoteShareId,
+              isSandbox,
+              lastCheckedAt: now,
+              createdAt: now,
+            };
+            store.shares.unshift(shareRec);
+            newShareId = shareRec.id;
+            totalSharesCreated++;
+            itemSteps.push(makeStep('生成我的新分享链接', 'done', `新链接已生成：${newShareUrl}`));
+          }
+        } catch (shareErr: any) {
+          shareDegraded = true;
+          totalShareDegraded++;
+          shareErrorMessage = shareErr?.message || '分享接口受限或频率超限';
+          itemSteps.push(
+            makeStep(
+              '生成我的新分享链接',
+              'failed',
+              `文件已成功转存到目标目录 ${savedFolderPath}，但生成分享链接受限：${shareErrorMessage}`
+            )
+          );
         }
       } else {
-        itemSteps.push(makeStep('生成我的新分享链接', 'skipped', '已按开关跳过'));
+        itemSteps.push(makeStep('生成我的新分享链接', 'skipped', '当前为「仅一键转存」模式，已跳过生成分享'));
       }
 
       succeeded++;
@@ -445,17 +493,23 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
       if (promoInsertedName) totalPromoInserted++;
       totalRenamed += renamedCount;
 
+      const itemMessage = !req.options.createShare
+        ? `文件已成功转存到「${effectiveAccount.name}」的 ${savedFolderPath}（仅转存模式）`
+        : shareDegraded
+        ? `文件已成功转存到目标目录 ${savedFolderPath}，但生成分享链接受限：${shareErrorMessage}`
+        : '转链完成！已生成你的专属分享链接';
+
       store.transferRecords.unshift({
         id: genId('tr'),
         mode: 'single',
         sourceUrl: link.url,
         sourceDrive: link.driveType,
         title: resourceTitle,
-        targetAccountId: account.id,
-        targetAccountName: account.name,
+        targetAccountId: effectiveAccount.id,
+        targetAccountName: effectiveAccount.name,
         targetDirPath: savedFolderPath,
         status: 'success',
-        message: '手机端一键转链成功',
+        message: itemMessage,
         savedFileCount: allTransferred.length,
         newShareUrl,
         newPasscode,
@@ -467,7 +521,13 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         sourceDrive: link.driveType,
         title: resourceTitle,
         status: 'success',
-        message: '转链完成！已生成你的专属分享链接',
+        message: itemMessage,
+        transferSucceeded: true,
+        shareDegraded,
+        ...(shareDegraded ? { shareErrorMessage } : {}),
+        targetAccountId: effectiveAccount.id,
+        targetAccountName: effectiveAccount.name,
+        targetDrive: effectiveAccount.driveType,
         savedFolderPath,
         savedFileCount: allTransferred.length,
         adsRemovedCount,
@@ -490,6 +550,11 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         title: link.label,
         status: 'failed',
         message: msg,
+        transferSucceeded: false,
+        shareDegraded: false,
+        targetAccountId: effectiveAccount.id,
+        targetAccountName: effectiveAccount.name,
+        targetDrive: effectiveAccount.driveType,
         savedFolderPath: targetDirPath,
         savedFileCount: 0,
         adsRemovedCount: 0,
@@ -520,7 +585,12 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
     .join('\n\n');
 
   const status = failed === 0 ? 'success' : succeeded > 0 ? 'partial' : 'failed';
-  const summary = `本次共处理 ${linksToProcess.length} 条：成功 ${succeeded} 条，清理广告 ${totalAdsRemoved} 个，植入推广 ${totalPromoInserted} 次，新出分享 ${totalSharesCreated} 条`;
+  const summary =
+    !req.options.createShare && succeeded > 0
+      ? `一键转存完成：成功 ${succeeded}/${linksToProcess.length} 条，已存至目标目录（未生成分享链接）`
+      : totalShareDegraded > 0
+      ? `本次共处理 ${linksToProcess.length} 条：成功转存 ${succeeded} 条，新出分享 ${totalSharesCreated} 条，另有 ${totalShareDegraded} 条已转存但建分享受限`
+      : `本次共处理 ${linksToProcess.length} 条：成功 ${succeeded} 条，清理广告 ${totalAdsRemoved} 个，植入推广 ${totalPromoInserted} 次，新出分享 ${totalSharesCreated} 条`;
 
   overallSteps.push(makeStep('流水线汇总完成', status === 'failed' ? 'failed' : 'done', summary));
   const task = saveMobileTask({

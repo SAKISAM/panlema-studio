@@ -5,6 +5,7 @@ import { db, getSettings, writeSystemLog } from '../db.js';
 import { applyAdvancedRename, detectAdFile } from '../utils/adCleaner.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
+import * as baiduAdapter from '../adapters/baidu.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
 import { requireVip } from '../services/license.js';
@@ -46,8 +47,12 @@ toolsRouter.post(
       files = recursive
         ? await quarkAdapter.listFilesRecursive(account.cookie, account.id, qParent, dirPath)
         : await quarkAdapter.listFiles(account.cookie, account.id, qParent, dirPath);
+    } else if (account.drive_type === 'baidu') {
+      files = recursive
+        ? await baiduAdapter.listFilesRecursive(account.cookie, account.id, dirPath)
+        : await baiduAdapter.listFiles(account.cookie, account.id, dirPath);
     } else {
-      throw new FriendlyError('该真实网盘暂不支持在线扫描，请使用夸克真实号或体验沙盒账号', 400);
+      throw new FriendlyError('该真实网盘暂不支持在线扫描，请使用夸克/百度真实号或体验沙盒账号', 400);
     }
 
     const candidates = files
@@ -74,12 +79,13 @@ toolsRouter.post(
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '');
     const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const filePaths: string[] = Array.isArray(req.body?.filePaths) ? req.body.filePaths : [];
     const fileNames: string[] = Array.isArray(req.body?.fileNames) ? req.body.fileNames : [];
     const dirPath = String(req.body?.path || '/');
 
     const account = getAccountRow(accountId);
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
-    if (fileIds.length === 0) throw new FriendlyError('请至少勾选一个要清理的广告文件', 400);
+    if (fileIds.length === 0 && filePaths.length === 0) throw new FriendlyError('请至少勾选一个要清理的广告文件', 400);
 
     let removedCount = 0;
     if (account.mode === 'sandbox') {
@@ -87,6 +93,15 @@ toolsRouter.post(
     } else if (account.drive_type === 'quark') {
       await quarkAdapter.deleteFiles(account.cookie, fileIds);
       removedCount = fileIds.length;
+    } else if (account.drive_type === 'baidu') {
+      const pathsToDelete =
+        filePaths.length > 0
+          ? filePaths
+          : fileIds.filter((id) => id.startsWith('/'));
+      if (pathsToDelete.length === 0) {
+        throw new FriendlyError('删除百度网盘文件需要提供完整文件路径（filePaths）', 400);
+      }
+      removedCount = await baiduAdapter.deleteFiles(account.cookie, pathsToDelete);
     } else {
       throw new FriendlyError('当前真实网盘暂不支持删除操作', 400);
     }
@@ -173,6 +188,10 @@ toolsRouter.post(
     const targetFolderIds: string[] = Array.isArray(req.body?.targetFolderIds)
       ? req.body.targetFolderIds
       : ['root'];
+    const targetFolderPaths: Record<string, string> =
+      req.body?.targetFolderPaths && typeof req.body.targetFolderPaths === 'object'
+        ? req.body.targetFolderPaths
+        : {};
     const mode: PromoInsertMode =
       req.body?.mode === 'image' || req.body?.mode === 'both' ? req.body.mode : 'text';
     const fileName = String(req.body?.fileName || '').trim();
@@ -187,8 +206,8 @@ toolsRouter.post(
     const account = getAccountRow(accountId);
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
     if (targetFolderIds.length === 0) throw new FriendlyError('请至少选择一个目标文件夹', 400);
-    if (account.mode !== 'sandbox' && account.drive_type !== 'quark') {
-      throw new FriendlyError('真实网盘批量植入推广文件目前支持夸克真实账号，其他网盘请通过官方客户端放置推广模板', 400);
+    if (account.mode !== 'sandbox' && account.drive_type !== 'quark' && account.drive_type !== 'baidu') {
+      throw new FriendlyError('真实网盘批量植入推广文件目前支持夸克与百度真实账号，其他网盘请通过官方客户端放置推广模板', 400);
     }
 
     const settings = getSettings();
@@ -226,17 +245,34 @@ toolsRouter.post(
           }
         }
       }
-    } else {
+    } else if (account.drive_type === 'quark') {
       const rootDirs = await quarkAdapter.listFiles(account.cookie, account.id, '0', '/');
       const rootDirMap = new Map(rootDirs.filter((d) => d.isDir).map((d) => [d.id, d]));
       for (const rawFid of targetFolderIds) {
         const fid = rawFid === 'root' ? '0' : rawFid;
-        const basePath = fid === '0' ? '/' : rootDirMap.get(fid)?.path || `/${fid}`;
+        const basePath =
+          fid === '0'
+            ? '/'
+            : targetFolderPaths[rawFid] || rootDirMap.get(fid)?.path || `/${fid}`;
         targetFolders.set(fid, { id: fid, path: basePath });
         if (recursive) {
           const sub = (await quarkAdapter.listFilesRecursive(account.cookie, account.id, fid, basePath, { maxDepth: 2, maxItems: 60 })).filter((f) => f.isDir);
           for (const s of sub) {
             targetFolders.set(s.id, { id: s.id, path: s.path });
+          }
+        }
+      }
+    } else if (account.drive_type === 'baidu') {
+      for (const rawId of targetFolderIds) {
+        const basePath =
+          rawId === 'root' || rawId === '/'
+            ? '/'
+            : targetFolderPaths[rawId] || (rawId.startsWith('/') ? rawId : '/');
+        targetFolders.set(basePath, { id: basePath, path: basePath });
+        if (recursive) {
+          const sub = (await baiduAdapter.listFilesRecursive(account.cookie, account.id, basePath, { maxDepth: 2, maxItems: 60 })).filter((f) => f.isDir);
+          for (const s of sub) {
+            targetFolders.set(s.path, { id: s.id, path: s.path });
           }
         }
       }
@@ -258,7 +294,7 @@ toolsRouter.post(
           });
           insertedPaths.push(created.path);
           insertedFiles.push(created);
-        } else {
+        } else if (account.drive_type === 'quark') {
           const uploaded = await quarkAdapter.uploadBuffer(
             account.cookie,
             folder.id,
@@ -266,6 +302,16 @@ toolsRouter.post(
             promo.buffer,
             promo.mimeType,
             { accountId: account.id, parentPath: folder.path }
+          );
+          insertedPaths.push(uploaded.path);
+          insertedFiles.push(uploaded);
+        } else if (account.drive_type === 'baidu') {
+          const uploaded = await baiduAdapter.uploadFile(
+            account.cookie,
+            folder.path,
+            promo.fileName,
+            promo.buffer,
+            { mimeType: promo.mimeType, accountId: account.id }
           );
           insertedPaths.push(uploaded.path);
           insertedFiles.push(uploaded);
@@ -323,6 +369,10 @@ toolsRouter.post(
       files = recursive
         ? await quarkAdapter.listFilesRecursive(account.cookie, account.id, qParent, dirPath)
         : await quarkAdapter.listFiles(account.cookie, account.id, qParent, dirPath);
+    } else if (account.drive_type === 'baidu') {
+      files = recursive
+        ? await baiduAdapter.listFilesRecursive(account.cookie, account.id, dirPath)
+        : await baiduAdapter.listFiles(account.cookie, account.id, dirPath);
     } else {
       throw new FriendlyError('当前真实网盘暂不支持批量重命名预览', 400);
     }
@@ -353,7 +403,7 @@ toolsRouter.post(
   requireVip('批量重命名工作台'),
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '');
-    const items: Array<{ fileId: string; newName: string; originalName?: string }> =
+    const items: Array<{ fileId: string; filePath?: string; newName: string; originalName?: string }> =
       Array.isArray(req.body?.items) ? req.body.items : [];
 
     const account = getAccountRow(accountId);
@@ -368,6 +418,13 @@ toolsRouter.post(
         if (ok) renamed++;
       } else if (account.drive_type === 'quark') {
         await quarkAdapter.renameFile(account.cookie, item.fileId, item.newName.trim());
+        renamed++;
+      } else if (account.drive_type === 'baidu') {
+        const targetPath = item.filePath || (item.fileId.startsWith('/') ? item.fileId : '');
+        if (!targetPath) {
+          throw new FriendlyError('百度网盘重命名需要提供文件完整路径（filePath）', 400);
+        }
+        await baiduAdapter.renameFile(account.cookie, targetPath, item.newName.trim());
         renamed++;
       }
     }

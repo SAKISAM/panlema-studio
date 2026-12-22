@@ -42,26 +42,34 @@ watch(
 <template>
   <div
     v-if="visible"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4"
+    data-testid="cross-transfer-modal"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-      <div class="px-6 py-5 border-b border-[#EAE6DF] flex items-center justify-between bg-[#FAF9F6]">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-lg shadow-2xl border border-[#EAE6DF]">
+      <div class="panlema-modal-header px-4 sm:px-6 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6]">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <div class="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
             <ArrowLeftRight class="w-5 h-5" />
           </div>
-          <div>
-            <h3 class="text-lg font-bold text-slate-900">跨网盘一键搬运</h3>
-            <p class="text-xs text-slate-500">把当前选中的 {{ selectedCount }} 项直接搬到另一个网盘备份</p>
+          <div class="min-w-0 flex-1">
+            <h3 class="text-base sm:text-lg font-bold text-slate-900 truncate">跨网盘一键搬运</h3>
+            <p class="text-xs text-slate-500 truncate">把当前选中的 {{ selectedCount }} 项直接搬到另一个网盘备份</p>
           </div>
         </div>
-        <button type="button" class="p-2 rounded-full hover:bg-slate-200/70 text-slate-500" @click="emit('close')">
-          <X class="w-5 h-5" />
+        <button
+          type="button"
+          data-testid="close-cross-transfer-modal-btn"
+          class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+          aria-label="关闭跨网盘搬运弹窗"
+          title="关闭"
+          @click="emit('close')"
+        >
+          <X class="w-5 h-5 stroke-[2.4]" />
         </button>
       </div>
 
-      <div class="p-6 space-y-4">
+      <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
         <div v-if="targetAccounts.length === 0" class="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900">
           你目前只有 1 个网盘账号，请先在“我的网盘”里再添加 1 个账号，就能跨网盘互相搬运啦！
         </div>
@@ -90,10 +98,10 @@ watch(
         </template>
       </div>
 
-      <div class="px-6 py-4 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end gap-2.5">
+      <div class="panlema-modal-footer px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[#EAE6DF] bg-[#FAF9F6] flex flex-wrap justify-end gap-2.5">
         <button
           type="button"
-          class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm"
+          class="min-h-[42px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 font-semibold text-sm"
           @click="emit('close')"
         >
           取消
@@ -102,7 +110,7 @@ watch(
           v-if="targetAccounts.length > 0"
           type="button"
           :disabled="loading"
-          class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm shadow-md shadow-blue-600/20"
+          class="min-h-[42px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm shadow-md shadow-blue-600/20"
           @click="emit('confirm', { targetAccountId, targetDirPath })"
         >
           {{ loading ? '正在搬运...' : '立刻开始跨盘搬运' }}

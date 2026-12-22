@@ -6,14 +6,30 @@ import { DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
-import { Share2, Folder, FileText, Copy, Loader2, CheckCircle2 } from 'lucide-vue-next';
+import {
+  Share2,
+  Folder,
+  FileText,
+  Copy,
+  Loader2,
+  CheckCircle2,
+  ArrowLeft,
+  ChevronRight,
+  RefreshCw,
+  X,
+} from 'lucide-vue-next';
 
 const toast = useToast();
 const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const accountId = ref('');
+const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
+  { id: 'root', name: '全部文件', path: '/' },
+]);
 const files = ref<DriveFileItem[]>([]);
-const selectedIds = ref<string[]>([]);
+const loadingFiles = ref(false);
+const browseError = ref('');
+const selectedItems = ref<Array<{ id: string; name: string; path: string; isDir: boolean }>>([]);
 
 const expireDays = ref(0);
 const passcodeMode = ref<'none' | 'random' | 'custom'>('random');
@@ -23,6 +39,10 @@ const exportTemplate = ref('{{INDEX}}. {{TITLE}}\n链接：{{URL}}{{PASSCODE_PAR
 const creating = ref(false);
 const createdShares = ref<ShareRecord[]>([]);
 const exportedText = ref('');
+
+const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
+const selectedIds = computed(() => selectedItems.value.map((i) => i.id));
+const selectedIdSet = computed(() => new Set(selectedIds.value));
 
 watch(accounts, (list) => {
   if (list.length > 0 && !list.some((a) => a.id === accountId.value)) {
@@ -35,29 +55,84 @@ async function loadAccounts() {
   accountId.value = pickPreferredAccount(accounts.value)?.id || '';
 }
 
-async function loadFiles() {
+async function loadFiles(
+  parentId = currentCrumb.value.id,
+  dirPath = currentCrumb.value.path,
+  autoSelectSandbox = false
+) {
   if (!accountId.value) return;
+  loadingFiles.value = true;
+  browseError.value = '';
   try {
-    const res = await api.listFiles(accountId.value, 'root', '/');
+    const res = await api.listFiles(accountId.value, parentId, dirPath);
     files.value = res.files;
-    const activeAcc = accounts.value.find((a) => a.id === accountId.value);
-    selectedIds.value = activeAcc?.mode === 'real' ? [] : res.files.slice(0, 2).map((f) => f.id);
-  } catch {
+    if (autoSelectSandbox) {
+      const activeAcc = accounts.value.find((a) => a.id === accountId.value);
+      selectedItems.value =
+        activeAcc?.mode === 'real'
+          ? []
+          : res.files.slice(0, 2).map((f) => ({ id: f.id, name: f.name, path: f.path, isDir: f.isDir }));
+    }
+  } catch (err: any) {
     files.value = [];
+    browseError.value = err?.message || '读取目录失败，请确认网盘账号在线';
+  } finally {
+    loadingFiles.value = false;
   }
 }
 
+async function enterFolder(file: DriveFileItem) {
+  if (!file.isDir) return;
+  breadcrumbs.value.push({ id: file.id, name: file.name, path: file.path });
+  await loadFiles(file.id, file.path);
+}
+
+async function jumpToCrumb(index: number) {
+  breadcrumbs.value = breadcrumbs.value.slice(0, index + 1);
+  const target = breadcrumbs.value[index];
+  await loadFiles(target.id, target.path);
+}
+
+async function goUpFolder() {
+  if (breadcrumbs.value.length <= 1) return;
+  await jumpToCrumb(breadcrumbs.value.length - 2);
+}
+
 watch(accountId, () => {
-  void loadFiles();
+  breadcrumbs.value = [{ id: 'root', name: '全部文件', path: '/' }];
+  selectedItems.value = [];
+  void loadFiles('root', '/', true);
 });
 
-function toggle(id: string) {
-  if (selectedIds.value.includes(id)) selectedIds.value = selectedIds.value.filter((x) => x !== id);
-  else selectedIds.value.push(id);
+function toggle(file: DriveFileItem) {
+  if (selectedIdSet.value.has(file.id)) {
+    selectedItems.value = selectedItems.value.filter((x) => x.id !== file.id);
+  } else {
+    selectedItems.value = [
+      ...selectedItems.value,
+      { id: file.id, name: file.name, path: file.path, isDir: file.isDir },
+    ];
+  }
+}
+
+function selectAllCurrent() {
+  const next = [...selectedItems.value];
+  const existing = new Set(next.map((i) => i.id));
+  for (const f of files.value) {
+    if (!existing.has(f.id)) {
+      next.push({ id: f.id, name: f.name, path: f.path, isDir: f.isDir });
+      existing.add(f.id);
+    }
+  }
+  selectedItems.value = next;
+}
+
+function removeSelected(id: string) {
+  selectedItems.value = selectedItems.value.filter((x) => x.id !== id);
 }
 
 async function handleBatchCreate() {
-  const chosen = files.value.filter((f) => selectedIds.value.includes(f.id));
+  const chosen = selectedItems.value;
   if (chosen.length === 0) {
     toast.error('请先勾选至少一个文件或文件夹');
     return;
@@ -93,7 +168,7 @@ async function copyExport() {
 
 onMounted(async () => {
   await loadAccounts();
-  await loadFiles();
+  await loadFiles('root', '/', true);
 });
 </script>
 
@@ -121,23 +196,115 @@ onMounted(async () => {
           </select>
         </div>
 
-        <div class="space-y-2">
-          <div class="flex justify-between text-xs font-bold text-slate-600">
-            <span>勾选要生成分享的目录/文件（已选 {{ selectedIds.length }} 项）</span>
-            <button type="button" class="text-blue-600 hover:underline" @click="selectedIds = files.map((f) => f.id)">全选</button>
+        <div class="space-y-2.5" data-testid="create-share-explorer">
+          <!-- Breadcrumb Navigation Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] px-3 py-2">
+            <div class="flex items-center gap-1 flex-wrap text-xs" data-testid="create-share-breadcrumbs">
+              <button
+                type="button"
+                data-testid="create-share-up-btn"
+                :disabled="breadcrumbs.length <= 1 || loadingFiles"
+                class="px-2 py-1 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 font-bold"
+                @click="goUpFolder"
+              >
+                <ArrowLeft class="w-3.5 h-3.5" />
+                上一级
+              </button>
+              <template v-for="(crumb, idx) in breadcrumbs" :key="`${crumb.id}-${idx}`">
+                <ChevronRight v-if="idx > 0" class="w-3.5 h-3.5 text-slate-400" />
+                <button
+                  type="button"
+                  class="px-2 py-1 rounded-lg font-bold transition"
+                  :class="idx === breadcrumbs.length - 1 ? 'bg-blue-100 text-blue-800' : 'text-slate-600 hover:bg-white'"
+                  @click="jumpToCrumb(idx)"
+                >
+                  {{ crumb.name }}
+                </button>
+              </template>
+            </div>
+            <button
+              type="button"
+              class="p-1.5 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
+              title="刷新目录"
+              @click="loadFiles()"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="loadingFiles ? 'animate-spin' : ''" />
+            </button>
           </div>
-          <div class="max-h-64 overflow-y-auto space-y-1.5">
-            <label
+
+          <div class="flex items-center justify-between text-xs font-bold text-slate-600">
+            <span>勾选要分享的目录/文件（已选 {{ selectedIds.length }} 项 · 点文件夹名进入子目录）</span>
+            <div class="flex items-center gap-2">
+              <button type="button" class="text-blue-600 hover:underline" @click="selectAllCurrent">全选当前页</button>
+              <button v-if="selectedItems.length > 0" type="button" class="text-slate-400 hover:text-rose-600" @click="selectedItems = []">清空</button>
+            </div>
+          </div>
+
+          <div v-if="loadingFiles" class="py-8 flex items-center justify-center gap-2 text-xs text-slate-400">
+            <Loader2 class="w-4 h-4 animate-spin text-blue-600" />
+            正在读取云端目录...
+          </div>
+          <div v-else-if="browseError" class="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700">
+            {{ browseError }}
+          </div>
+          <div v-else-if="files.length === 0" class="py-8 text-center text-xs text-slate-400">
+            当前目录下暂无文件或子文件夹
+          </div>
+          <div v-else class="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
+            <div
               v-for="f in files"
               :key="f.id"
-              class="flex items-center gap-2.5 rounded-xl border p-2.5 text-xs cursor-pointer"
-              :class="selectedIds.includes(f.id) ? 'border-emerald-400 bg-emerald-50/40' : 'border-[#EAE6DF] bg-[#FAF9F6]'"
+              class="flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition"
+              :class="selectedIdSet.has(f.id) ? 'border-emerald-400 bg-emerald-50/40' : 'border-[#EAE6DF] bg-[#FAF9F6] hover:border-blue-300'"
             >
-              <input type="checkbox" :checked="selectedIds.includes(f.id)" class="rounded text-emerald-600" @change="toggle(f.id)" />
-              <Folder v-if="f.isDir" class="w-4 h-4 text-amber-600 shrink-0" />
-              <FileText v-else class="w-4 h-4 text-slate-500 shrink-0" />
-              <span class="font-bold text-slate-800 truncate">{{ f.name }}</span>
-            </label>
+              <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                <input
+                  type="checkbox"
+                  :checked="selectedIdSet.has(f.id)"
+                  class="rounded text-emerald-600 shrink-0 cursor-pointer"
+                  @change="toggle(f)"
+                />
+                <button
+                  v-if="f.isDir"
+                  type="button"
+                  class="flex items-center gap-2 min-w-0 flex-1 text-left hover:text-blue-700"
+                  @click="enterFolder(f)"
+                >
+                  <Folder class="w-4 h-4 text-amber-600 shrink-0" />
+                  <span class="font-bold text-slate-800 hover:text-blue-700 truncate">{{ f.name }}</span>
+                </button>
+                <div
+                  v-else
+                  class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
+                  @click="toggle(f)"
+                >
+                  <FileText class="w-4 h-4 text-slate-500 shrink-0" />
+                  <span class="font-bold text-slate-800 truncate">{{ f.name }}</span>
+                </div>
+              </div>
+              <button
+                v-if="f.isDir"
+                type="button"
+                class="px-2 py-1 rounded-lg bg-white hover:bg-blue-50 border border-[#DFDBD2] text-slate-600 hover:text-blue-700 font-bold text-[11px] shrink-0"
+                @click="enterFolder(f)"
+              >
+                进入
+              </button>
+            </div>
+          </div>
+
+          <!-- Selected Items Chips -->
+          <div v-if="selectedItems.length > 0" class="flex flex-wrap gap-1.5 pt-1">
+            <span
+              v-for="sel in selectedItems"
+              :key="sel.id"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold"
+            >
+              <span class="max-w-[160px] truncate">{{ sel.path || sel.name }}</span>
+              <button type="button" class="text-emerald-600 hover:text-rose-600" @click="removeSelected(sel.id)">
+                <X class="w-3 h-3" />
+              </button>
+            </span>
           </div>
         </div>
       </section>

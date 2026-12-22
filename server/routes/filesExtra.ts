@@ -24,62 +24,105 @@ function getAccountNameMap(): Map<string, { name: string; driveType: string }> {
   return new Map(rows.map((r) => [r.id, { name: r.name, driveType: r.drive_type }]));
 }
 
-// List directories for pickers (used by AdRemove / AdAdd / BatchRename / SmartOrganize / Transfer)
+// List directories for pickers (supports arbitrary nested levels via parentId / parentPath for Quark, Baidu, UC, and Sandbox)
 filesExtraRouter.get(
   '/accounts/:id/directories',
   wrap(async (req, res) => {
     const account = getAccountRow(String(req.params.id));
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
 
+    const rawParentId = String(req.query.parentId || '').trim();
+    const rawParentPath = String(req.query.parentPath || req.query.path || '').trim();
+    const hasLevelParams = Boolean(rawParentId || rawParentPath);
+
     if (account.mode === 'sandbox') {
+      if (hasLevelParams) {
+        const pid = rawParentId || 'root';
+        const childDirs = sandbox
+          .listSandboxFiles(account.id, pid)
+          .filter((f) => f.isDir)
+          .map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId }));
+        res.json({
+          directories: childDirs,
+          parentId: pid,
+          parentPath: rawParentPath || '/',
+        });
+        return;
+      }
       const dirs = sandbox.listSandboxDirectories(account.id);
       res.json({
         directories: [
           { id: 'root', name: '全部文件 (根目录)', path: '/', parentId: '' },
           ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
         ],
+        parentId: 'root',
+        parentPath: '/',
       });
       return;
     }
 
     if (account.drive_type === 'quark') {
-      const topFiles = await quarkAdapter.listFiles(account.cookie, account.id, '0', '/');
-      const dirs = topFiles.filter((f) => f.isDir);
+      const qParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
+      const qPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
+      const items = await quarkAdapter.listFiles(account.cookie, account.id, qParent, qPath);
+      const dirs = items
+        .filter((f) => f.isDir)
+        .map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId }));
       res.json({
-        directories: [
-          { id: '0', name: '全部文件 (根目录)', path: '/', parentId: '' },
-          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
-        ],
+        directories: hasLevelParams
+          ? dirs
+          : [{ id: '0', name: '全部文件 (根目录)', path: '/', parentId: '' }, ...dirs],
+        parentId: qParent,
+        parentPath: qPath,
       });
       return;
     }
 
     if (account.drive_type === 'uc') {
-      const topFiles = await ucAdapter.listFiles(account.cookie, account.id, '0', '/');
-      const dirs = topFiles.filter((f) => f.isDir);
+      const ucParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
+      const ucPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
+      const items = await ucAdapter.listFiles(account.cookie, account.id, ucParent, ucPath);
+      const dirs = items
+        .filter((f) => f.isDir)
+        .map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId }));
       res.json({
-        directories: [
-          { id: '0', name: '全部文件 (根目录)', path: '/', parentId: '' },
-          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
-        ],
+        directories: hasLevelParams
+          ? dirs
+          : [{ id: '0', name: '全部文件 (根目录)', path: '/', parentId: '' }, ...dirs],
+        parentId: ucParent,
+        parentPath: ucPath,
       });
       return;
     }
 
     if (account.drive_type === 'baidu') {
-      const topFiles = await baiduAdapter.listFiles(account.cookie, account.id, '/');
-      const dirs = topFiles.filter((f) => f.isDir);
+      const bdPath = rawParentPath
+        ? rawParentPath === 'root'
+          ? '/'
+          : rawParentPath
+        : rawParentId && rawParentId.startsWith('/')
+        ? rawParentId
+        : '/';
+      const items = await baiduAdapter.listFiles(account.cookie, account.id, bdPath);
+      const dirs = items
+        .filter((f) => f.isDir)
+        .map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId }));
       res.json({
-        directories: [
-          { id: '/', name: '全部文件 (根目录)', path: '/', parentId: '' },
-          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
-        ],
+        directories: hasLevelParams
+          ? dirs
+          : [{ id: '/', name: '全部文件 (根目录)', path: '/', parentId: '' }, ...dirs],
+        parentId: bdPath,
+        parentPath: bdPath,
       });
       return;
     }
 
     res.json({
-      directories: [{ id: 'root', name: '全部文件 (根目录)', path: '/', parentId: '' }],
+      directories: hasLevelParams
+        ? []
+        : [{ id: 'root', name: '全部文件 (根目录)', path: '/', parentId: '' }],
+      parentId: rawParentId || 'root',
+      parentPath: rawParentPath || '/',
     });
   })
 );
@@ -176,7 +219,8 @@ filesExtraRouter.post(
     const account = getAccountRow(String(req.params.id));
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
     const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
-    if (fileIds.length === 0) throw new FriendlyError('请先勾选要删除的文件或文件夹', 400);
+    const filePaths: string[] = Array.isArray(req.body?.filePaths) ? req.body.filePaths : [];
+    if (fileIds.length === 0 && filePaths.length === 0) throw new FriendlyError('请先勾选要删除的文件或文件夹', 400);
 
     if (account.mode === 'sandbox') {
       const deleted = sandbox.deleteSandboxFiles(account.id, fileIds);
@@ -192,6 +236,18 @@ filesExtraRouter.post(
       return;
     }
 
+    if (account.drive_type === 'baidu') {
+      const pathsToDelete =
+        filePaths.length > 0 ? filePaths : fileIds.filter((id) => id.startsWith('/'));
+      if (pathsToDelete.length === 0) {
+        throw new FriendlyError('删除百度网盘文件需要提供完整文件路径（filePaths）', 400);
+      }
+      const deleted = await baiduAdapter.deleteFiles(account.cookie, pathsToDelete);
+      writeSystemLog('warn', 'files', `真实百度账号删除文件：${account.name} 共 ${deleted} 项`);
+      res.json({ deletedCount: deleted, message: `已删除 ${deleted} 个百度网盘文件` });
+      return;
+    }
+
     throw new FriendlyError('当前真实网盘暂不支持直接删除操作', 400);
   })
 );
@@ -203,8 +259,9 @@ filesExtraRouter.post(
     const account = getAccountRow(String(req.params.id));
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
     const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const filePaths: string[] = Array.isArray(req.body?.filePaths) ? req.body.filePaths : [];
     const targetDirPath = String(req.body?.targetDirPath || '/').trim() || '/';
-    if (fileIds.length === 0) throw new FriendlyError('请先选择要移动的文件', 400);
+    if (fileIds.length === 0 && filePaths.length === 0) throw new FriendlyError('请先选择要移动的文件', 400);
 
     if (account.mode === 'sandbox') {
       const result = sandbox.moveOrCopySandboxFiles({
@@ -234,7 +291,24 @@ filesExtraRouter.post(
       return;
     }
 
-    throw new FriendlyError('当前真实网盘暂不支持在线移动文件，请使用夸克真实账号或官方客户端', 400);
+    if (account.drive_type === 'baidu') {
+      const pathsToMove =
+        filePaths.length > 0 ? filePaths : fileIds.filter((id) => id.startsWith('/'));
+      if (pathsToMove.length === 0) {
+        throw new FriendlyError('移动百度网盘文件需要提供完整文件路径（filePaths）', 400);
+      }
+      const ensured = await baiduAdapter.ensureFolderPath(account.cookie, account.id, targetDirPath);
+      const count = await baiduAdapter.moveFiles(account.cookie, pathsToMove, ensured.path);
+      writeSystemLog('info', 'files', `真实百度移动文件：${count} 项 → ${ensured.path}`);
+      res.json({
+        movedCount: count,
+        targetFolderPath: ensured.path,
+        message: `已在百度云端将 ${count} 项移动到 ${ensured.path}`,
+      });
+      return;
+    }
+
+    throw new FriendlyError('当前真实网盘暂不支持在线移动文件，请使用夸克/百度真实账号或官方客户端', 400);
   })
 );
 
@@ -405,6 +479,7 @@ filesExtraRouter.post(
   wrap(async (req, res) => {
     const accountId = String(req.body?.accountId || '').trim();
     const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源').trim() || '/我的推广资源';
+    const targetDirId = String(req.body?.targetDirId || '').trim();
     const filesInput: Array<{ name: string; sizeBytes?: number; mimeType?: string; content?: string }> =
       Array.isArray(req.body?.files) ? req.body.files : [];
 
@@ -417,20 +492,28 @@ filesExtraRouter.post(
     let realTargetFolder: { fid: string; path: string } | null = null;
 
     if (account.mode === 'real') {
-      if (account.drive_type !== 'quark') {
+      if (account.drive_type !== 'quark' && account.drive_type !== 'baidu') {
         throw new FriendlyError(
-          `当前仅支持夸克真实账号的文本/小文件云端直传（≤4MB），其他网盘大文件请使用官方客户端上传`,
+          `当前仅支持夸克/百度真实账号的文本/小文件云端直传（≤4MB），其他网盘大文件请使用官方客户端上传`,
           400
         );
       }
       const hasRealPayload = filesInput.every((f) => typeof f.content === 'string' && f.content.length > 0);
       if (!hasRealPayload) {
         throw new FriendlyError(
-          '夸克网页直传需要读取文件内容（目前支持 4MB 以内文本/配置文件直传；大体积视频/压缩包请使用夸克官方客户端上传，本系统绝不伪造成功记录）',
+          '网页直传需要读取文件内容（目前支持 4MB 以内文本/配置文件直传；大体积视频/压缩包请使用网盘官方客户端上传，本系统绝不伪造成功记录）',
           400
         );
       }
-      realTargetFolder = await quarkAdapter.ensureFolderPath(account.cookie, account.id, targetDirPath);
+      if (account.drive_type === 'quark') {
+        realTargetFolder =
+          targetDirId && targetDirId !== 'root'
+            ? { fid: targetDirId, path: targetDirPath }
+            : await quarkAdapter.ensureFolderPath(account.cookie, account.id, targetDirPath);
+      } else {
+        const bdEnsured = await baiduAdapter.ensureFolderPath(account.cookie, account.id, targetDirPath);
+        realTargetFolder = { fid: bdEnsured.id, path: bdEnsured.path };
+      }
     }
 
     for (const f of filesInput) {
@@ -453,6 +536,16 @@ filesExtraRouter.post(
           content: f.content || '',
         });
         msg = `已上传至体验沙盒 ${targetDirPath}`;
+      } else if (account.drive_type === 'baidu') {
+        const uploaded = await baiduAdapter.uploadFile(
+          account.cookie,
+          realTargetFolder!.path,
+          name,
+          Buffer.from(f.content!, 'utf8'),
+          { mimeType, accountId: account.id }
+        );
+        sizeBytes = uploaded.sizeBytes;
+        msg = `已真实上传至百度云端 ${uploaded.path}`;
       } else {
         const uploaded = await quarkAdapter.uploadSmallFile(
           account.cookie,

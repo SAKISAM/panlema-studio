@@ -2,6 +2,7 @@ import type { SyncRunLogEntry, SyncTask, TaskStep } from '../../shared/types.js'
 import { db, getSettings, pushNotification, writeSystemLog } from '../db.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
+import * as baiduAdapter from '../adapters/baidu.js';
 import { detectAdFile } from '../utils/adCleaner.js';
 import { getAccountRow, saveTaskRecord } from './pipeline.js';
 import { FriendlyError } from '../adapters/types.js';
@@ -239,9 +240,75 @@ export async function runSyncTaskOnce(syncId: string): Promise<{
       detail: `已将 ${newItems.length} 项新增资源真实转存到夸克云端 ${ensured.path}${adsCleaned > 0 ? `，并清理 ${adsCleaned} 个广告文件` : ''}`,
       timestamp: new Date().toISOString(),
     });
+  } else if (account.drive_type === 'baidu' && row.source_drive === 'baidu') {
+    // Real Baidu incremental sync: inspect source share -> diff against syncedFiles -> transfer only new items
+    const listed = await baiduAdapter.listShareFiles(account.cookie, row.source_url, row.source_passcode || '');
+    const syncedSet = new Set(syncedFiles);
+    const newItems = row.only_new_files
+      ? listed.files.filter((f) => !syncedSet.has(f.name))
+      : listed.files;
+
+    if (newItems.length === 0) {
+      steps.push({
+        title: '检查真实百度分享源',
+        status: 'done',
+        detail: `已实时检查百度分享「${listed.title}」（共 ${listed.files.length} 项），与已同步记录一致，暂无新增文件`,
+        timestamp: new Date().toISOString(),
+      });
+      const noNewLog = `实时检查完成：源分享「${listed.title}」当前共 ${listed.files.length} 项，暂无新增文件`;
+      let runHistory: SyncRunLogEntry[] = [];
+      try {
+        runHistory = JSON.parse(row.run_history_json || '[]');
+      } catch {
+        runHistory = [];
+      }
+      runHistory.unshift({
+        timestamp: now,
+        addedFiles: [],
+        skippedCount: listed.files.length,
+        failedCount: 0,
+        adsCleaned: 0,
+        summary: noNewLog,
+      });
+      db.prepare('UPDATE sync_tasks SET run_history_json = ?, last_run_at = ?, last_log = ? WHERE id = ?').run(
+        JSON.stringify(runHistory.slice(0, 30)),
+        now,
+        noNewLog,
+        syncId
+      );
+      const updatedRow = db.prepare('SELECT * FROM sync_tasks WHERE id = ?').get(syncId) as unknown as SyncTaskRow;
+      return { task: rowToSyncTask(updatedRow, account.name), addedFiles: [], adsCleaned: 0, log: noNewLog };
+    }
+
+    const ensured = await baiduAdapter.ensureFolderPath(account.cookie, account.id, row.target_dir_path);
+    const transferred = await baiduAdapter.transferShare(
+      account.cookie,
+      account.id,
+      row.source_url,
+      row.source_passcode || '',
+      ensured.path,
+      newItems.map((it) => it.fid)
+    );
+    let saved = transferred.savedFiles;
+    if (row.auto_clean_ads) {
+      const adFiles = saved.filter((f) => detectAdFile(f, settings).isAd);
+      if (adFiles.length > 0) {
+        await baiduAdapter.deleteFiles(account.cookie, adFiles.map((f) => f.path));
+        adsCleaned = adFiles.length;
+        const adSet = new Set(adFiles.map((f) => f.id));
+        saved = saved.filter((f) => !adSet.has(f.id));
+      }
+    }
+    for (const f of newItems) addedFiles.push(f.name);
+    steps.push({
+      title: '真实百度增量转存完成',
+      status: 'done',
+      detail: `已将 ${newItems.length} 项新增资源真实转存到百度云端 ${ensured.path}${adsCleaned > 0 ? `，并清理 ${adsCleaned} 个广告文件` : ''}`,
+      timestamp: new Date().toISOString(),
+    });
   } else {
     throw new FriendlyError(
-      `真实账号「${account.name}」的自动同步目前仅支持夸克分享源 → 夸克真实号增量转存，不支持伪造同步结果`,
+      `真实账号「${account.name}」的自动同步目前支持夸克与百度同平台分享源增量转存，不支持伪造同步结果`,
       400
     );
   }

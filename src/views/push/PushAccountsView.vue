@@ -312,13 +312,20 @@ onMounted(() => {
     </div>
 
     <!-- Add Platform Account Modal (with Per-Platform Chinese Config Guide) -->
-    <div v-if="showAddModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="showAddModal = false">
-      <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div class="font-extrabold text-base">绑定新分发平台账号</div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="showAddModal = false"><X class="w-5 h-5" /></button>
+    <div v-if="showAddModal" data-testid="push-add-account-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="showAddModal = false">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="font-extrabold text-sm sm:text-base truncate min-w-0 flex-1">绑定新分发平台账号</div>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭绑定分发账号弹窗"
+            @click="showAddModal = false"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+        <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
           <!-- Choose Platform -->
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
@@ -424,10 +431,10 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" class="px-4 py-2 rounded-xl border border-[#DFDBD2] text-xs font-bold" @click="showAddModal = false">取消</button>
-            <button type="button" data-testid="submit-push-account-btn" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold" @click="handleCreateAccount">安全保存账号</button>
-          </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3.5 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end gap-2">
+          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 text-xs font-bold" @click="showAddModal = false">取消</button>
+          <button type="button" data-testid="submit-push-account-btn" class="min-h-[40px] px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold" @click="handleCreateAccount">安全保存账号</button>
         </div>
       </div>
     </div>

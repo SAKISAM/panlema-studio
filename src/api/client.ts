@@ -207,10 +207,16 @@ export const api = {
     );
   },
 
-  listDirectories(accountId: string) {
-    return request<{ directories: Array<{ id: string; name: string; path: string; parentId: string }> }>(
-      `/api/accounts/${accountId}/directories`
-    );
+  listDirectories(accountId: string, parentId?: string, parentPath?: string) {
+    const params = new URLSearchParams();
+    if (parentId !== undefined && parentId !== '') params.set('parentId', parentId);
+    if (parentPath !== undefined && parentPath !== '') params.set('parentPath', parentPath);
+    const qs = params.toString();
+    return request<{
+      directories: Array<{ id: string; name: string; path: string; parentId: string }>;
+      parentId?: string;
+      parentPath?: string;
+    }>(`/api/accounts/${accountId}/directories${qs ? `?${qs}` : ''}`);
   },
 
   createFolder(accountId: string, parentId: string, parentPath: string, name: string) {
@@ -220,17 +226,17 @@ export const api = {
     });
   },
 
-  deleteFiles(accountId: string, fileIds: string[]) {
+  deleteFiles(accountId: string, fileIds: string[], filePaths?: string[]) {
     return request<{ deletedCount: number; message: string }>(`/api/accounts/${accountId}/files/delete`, {
       method: 'POST',
-      body: JSON.stringify({ fileIds }),
+      body: JSON.stringify({ fileIds, ...(filePaths ? { filePaths } : {}) }),
     });
   },
 
-  moveFiles(accountId: string, fileIds: string[], targetDirPath: string) {
+  moveFiles(accountId: string, fileIds: string[], targetDirPath: string, filePaths?: string[]) {
     return request<{ movedCount: number; targetFolderPath: string; message: string }>(
       `/api/accounts/${accountId}/files/move`,
-      { method: 'POST', body: JSON.stringify({ fileIds, targetDirPath }) }
+      { method: 'POST', body: JSON.stringify({ fileIds, targetDirPath, ...(filePaths ? { filePaths } : {}) }) }
     );
   },
 
@@ -288,6 +294,7 @@ export const api = {
   createUploads(payload: {
     accountId: string;
     targetDirPath: string;
+    targetDirId?: string;
     files: Array<{ name: string; sizeBytes?: number; mimeType?: string; content?: string }>;
   }) {
     return request<{ records: UploadRecord[]; message: string }>('/api/uploads', {
@@ -314,6 +321,7 @@ export const api = {
     rawText: string;
     targetAccountId: string;
     pathTemplate: string;
+    targetDirId?: string;
     category: string;
     cleanAds: boolean;
     insertPromo: boolean;
@@ -331,6 +339,7 @@ export const api = {
     rawText: string;
     targetAccountId: string;
     targetDirPath: string;
+    targetDirId?: string;
     cleanAds: boolean;
     insertPromo: boolean;
     cleanRename: boolean;
@@ -417,7 +426,7 @@ export const api = {
     );
   },
 
-  renameApply(accountId: string, items: Array<{ fileId: string; newName: string; originalName?: string }>) {
+  renameApply(accountId: string, items: Array<{ fileId: string; filePath?: string; newName: string; originalName?: string }>) {
     return request<{ renamedCount: number; message: string }>(
       `/api/accounts/${accountId}/rename-apply`,
       { method: 'POST', body: JSON.stringify({ items }) }
@@ -431,7 +440,7 @@ export const api = {
     );
   },
 
-  executeAdRemove(payload: { accountId: string; fileIds: string[]; fileNames?: string[]; path?: string }) {
+  executeAdRemove(payload: { accountId: string; fileIds: string[]; filePaths?: string[]; fileNames?: string[]; path?: string }) {
     return request<{ removedCount: number; message: string }>('/api/tools/ad-remove/execute', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -470,6 +479,7 @@ export const api = {
   executeAdAdd(payload: {
     accountId: string;
     targetFolderIds: string[];
+    targetFolderPaths?: Record<string, string>;
     mode?: 'text' | 'image' | 'both';
     fileName?: string;
     content?: string;
@@ -503,7 +513,7 @@ export const api = {
     );
   },
 
-  executeBatchRename(accountId: string, items: Array<{ fileId: string; newName: string; originalName?: string }>) {
+  executeBatchRename(accountId: string, items: Array<{ fileId: string; filePath?: string; newName: string; originalName?: string }>) {
     return request<{ renamedCount: number; message: string }>('/api/tools/batch-rename/execute', {
       method: 'POST',
       body: JSON.stringify({ accountId, items }),
@@ -629,6 +639,7 @@ export const api = {
     sourcePasscode?: string;
     targetAccountId: string;
     targetDirPath: string;
+    targetDirId?: string;
     frequency: SyncFrequency;
     onlyNewFiles: boolean;
     autoCleanAds: boolean;
@@ -668,6 +679,7 @@ export const api = {
     sourcePasscode?: string;
     targetAccountId: string;
     targetDirPath: string;
+    targetDirId?: string;
     resolution: '4K' | '1080P' | '原盘' | '不限';
     checkTime: string;
     totalEpisodes: number;

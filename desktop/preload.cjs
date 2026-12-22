@@ -10,4 +10,12 @@ contextBridge.exposeInMainWorld('panlemaDesktop', {
   platform: process.platform,
   getDesktopInfo: () => ipcRenderer.invoke('panlema:get-desktop-info'),
   openExternal: (url) => ipcRenderer.invoke('panlema:open-external', String(url || '')),
+  applyOtaUpdate: (payload) => ipcRenderer.invoke('panlema:apply-ota-update', payload),
+  onOtaProgress: (listener) => {
+    if (typeof listener !== 'function') return () => {};
+    const handler = (_event, progress) => listener(progress);
+    ipcRenderer.on('panlema:ota-progress', handler);
+    return () => ipcRenderer.removeListener('panlema:ota-progress', handler);
+  },
+  relaunchApp: () => ipcRenderer.invoke('panlema:relaunch-app'),
 });

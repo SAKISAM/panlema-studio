@@ -8,6 +8,7 @@ import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   RefreshCw,
   Plus,
@@ -41,6 +42,10 @@ const sourceUrl = ref('');
 const sourcePasscode = ref('');
 const targetAccountId = ref('');
 const targetDirPath = ref('/自动追更目录/我的连载');
+const targetDirId = ref('');
+const selectedAccount = computed(
+  () => accounts.value.find((a) => a.id === targetAccountId.value) || null
+);
 const frequency = ref<SyncFrequency>('hourly');
 const onlyNewFiles = ref(true);
 const autoCleanAds = ref(true);
@@ -87,6 +92,7 @@ async function handleCreate() {
       sourcePasscode: sourcePasscode.value.trim(),
       targetAccountId: targetAccountId.value,
       targetDirPath: targetDirPath.value.trim() || '/自动追更目录',
+      targetDirId: targetDirId.value || undefined,
       frequency: frequency.value,
       onlyNewFiles: onlyNewFiles.value,
       autoCleanAds: autoCleanAds.value,
@@ -209,15 +215,13 @@ onMounted(() => {
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }}）
             </option>
           </select>
-          <div class="relative">
-            <FolderOpen class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              v-model="targetDirPath"
-              type="text"
-              placeholder="/自动追更目录/我的连载"
-              class="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs focus:outline-none"
-            />
-          </div>
+          <DirectoryPicker
+            v-model="targetDirPath"
+            v-model:dir-id="targetDirId"
+            :account="selectedAccount"
+            placeholder="/自动追更目录/我的连载"
+            compact
+          />
         </div>
 
         <!-- Step 3 -->
@@ -356,20 +360,27 @@ onMounted(() => {
     </section>
 
     <!-- SyncDetail Modal -->
-    <div v-if="detailTask" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="detailTask = null">
-      <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h3 class="font-extrabold text-base">同步基线对比明细（SyncDetail）</h3>
-            <p class="text-xs text-slate-300">{{ detailTask.name }} · 已同步 {{ detailTask.syncedCount }} 项</p>
+    <div v-if="detailTask" data-testid="sync-detail-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="detailTask = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base truncate">同步基线对比明细</h3>
+            <p class="text-xs text-slate-300 truncate mt-0.5">{{ detailTask.name }} · 已同步 {{ detailTask.syncedCount }} 项</p>
           </div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="detailTask = null"><X class="w-5 h-5" /></button>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭同步明细弹窗"
+            @click="detailTask = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-6 overflow-y-auto space-y-4">
+        <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
           <div class="space-y-2">
             <div class="text-xs font-extrabold text-slate-700">已建立同步基线的文件列表（{{ detailTask.syncedFiles.length }}）</div>
             <div class="flex flex-wrap gap-1.5">
-              <span v-for="fn in detailTask.syncedFiles" :key="fn" class="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#EAE6DF] text-xs font-mono text-slate-700">{{ fn }}</span>
+              <span v-for="fn in detailTask.syncedFiles" :key="fn" class="px-2.5 py-1 rounded-lg bg-[#FAF9F6] border border-[#EAE6DF] text-xs font-mono text-slate-700 break-all">{{ fn }}</span>
             </div>
           </div>
           <div v-if="detailTask.runHistory && detailTask.runHistory.length > 0" class="space-y-2">
@@ -379,6 +390,9 @@ onMounted(() => {
               <div class="text-[11px] text-slate-500">新增 {{ h.addedFiles.length }} · 跳过已存在 {{ h.skippedCount }} · 失败 {{ h.failedCount }} · 清广告 {{ h.adsCleaned }} · {{ formatTimeAgo(h.timestamp) }}</div>
             </div>
           </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="detailTask = null">关闭</button>
         </div>
       </div>
     </div>

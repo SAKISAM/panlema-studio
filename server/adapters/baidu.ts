@@ -522,6 +522,45 @@ export async function renameFile(cookie: string, filePath: string, newName: stri
   }
 }
 
+export async function moveFiles(
+  cookie: string,
+  paths: string[],
+  destDirPath: string
+): Promise<number> {
+  const cleaned = paths.map((p) => String(p || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return 0;
+
+  const dest = normalizeBaiduDir(destDirPath);
+  const bdstoken = await getBdstoken(cookie);
+  const filelist = cleaned.map((filePath) => {
+    const newname = filePath.split('/').filter(Boolean).pop() || 'file';
+    return { path: filePath, dest, newname, ondup: 'newcopy' };
+  });
+
+  const body = new URLSearchParams({
+    filelist: JSON.stringify(filelist),
+  }).toString();
+
+  const res = await fetchBodyWithTimeout(
+    `https://pan.baidu.com/api/filemanager?opera=move&async=2&onnest=fail&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    {
+      method: 'POST',
+      headers: buildBaiduHeaders(cookie, {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      }),
+      body,
+    }
+  );
+  const data = parseJsonSafe(res.text);
+  if (!data || data.errno !== 0) {
+    throw new FriendlyError(
+      mapBaiduError(data?.errno, `移动百度网盘文件到 ${dest} 失败`, data?.show_msg),
+      400
+    );
+  }
+  return cleaned.length;
+}
+
 interface BaiduShareMetadata {
   surl: string;
   shareid: string;
@@ -744,12 +783,47 @@ async function fetchBaiduShareMetadata(
   };
 }
 
+export async function listShareFiles(
+  cookie: string,
+  shareUrl: string,
+  passcode = ''
+): Promise<{
+  title: string;
+  shareid: string;
+  uk: string;
+  files: Array<{ fid: string; name: string; isDir: boolean; sizeBytes: number; path: string }>;
+}> {
+  const { surl, embeddedPwd } = extractBaiduShareCode(shareUrl);
+  if (!surl) {
+    throw new FriendlyError('这不是有效的百度网盘分享链接格式', 400);
+  }
+  const effectivePasscode = (passcode || embeddedPwd || '').trim();
+  let mergedCookie = (cookie || '').trim();
+  if (effectivePasscode) {
+    mergedCookie = await verifySharePasscode(mergedCookie, surl, effectivePasscode);
+  }
+  const meta = await fetchBaiduShareMetadata(mergedCookie, surl);
+  return {
+    title: meta.title,
+    shareid: meta.shareid,
+    uk: meta.uk,
+    files: meta.files.map((f) => ({
+      fid: f.fsId,
+      name: f.name,
+      isDir: f.isDir,
+      sizeBytes: f.sizeBytes,
+      path: f.path,
+    })),
+  };
+}
+
 export async function transferShare(
   cookie: string,
   accountId: string,
   shareUrl: string,
   passcode = '',
-  targetDirPath = '/'
+  targetDirPath = '/',
+  selectedFsIds?: string[]
 ): Promise<TransferResult> {
   if (!cookie || cookie.trim().length < 10) {
     throw new FriendlyError('百度网盘账号缺少有效 Cookie，请先绑定真实百度账号', 400);
@@ -785,7 +859,14 @@ export async function transferShare(
   const beforeIdSet = new Set(beforeFiles.map((f) => f.id));
 
   // 4. Execute share/transfer
-  const fsIdNumericOrStr = meta.files.map((f) => {
+  const chosenMetaFiles =
+    Array.isArray(selectedFsIds) && selectedFsIds.length > 0
+      ? meta.files.filter((f) => selectedFsIds.includes(f.fsId))
+      : meta.files;
+  if (chosenMetaFiles.length === 0) {
+    throw new FriendlyError('没有找到匹配的待转存百度分享文件', 400);
+  }
+  const fsIdNumericOrStr = chosenMetaFiles.map((f) => {
     const n = Number(f.fsId);
     return Number.isSafeInteger(n) ? n : f.fsId;
   });

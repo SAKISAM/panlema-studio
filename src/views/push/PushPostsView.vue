@@ -638,36 +638,46 @@ onMounted(() => {
     </section>
 
     <!-- Quick Import Modal -->
-    <div v-if="importModalTab" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="importModalTab = null">
-      <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div class="font-extrabold text-base">一键导入已转链好的资源</div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="importModalTab = null"><X class="w-5 h-5" /></button>
+    <div v-if="importModalTab" data-testid="push-quick-import-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="importModalTab = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="font-extrabold text-sm sm:text-base truncate min-w-0 flex-1">一键导入已转链好的资源</div>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭快速导入弹窗"
+            @click="importModalTab = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="px-6 pt-4 flex gap-2 border-b border-[#EAE6DF] pb-3">
+        <div class="px-4 sm:px-6 pt-3 pb-3 flex flex-wrap gap-2 border-b border-[#EAE6DF] shrink-0">
           <button type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="importModalTab === 'shares' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'" @click="importModalTab = 'shares'">最近转链分享 ({{ shares.length }})</button>
           <button type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="importModalTab === 'materials' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'" @click="importModalTab = 'materials'">已测活素材库 ({{ materials.length }})</button>
         </div>
-        <div class="p-5 max-h-96 overflow-y-auto space-y-2.5">
+        <div class="panlema-modal-body p-4 sm:p-5 space-y-2.5">
           <template v-if="importModalTab === 'shares'">
             <div v-if="shares.length === 0" class="py-8 text-center text-xs text-slate-400">暂无分享记录，请先在「一键转链」生成新链接</div>
             <div v-for="sh in shares" :key="sh.id" class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-3.5 flex items-center justify-between gap-3">
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="font-bold text-sm text-slate-900 truncate">{{ sh.title }}</div>
                 <div class="text-xs text-slate-500 font-mono truncate">{{ DRIVE_MAP[sh.driveType]?.shortName }} · {{ sh.shareUrl }}</div>
               </div>
-              <button type="button" class="px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0" @click="importFromShare(sh)">导入发帖</button>
+              <button type="button" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0" @click="importFromShare(sh)">导入发帖</button>
             </div>
           </template>
           <template v-else>
             <div v-for="m in materials" :key="m.id" class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-3.5 flex items-center justify-between gap-3">
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div class="font-bold text-sm text-slate-900 truncate">{{ m.title }}</div>
                 <div class="text-xs text-slate-500 font-mono truncate">{{ m.category }} · {{ m.shareUrl }}</div>
               </div>
-              <button type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0" @click="importFromMaterial(m)">导入发帖</button>
+              <button type="button" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0" @click="importFromMaterial(m)">导入发帖</button>
             </div>
           </template>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="importModalTab = null">关闭</button>
         </div>
       </div>
     </div>

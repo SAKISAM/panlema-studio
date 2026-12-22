@@ -49,14 +49,17 @@ import {
   Rocket,
   LayoutGrid,
   Crown,
+  Loader2,
 } from 'lucide-vue-next';
 
 import BrandMark from '@/components/BrandMark.vue';
 import RightsModal from '@/components/RightsModal.vue';
+import AppUpdateModal from '@/components/AppUpdateModal.vue';
 import { App as CapacitorApp } from '@capacitor/app';
 import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import { useAppUpdater } from '@/composables/useAppUpdater';
 
 import TransferView from '@/views/TransferView.vue';
 import GuideView from '@/views/GuideView.vue';
@@ -118,6 +121,10 @@ const activePage = ref<NavPageKey>('transfer');
 const sidebarCollapsed = ref(false);
 const collapsedGroups = ref<Record<string, boolean>>({});
 const mobileDrawerOpen = ref(false);
+const drawerTouchStartX = ref(0);
+const drawerTouchStartY = ref(0);
+const drawerTranslateX = ref(0);
+const drawerSwiping = ref(false);
 const incomingTransferText = ref('');
 const incomingTextConvert = ref('');
 const incomingPushDraft = ref<PushDraftPayload | null>(null);
@@ -142,6 +149,21 @@ const {
   refreshWorkspaceMode,
   toggleShowDemoSandbox,
 } = useWorkspaceMode();
+const {
+  currentVersion,
+  checkingUpdate,
+  showUpdateModal,
+  updateInfo,
+  otaState,
+  hasAvailableUpdate,
+  checkForUpdatesSilent,
+  checkForUpdatesManual,
+  closeUpdateModal,
+  skipCurrentUpdate,
+  openCurrentUpdateDownload,
+  applyCurrentOtaUpdate,
+  relaunchForOtaUpdate,
+} = useAppUpdater();
 
 const isAndroidApp = computed(() => isAndroidNative());
 const activeAccountSummary = computed(() => {
@@ -297,9 +319,62 @@ const activePageTitle = computed(() => {
   return '盘了嘛工作台';
 });
 
+function openMobileDrawer() {
+  drawerTranslateX.value = 0;
+  drawerSwiping.value = false;
+  mobileDrawerOpen.value = true;
+}
+
+function closeMobileDrawer() {
+  drawerTranslateX.value = 0;
+  drawerSwiping.value = false;
+  mobileDrawerOpen.value = false;
+}
+
+function onDrawerTouchStart(e: TouchEvent) {
+  if (e.touches.length !== 1) return;
+  drawerTouchStartX.value = e.touches[0].clientX;
+  drawerTouchStartY.value = e.touches[0].clientY;
+  drawerTranslateX.value = 0;
+  drawerSwiping.value = false;
+}
+
+function onDrawerTouchMove(e: TouchEvent) {
+  if (e.touches.length !== 1) return;
+  const dx = e.touches[0].clientX - drawerTouchStartX.value;
+  const dy = e.touches[0].clientY - drawerTouchStartY.value;
+  if (!drawerSwiping.value) {
+    if (dx < -8 && Math.abs(dx) > Math.abs(dy)) {
+      drawerSwiping.value = true;
+    } else {
+      return;
+    }
+  }
+  if (dx < 0) {
+    drawerTranslateX.value = Math.max(-300, dx);
+  } else {
+    drawerTranslateX.value = 0;
+  }
+}
+
+function onDrawerTouchEnd() {
+  if (drawerSwiping.value && drawerTranslateX.value <= -50) {
+    closeMobileDrawer();
+    return;
+  }
+  drawerTranslateX.value = 0;
+  drawerSwiping.value = false;
+}
+
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobileDrawerOpen.value) {
+    closeMobileDrawer();
+  }
+}
+
 function navigate(page: NavPageKey) {
   activePage.value = page;
-  mobileDrawerOpen.value = false;
+  closeMobileDrawer();
   try {
     const routeSlug = PAGE_TO_ROUTE[page] || page;
     if (window.location.hash !== `#/${routeSlug}`) {
@@ -388,18 +463,42 @@ watch(activePage, () => {
   }
 });
 
+watch(mobileDrawerOpen, (open) => {
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = open ? 'hidden' : '';
+  }
+});
+
+watch(showUpdateModal, (open) => {
+  if (open && mobileDrawerOpen.value) {
+    closeMobileDrawer();
+  }
+});
+
+watch(showVipModal, (open) => {
+  if (open && mobileDrawerOpen.value) {
+    closeMobileDrawer();
+  }
+});
+
 let backButtonHandle: { remove: () => Promise<void> } | null = null;
 
 onMounted(async () => {
   syncRouteFromUrl();
   window.addEventListener('hashchange', syncRouteFromUrl);
+  window.addEventListener('keydown', handleGlobalKeydown);
   void refreshUnreadBadge();
+  void checkForUpdatesSilent();
   await Promise.all([refreshWorkspaceMode(), refreshLicense()]);
   if (isAndroidNative()) {
     try {
       backButtonHandle = await CapacitorApp.addListener('backButton', ({ canGoBack }) => {
         if (mobileDrawerOpen.value) {
           mobileDrawerOpen.value = false;
+          return;
+        }
+        if (showUpdateModal.value && !updateInfo.value?.forceUpdate) {
+          closeUpdateModal();
           return;
         }
         if (showVipModal.value) {
@@ -434,6 +533,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('hashchange', syncRouteFromUrl);
+  window.removeEventListener('keydown', handleGlobalKeydown);
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = '';
+  }
   if (backButtonHandle) {
     void backButtonHandle.remove().catch(() => {});
   }
@@ -529,19 +632,70 @@ onUnmounted(() => {
           </div>
         </div>
       </nav>
+
+      <!-- Sidebar Footer Version & Check Update -->
+      <div
+        data-testid="sidebar-version-footer"
+        class="border-t border-[#EFE9DC] px-3 py-2.5 bg-[#FCFBF7]"
+      >
+        <div v-if="!sidebarCollapsed" class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span
+              data-testid="sidebar-app-version"
+              class="px-2 py-0.5 rounded-lg bg-[#EEF4FF] border border-[#BFDBFE] text-[#1254CC] text-[11px] font-extrabold font-mono"
+            >
+              v{{ currentVersion }}
+            </span>
+            <span
+              v-if="hasAvailableUpdate"
+              class="w-2 h-2 rounded-full bg-rose-500 shrink-0"
+              title="发现新版本"
+            />
+          </div>
+          <button
+            type="button"
+            data-testid="sidebar-check-update-btn"
+            :disabled="checkingUpdate"
+            class="px-2.5 py-1 rounded-lg bg-white hover:bg-[#EEF4FF] border border-[#DFDBD2] hover:border-[#BFDBFE] text-slate-700 hover:text-[#1254CC] disabled:opacity-60 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+            @click="checkForUpdatesManual"
+          >
+            <Loader2 v-if="checkingUpdate" class="w-3 h-3 animate-spin" />
+            <RefreshCw v-else class="w-3 h-3" />
+            <span>{{ checkingUpdate ? '检查中...' : '检查更新' }}</span>
+          </button>
+        </div>
+        <div v-else class="flex flex-col items-center gap-1.5">
+          <span class="text-[10px] font-mono font-extrabold text-slate-500">v{{ currentVersion }}</span>
+          <button
+            type="button"
+            data-testid="sidebar-check-update-btn"
+            :disabled="checkingUpdate"
+            class="relative p-1.5 rounded-lg bg-white hover:bg-[#EEF4FF] border border-[#DFDBD2] text-slate-600 hover:text-[#1254CC] disabled:opacity-60 transition cursor-pointer"
+            :title="`检查更新（当前 v${currentVersion}）`"
+            @click="checkForUpdatesManual"
+          >
+            <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw v-else class="w-3.5 h-3.5" />
+            <span
+              v-if="hasAvailableUpdate"
+              class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500"
+            />
+          </button>
+        </div>
+      </div>
     </aside>
 
     <!-- Main Area Wrapper -->
     <div class="flex-1 flex flex-col min-w-0 transition-all duration-200" :class="sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-68'">
       <!-- Global Top Header Bar (Desktop + Mobile) -->
-      <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAE6DF] px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
+      <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAE6DF] px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 max-w-full overflow-x-clip">
+        <div class="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             data-testid="mobile-menu-btn"
-            class="lg:hidden min-w-[40px] min-h-[40px] p-2 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] text-slate-700 flex items-center justify-center shrink-0"
+            class="lg:hidden min-w-[44px] min-h-[44px] w-11 h-11 p-2 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] text-slate-700 flex items-center justify-center shrink-0"
             aria-label="打开完整菜单"
-            @click="mobileDrawerOpen = true"
+            @click="openMobileDrawer"
           >
             <Menu class="w-5 h-5" />
           </button>
@@ -650,8 +804,8 @@ onUnmounted(() => {
       </header>
 
       <!-- Workspace Content -->
-      <main class="flex-1 pb-24 lg:pb-12">
-        <div class="px-4 sm:px-6 lg:px-8 py-6">
+      <main class="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-12 min-w-0 overflow-x-clip">
+        <div class="px-3 sm:px-6 lg:px-8 py-5 sm:py-6">
           <TransferView
             v-if="activePage === 'transfer'"
             :incoming-text="incomingTransferText"
@@ -778,7 +932,7 @@ onUnmounted(() => {
         data-testid="mobile-tab-all"
         class="min-h-[52px] py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-extrabold transition active:scale-95"
         :class="mobileDrawerOpen ? 'text-white bg-slate-900' : 'text-slate-700 bg-[#FAF9F6] border border-[#EAE6DF]'"
-        @click="mobileDrawerOpen = true"
+        @click="openMobileDrawer"
       >
         <LayoutGrid class="w-4 h-4" />
         <span>更多</span>
@@ -786,72 +940,109 @@ onUnmounted(() => {
     </nav>
 
     <!-- Mobile Full 11-Group Drawer (Zero Feature Reduction) -->
-    <div
-      v-if="mobileDrawerOpen"
-      data-testid="mobile-all-drawer"
-      class="lg:hidden fixed inset-0 z-50 flex bg-slate-900/50 backdrop-blur-xs"
-      @click.self="mobileDrawerOpen = false"
-    >
-      <div class="w-80 max-w-[86vw] bg-white h-full flex flex-col shadow-2xl">
-        <div class="px-4 py-4 border-b border-[#E2DAC9] flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <BrandMark size="sm" badge />
-            <div class="min-w-0">
-              <div class="font-extrabold text-base text-[#1F2437] truncate">盘了嘛工作台 · 11 大板块</div>
-              <div class="text-[11px] text-slate-500 font-semibold">零精简 · 手机端同样解锁全部专业功能</div>
+    <Transition name="mobile-drawer">
+      <div
+        v-if="mobileDrawerOpen"
+        data-testid="mobile-all-drawer"
+        class="lg:hidden fixed inset-0 z-50 flex bg-slate-900/50 backdrop-blur-xs"
+        @click.self="closeMobileDrawer"
+      >
+        <div
+          data-testid="mobile-all-drawer-panel"
+          class="panlema-mobile-drawer-panel bg-white shadow-2xl border-r border-[#E2DAC9]"
+          :style="
+            drawerTranslateX < 0
+              ? {
+                  transform: `translateX(${drawerTranslateX}px)`,
+                  transition: drawerSwiping ? 'none' : 'transform 0.2s ease',
+                }
+              : undefined
+          "
+          @touchstart.passive="onDrawerTouchStart"
+          @touchmove.passive="onDrawerTouchMove"
+          @touchend="onDrawerTouchEnd"
+          @touchcancel="onDrawerTouchEnd"
+        >
+          <div class="px-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 border-b border-[#E2DAC9] bg-[#FCFBF7] flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <BrandMark size="sm" badge class="shrink-0" />
+              <div class="min-w-0 flex-1">
+                <div class="font-extrabold text-sm text-[#1F2437] truncate">盘了嘛 · 11 大板块</div>
+                <div class="text-[11px] text-slate-500 font-semibold truncate">左滑或点右上角关闭</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="close-mobile-drawer-btn"
+              class="panlema-modal-close-btn rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 border border-slate-300/80 text-slate-800"
+              aria-label="关闭菜单"
+              title="关闭菜单"
+              @click="closeMobileDrawer"
+            >
+              <X class="w-5 h-5 stroke-[2.4]" />
+            </button>
+          </div>
+          <div v-if="!isAndroidApp" class="px-3 pt-2.5 shrink-0">
+            <button
+              type="button"
+              class="w-full py-2.5 px-3 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-extrabold flex items-center justify-center gap-1.5"
+              @click="closeMobileDrawer(); showPwaInstall = true"
+            >
+              <Smartphone class="w-4 h-4 shrink-0" />
+              <span class="truncate">📲 添加到手机桌面</span>
+            </button>
+          </div>
+          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-4">
+            <div v-for="group in navGroups" :key="group.id" class="space-y-1">
+              <div class="px-2 text-[11px] font-extrabold text-slate-400 truncate">{{ group.title }}</div>
+              <button
+                v-for="item in group.items"
+                :key="item.key"
+                type="button"
+                :data-testid="`drawer-nav-${item.key}`"
+                class="w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-bold flex items-center gap-2.5"
+                :class="activePage === item.key ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-[#FAF9F6]'"
+                @click="navigate(item.key)"
+              >
+                <component :is="item.icon" class="w-4 h-4 shrink-0" />
+                <span class="flex-1 min-w-0 truncate">{{ item.label }}</span>
+                <span
+                  v-if="item.isVip"
+                  class="px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0"
+                  :class="
+                    activePage === item.key
+                      ? 'bg-amber-300/25 text-amber-200'
+                      : isVip
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-amber-100 text-amber-800 border border-amber-300'
+                  "
+                >
+                  VIP
+                </span>
+              </button>
             </div>
           </div>
-          <button
-            type="button"
-            data-testid="close-mobile-drawer-btn"
-            class="p-1.5 rounded-xl bg-slate-100 text-slate-700"
-            @click="mobileDrawerOpen = false"
-          >
-            <X class="w-5 h-5" />
-          </button>
-        </div>
-        <div v-if="!isAndroidApp" class="px-3 pt-3">
-          <button
-            type="button"
-            class="w-full py-2.5 px-3 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-extrabold flex items-center justify-center gap-1.5"
-            @click="mobileDrawerOpen = false; showPwaInstall = true"
-          >
-            <Smartphone class="w-4 h-4" />
-            📲 添加到手机桌面（独立图标秒开）
-          </button>
-        </div>
-        <div class="flex-1 overflow-y-auto p-3 space-y-4">
-          <div v-for="group in navGroups" :key="group.id" class="space-y-1">
-            <div class="px-2 text-[11px] font-extrabold text-slate-400">{{ group.title }}</div>
-            <button
-              v-for="item in group.items"
-              :key="item.key"
-              type="button"
-              :data-testid="`drawer-nav-${item.key}`"
-              class="w-full px-3 py-2 rounded-xl text-left text-xs font-bold flex items-center gap-2.5"
-              :class="activePage === item.key ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-[#FAF9F6]'"
-              @click="navigate(item.key)"
-            >
-              <component :is="item.icon" class="w-4 h-4 shrink-0" />
-              <span class="flex-1 truncate">{{ item.label }}</span>
-              <span
-                v-if="item.isVip"
-                class="px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0"
-                :class="
-                  activePage === item.key
-                    ? 'bg-amber-300/25 text-amber-200'
-                    : isVip
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-100 text-amber-800 border border-amber-300'
-                "
-              >
-                VIP
+          <div class="border-t border-[#EFE9DC] px-3.5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#FCFBF7] flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-1.5 text-xs font-bold text-slate-600 min-w-0">
+              <span class="px-2 py-0.5 rounded-lg bg-[#EEF4FF] border border-[#BFDBFE] text-[#1254CC] font-mono font-extrabold shrink-0">
+                v{{ currentVersion }}
               </span>
+            </div>
+            <button
+              type="button"
+              data-testid="drawer-check-update-btn"
+              :disabled="checkingUpdate"
+              class="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#EEF4FF] border border-[#DFDBD2] text-slate-700 hover:text-[#1254CC] disabled:opacity-60 text-xs font-extrabold inline-flex items-center gap-1.5 transition shrink-0"
+              @click="checkForUpdatesManual"
+            >
+              <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />
+              <RefreshCw v-else class="w-3.5 h-3.5" />
+              <span>{{ checkingUpdate ? '检查中...' : '检查更新' }}</span>
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </Transition>
 
     <!-- 10s Visual Onboarding Card -->
     <OnboardingModal
@@ -873,7 +1064,41 @@ onUnmounted(() => {
       @close="closeVipModal"
     />
 
+    <!-- In-App Update Notification Modal (Plan A + Desktop OTA Hot Update) -->
+    <AppUpdateModal
+      :visible="showUpdateModal"
+      :update-info="updateInfo"
+      :ota-state="otaState"
+      @close="closeUpdateModal"
+      @skip="skipCurrentUpdate"
+      @download="openCurrentUpdateDownload"
+      @apply-ota="applyCurrentOtaUpdate"
+      @relaunch-ota="relaunchForOtaUpdate"
+    />
+
     <!-- Global Toast Notifications -->
     <ToastContainer />
   </div>
 </template>
+
+<style scoped>
+.mobile-drawer-enter-active,
+.mobile-drawer-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.mobile-drawer-enter-active .panlema-mobile-drawer-panel,
+.mobile-drawer-leave-active .panlema-mobile-drawer-panel {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mobile-drawer-enter-from,
+.mobile-drawer-leave-to {
+  opacity: 0;
+}
+
+.mobile-drawer-enter-from .panlema-mobile-drawer-panel,
+.mobile-drawer-leave-to .panlema-mobile-drawer-panel {
+  transform: translateX(-100%);
+}
+</style>

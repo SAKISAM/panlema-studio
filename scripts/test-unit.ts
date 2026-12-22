@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const otaManager = require('../desktop/otaManager.cjs');
 
 // Isolate SQLite DB before importing server modules
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'panlema-studio-unit-'));
@@ -13,6 +17,7 @@ import * as baiduAdapter from '../server/adapters/baidu.js';
 import * as ucAdapter from '../server/adapters/uc.js';
 import * as sandbox from '../server/adapters/sandbox.js';
 import { runFourInOnePipeline } from '../server/services/pipeline.js';
+import { resolvePathTemplate } from '../server/routes/transferExtra.js';
 import {
   controlCrossTransferJob,
   startCrossTransferJob,
@@ -31,6 +36,20 @@ import {
 import { getMobileStore, resetMobileStore } from '../src/mobile-engine/storage.js';
 import { handleMobileApiRequest } from '../src/mobile-engine/router.js';
 import * as mobileSandbox from '../src/mobile-engine/sandboxEngine.js';
+import {
+  APP_VERSION,
+  DEFAULT_APP_UPDATE_URL,
+  DEFAULT_FALLBACK_DOWNLOAD_URL,
+  SKIPPED_VERSION_STORAGE_KEY,
+  UPDATE_CONNECT_ERROR_MESSAGE,
+  checkAppUpdate,
+  compareSemver,
+  detectClientPlatform,
+  getAppUpdateUrl,
+  pickDownloadUrl,
+  setSkippedVersion,
+  type StorageLike,
+} from '../src/utils/appUpdater.js';
 
 initDatabase();
 
@@ -880,7 +899,757 @@ async function runUnitTests() {
       assert.ok(mobFailRes.data.replacements[0].message.includes('跨平台不匹配'));
     });
 
-    console.log(`\n🎉 全部 ${passed} 项 Tier B 单元测试 100% PASS！\n`);
+    // ── 7. App Updater: unified version, compareSemver, detectClientPlatform, pickDownloadUrl ──
+    await test('统一版本号 + compareSemver + detectClientPlatform + 平台下载链接精准匹配', async () => {
+      const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
+        version: string;
+      };
+      assert.equal(pkg.version, '1.0.1');
+      assert.equal(APP_VERSION, pkg.version);
+
+      const healthRes = await callLocalApi('/api/health');
+      assert.equal(healthRes.status, 200);
+      assert.equal(healthRes.data.version, pkg.version);
+
+      // compareSemver edge cases
+      assert.equal(compareSemver('1.0.1', '1.0.0'), 1);
+      assert.equal(compareSemver('1.10.0', '1.2.0'), 1);
+      assert.equal(compareSemver('2.0.0', '1.99.99'), 1);
+      assert.equal(compareSemver('v1.0.1', '1.0.1'), 0);
+      assert.equal(compareSemver('1.2', '1.2.0'), 0);
+      assert.equal(compareSemver('1.0.0', '1.0.1'), -1);
+      assert.equal(compareSemver('1.2.0', '1.10.0'), -1);
+      assert.equal(compareSemver('1.0.1', '1.0.1-beta.1'), 1);
+      assert.equal(compareSemver('1.0.1-beta.2', '1.0.1-beta.1'), 1);
+      assert.equal(compareSemver('1.0.1-rc.1', '1.0.1-beta.9'), 1);
+
+      // detectClientPlatform across Mac / Win / Android / Web
+      assert.equal(detectClientPlatform({ isDesktop: true, desktopPlatform: 'darwin' }), 'mac');
+      assert.equal(detectClientPlatform({ isDesktop: true, desktopPlatform: 'win32' }), 'win');
+      assert.equal(
+        detectClientPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Electron/36.9.5' }),
+        'mac'
+      );
+      assert.equal(
+        detectClientPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/36.9.5' }),
+        'win'
+      );
+      assert.equal(detectClientPlatform({ isAndroidNative: true }), 'android');
+      setForceAndroidNative(true);
+      assert.equal(detectClientPlatform(), 'android');
+      setForceAndroidNative(false);
+      assert.equal(
+        detectClientPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0' }),
+        'web'
+      );
+
+      // pickDownloadUrl matching + fallback + safety guard
+      const downloads = {
+        mac: 'https://panlama.com/dl/Panlema-Studio-1.1.0-mac.dmg',
+        win: 'https://panlama.com/dl/Panlema-Studio-1.1.0-win.exe',
+        android: 'https://panlama.com/dl/Panlema-Studio-1.1.0-android.apk',
+        fallback: 'https://panlama.com/download-hub',
+      };
+      assert.equal(pickDownloadUrl(downloads, 'mac'), downloads.mac);
+      assert.equal(pickDownloadUrl(downloads, 'win'), downloads.win);
+      assert.equal(pickDownloadUrl(downloads, 'android'), downloads.android);
+      assert.equal(pickDownloadUrl(downloads, 'web'), downloads.fallback);
+      assert.equal(pickDownloadUrl({}, 'mac'), DEFAULT_FALLBACK_DOWNLOAD_URL);
+      assert.equal(pickDownloadUrl({ mac: 'javascript:alert(1)' }, 'mac'), DEFAULT_FALLBACK_DOWNLOAD_URL);
+
+      // VITE_APP_UPDATE_URL env override
+      assert.equal(getAppUpdateUrl(), DEFAULT_APP_UPDATE_URL);
+      process.env.VITE_APP_UPDATE_URL = 'https://staging.panlama.com/custom-version.json';
+      try {
+        assert.equal(getAppUpdateUrl(), 'https://staging.panlama.com/custom-version.json');
+      } finally {
+        delete process.env.VITE_APP_UPDATE_URL;
+      }
+    });
+
+    // ── 8. App Updater: checkAppUpdate full matrix ──
+    await test('checkAppUpdate 全场景（有更新 / 无更新 / 跳过此版本 / 手动忽略跳过 / 强制更新 / 网络超时静默失败）', async () => {
+      const memStore = new Map<string, string>();
+      const mockStorage: StorageLike = {
+        getItem: (k) => (memStore.has(k) ? memStore.get(k)! : null),
+        setItem: (k, v) => {
+          memStore.set(k, v);
+        },
+        removeItem: (k) => {
+          memStore.delete(k);
+        },
+      };
+
+      let seenCacheMode: RequestCache | undefined;
+      let seenUrl = '';
+      const makeMockFetch = (manifest: Record<string, unknown>): typeof fetch =>
+        (async (input: RequestInfo | URL, init?: RequestInit) => {
+          seenUrl = String(input);
+          seenCacheMode = init?.cache;
+          return makeJsonResponse(manifest);
+        }) as typeof fetch;
+
+      // 1) Normal update available
+      const normalManifest = {
+        latest: '1.2.0',
+        releasedAt: '2026-12-22',
+        notes: ['新增跨网盘流式搬运', '修复百度提取码保留问题'],
+        downloads: {
+          mac: 'https://panlama.com/dl/mac-1.2.0.dmg',
+          win: 'https://panlama.com/dl/win-1.2.0.exe',
+          android: 'https://panlama.com/dl/android-1.2.0.apk',
+          fallback: 'https://panlama.com/tools',
+        },
+      };
+      const hasUpd = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'mac',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(seenUrl, DEFAULT_APP_UPDATE_URL);
+      assert.equal(seenCacheMode, 'no-store');
+      assert.equal(hasUpd.hasUpdate, true);
+      assert.equal(hasUpd.forceUpdate, false);
+      assert.equal(hasUpd.suppressedBySkip, false);
+      assert.equal(hasUpd.latestVersion, '1.2.0');
+      assert.equal(hasUpd.downloadUrl, 'https://panlama.com/dl/mac-1.2.0.dmg');
+      assert.deepEqual(hasUpd.notes, normalManifest.notes);
+
+      // 2) Already up-to-date (no update)
+      const noUpd = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.2.0',
+        platform: 'win',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(noUpd.hasUpdate, false);
+      assert.equal(noUpd.error, undefined);
+      assert.equal(noUpd.friendlyMessage, '当前已是最新版本 v1.2.0');
+
+      // 3) Skipped version suppresses silent check
+      setSkippedVersion('1.2.0', mockStorage);
+      assert.equal(memStore.get(SKIPPED_VERSION_STORAGE_KEY), '1.2.0');
+      const silentSkipped = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'mac',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(silentSkipped.hasUpdate, false);
+      assert.equal(silentSkipped.suppressedBySkip, true);
+      assert.equal(silentSkipped.latestVersion, '1.2.0');
+
+      // 4) Manual check ignores skipped version and still surfaces update modal
+      const manualOverridesSkip = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.0.1',
+        platform: 'android',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(manualOverridesSkip.hasUpdate, true);
+      assert.equal(manualOverridesSkip.suppressedBySkip, false);
+      assert.equal(manualOverridesSkip.downloadUrl, 'https://panlama.com/dl/android-1.2.0.apk');
+
+      // 5) Force update (explicit forceUpdate: true) bypasses skipped version even on silent check
+      const forceExplicit = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'win',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch({ ...normalManifest, forceUpdate: true }),
+      });
+      assert.equal(forceExplicit.hasUpdate, true);
+      assert.equal(forceExplicit.forceUpdate, true);
+      assert.equal(forceExplicit.suppressedBySkip, false);
+      assert.equal(forceExplicit.downloadUrl, 'https://panlama.com/dl/win-1.2.0.exe');
+
+      // 6) Force update via minVersion > currentVersion
+      const forceByMin = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'web',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch({ ...normalManifest, minVersion: '1.1.0' }),
+      });
+      assert.equal(forceByMin.hasUpdate, true);
+      assert.equal(forceByMin.forceUpdate, true);
+      assert.equal(forceByMin.downloadUrl, 'https://panlama.com/tools');
+
+      // 7) Network timeout: silent check swallows error quietly; manual check returns friendly message
+      const hangingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          });
+        })) as typeof fetch;
+
+      const silentTimeout = await checkAppUpdate({
+        manual: false,
+        timeoutMs: 220,
+        currentVersion: '1.0.1',
+        storage: mockStorage,
+        fetchImpl: hangingFetch,
+      });
+      assert.equal(silentTimeout.hasUpdate, false);
+      assert.equal(silentTimeout.error, 'timeout');
+      assert.equal(silentTimeout.friendlyMessage, undefined);
+
+      const manualTimeout = await checkAppUpdate({
+        manual: true,
+        timeoutMs: 220,
+        currentVersion: '1.0.1',
+        storage: mockStorage,
+        fetchImpl: hangingFetch,
+      });
+      assert.equal(manualTimeout.hasUpdate, false);
+      assert.equal(manualTimeout.error, 'timeout');
+      assert.equal(manualTimeout.friendlyMessage, UPDATE_CONNECT_ERROR_MESSAGE);
+
+      // 8) Network rejection (offline / DNS failure)
+      const failingFetch = (async () => {
+        throw new Error('ECONNREFUSED');
+      }) as typeof fetch;
+      const silentNetErr = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        storage: mockStorage,
+        fetchImpl: failingFetch,
+      });
+      assert.equal(silentNetErr.hasUpdate, false);
+      assert.ok(silentNetErr.error);
+      assert.equal(silentNetErr.friendlyMessage, undefined);
+    });
+
+    // ── 9. One-click transfer-only mode (createShare: false) ──
+    await test('一键转存仅转存模式（createShare: false）不建分享并保留成功结果', async () => {
+      const res = await runFourInOnePipeline({
+        links: [
+          {
+            url: 'https://pan.quark.cn/s/onlysave1234',
+            passcode: '8888',
+            driveType: 'quark',
+            label: '仅转存测试资源',
+          },
+        ],
+        targetAccountId: 'acc_sandbox_quark',
+        targetDirPath: '/来自：分享',
+        options: {
+          cleanAds: true,
+          insertPromo: false,
+          cleanRename: true,
+          createShare: false,
+        },
+      });
+      assert.equal(res.status, 'success');
+      assert.equal(res.totals.succeeded, 1);
+      assert.equal(res.totals.failed, 0);
+      assert.equal(res.totals.sharesCreated, 0);
+      assert.equal(res.items.length, 1);
+      assert.equal(res.items[0].status, 'success');
+      assert.equal(res.items[0].transferSucceeded, true);
+      assert.equal(res.items[0].shareDegraded, false);
+      assert.equal(res.items[0].newShareUrl, null);
+      assert.equal(res.items[0].newShareId, null);
+      assert.ok(res.items[0].message.includes('仅转存模式'));
+    });
+
+    // ── 10. Graceful degradation when transfer succeeds but createShare is restricted ──
+    await test('转存成功但创建分享受限时优雅降级保留转存成功状态', async () => {
+      insertRealAccount('acc_real_quark_degrade', '夸克降级测号', 'quark', '__pus=degrade_test_cookie');
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/1/clouddrive/file/sort')) {
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              list: [
+                {
+                  fid: 'q_saved_dir_1',
+                  file_name: '已转存成功课程',
+                  dir: false,
+                  size: 4096,
+                  format_type: 'application/pdf',
+                },
+              ],
+            },
+          });
+        }
+        if (url.includes('/1/clouddrive/share/sharepage/token')) {
+          return makeJsonResponse({ code: 0, data: { stoken: 'stk_degrade', title: '降级测试资源' } });
+        }
+        if (url.includes('/1/clouddrive/share/sharepage/detail')) {
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              list: [{ fid: 'sf1', share_fid_token: 'tok1', file_name: '已转存成功课程.pdf', dir: false, size: 4096 }],
+            },
+          });
+        }
+        if (url.includes('/1/clouddrive/share/sharepage/save')) {
+          return makeJsonResponse({ code: 0, data: { task_id: 'tsk_degrade' } });
+        }
+        if (url.includes('/1/clouddrive/task')) {
+          return makeJsonResponse({
+            code: 0,
+            data: { status: 2, save_as: { save_as_top_fids: ['q_saved_dir_1'] } },
+          });
+        }
+        // Fail on createShare (share/submit)
+        if (url.includes('/1/clouddrive/share')) {
+          return makeJsonResponse({ code: 41010, message: '分享操作过于频繁，请稍后再试' });
+        }
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      try {
+        const res = await runFourInOnePipeline({
+          links: [
+            {
+              url: 'https://pan.quark.cn/s/degrade9988',
+              passcode: '',
+              driveType: 'quark',
+              label: '降级测试资源',
+            },
+          ],
+          targetAccountId: 'acc_real_quark_degrade',
+          targetDirPath: '/来自：分享',
+          targetDirId: 'fid_from_share_existing',
+          options: {
+            cleanAds: false,
+            insertPromo: false,
+            cleanRename: false,
+            createShare: true,
+          },
+        });
+        assert.equal(res.status, 'success');
+        assert.equal(res.totals.succeeded, 1);
+        assert.equal(res.totals.failed, 0);
+        assert.equal(res.totals.sharesCreated, 0);
+        const item = res.items[0];
+        assert.equal(item.status, 'success');
+        assert.equal(item.transferSucceeded, true);
+        assert.equal(item.shareDegraded, true);
+        assert.equal(item.newShareUrl, null);
+        assert.ok(item.message.includes('文件已成功转存到目标目录'));
+        assert.ok(item.message.includes('受限'));
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── 11. Mixed Quark + Baidu links auto-match bound real accounts by platform ──
+    await test('混合夸克+百度链接自动按平台匹配已绑定账号，未绑定平台单条报错不影响其他成功', async () => {
+      insertRealAccount('acc_real_quark_mix', '夸克混合主号', 'quark', '__pus=mix_quark_cookie');
+      insertRealAccount('acc_real_baidu_mix', '百度混合主号', 'baidu', 'BDUSS=mix_bduss; STOKEN=mix_stoken');
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        // Quark endpoints
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              list: [
+                { fid: 'q_mix_dir', file_name: '来自：分享', dir: true, size: 0 },
+                { fid: 'q_mix_file', file_name: '夸克电影.mp4', dir: false, size: 2048 },
+              ],
+            },
+          });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/share/sharepage/token')) {
+          return makeJsonResponse({ code: 0, data: { stoken: 'stk_mix', title: '夸克混合测试' } });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/share/sharepage/detail')) {
+          return makeJsonResponse({
+            code: 0,
+            data: { list: [{ fid: 'sf_mix', share_fid_token: 'tok_mix', file_name: '夸克电影.mp4', dir: false, size: 2048 }] },
+          });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/share/sharepage/save')) {
+          return makeJsonResponse({ code: 0, data: { task_id: 'tsk_mix' } });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/task')) {
+          return makeJsonResponse({ code: 0, data: { status: 2, save_as: { save_as_top_fids: ['q_mix_file'] } } });
+        }
+        // Baidu endpoints
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'mix_bds_tok' } });
+        }
+        if (url.includes('pan.baidu.com/share/verify')) {
+          return makeJsonResponse({ errno: 0, randsk: 'mix_randsk' });
+        }
+        if (url.includes('pan.baidu.com/share/list')) {
+          return makeJsonResponse({
+            errno: 0,
+            share_id: '778899',
+            uk: '334455',
+            title: '百度混合资料',
+            list: [{ fs_id: 9001, server_filename: '百度资料.pdf', isdir: 0, size: 1024, path: '/百度资料.pdf' }],
+          });
+        }
+        if (url.includes('pan.baidu.com/api/create')) {
+          return makeJsonResponse({ errno: 0, fs_id: 1001, path: '/来自：分享' });
+        }
+        if (url.includes('pan.baidu.com/api/list')) {
+          return makeJsonResponse({
+            errno: 0,
+            list: [{ fs_id: 9002, server_filename: '百度资料.pdf', isdir: 0, size: 1024, path: '/来自：分享/百度资料.pdf' }],
+          });
+        }
+        if (url.includes('pan.baidu.com/share/transfer')) {
+          return makeJsonResponse({
+            errno: 0,
+            extra: { list: [{ from: '/百度资料.pdf', to: '/来自：分享/百度资料.pdf', to_fs_id: 9002 }] },
+          });
+        }
+        return makeJsonResponse({ code: 0, errno: 0, data: {} });
+      }) as typeof fetch;
+
+      try {
+        const res = await runFourInOnePipeline({
+          links: [
+            { url: 'https://pan.quark.cn/s/mixquark01', passcode: '', driveType: 'quark', label: '夸克混合测试' },
+            { url: 'https://pan.baidu.com/s/1mixbaidu02?pwd=abcd', passcode: 'abcd', driveType: 'baidu', label: '百度混合资料' },
+            { url: 'https://www.alipan.com/s/mixali03', passcode: '', driveType: 'alipan', label: '阿里未绑定测试' },
+          ],
+          targetAccountId: 'acc_real_quark_mix',
+          targetDirPath: '/来自：分享',
+          options: { cleanAds: false, insertPromo: false, cleanRename: false, createShare: false },
+        });
+        assert.equal(res.status, 'partial');
+        assert.equal(res.totals.succeeded, 2);
+        assert.equal(res.totals.failed, 1);
+        assert.equal(res.items[0].status, 'success');
+        assert.equal(res.items[0].targetDrive, 'quark');
+        assert.equal(res.items[1].status, 'success');
+        assert.equal(res.items[1].targetDrive, 'baidu');
+        assert.equal(res.items[2].status, 'failed');
+        assert.ok(res.items[2].message.includes('未绑定'));
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── 12. transferExtra.ts single-layer directory path preservation ──
+    await test('transferExtra.ts 单层目录（/来自：分享）不再被截断为 /我的推广资源', async () => {
+      assert.equal(resolvePathTemplate('/来自：分享', '综合资源', '测试资源'), '/来自：分享');
+      assert.equal(resolvePathTemplate('/单层目录/', '4K电影', '沙丘'), '/单层目录');
+      assert.equal(resolvePathTemplate('/', '4K电影', '沙丘'), '/');
+      assert.equal(resolvePathTemplate('/推广/{分类}', '考研资料', '数学'), '/推广/考研资料');
+
+      const batchRes = await callLocalApi('/api/transfer/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: 'https://pan.quark.cn/s/batchsingle123',
+          targetAccountId: 'acc_sandbox_quark',
+          pathTemplate: '/来自：分享',
+          category: '综合资源',
+          cleanAds: false,
+          insertPromo: false,
+          cleanRename: false,
+          createShare: false,
+        }),
+      });
+      assert.equal(batchRes.status, 200);
+      assert.equal(batchRes.data.resolvedDir, '/来自：分享');
+      assert.ok(String(batchRes.data.items?.[0]?.savedFolderPath || '').startsWith('/来自：分享'));
+    });
+
+    // ── 13. filesExtra.ts /directories nested subfolder queries for Quark & Baidu ──
+    await test('filesExtra.ts /directories 支持夸克与百度按 parentId/parentPath 逐级读取子目录', async () => {
+      insertRealAccount('acc_real_quark_dirs', '夸克目录测号', 'quark', '__pus=dirs_quark');
+      insertRealAccount('acc_real_baidu_dirs', '百度目录测号', 'baidu', 'BDUSS=dirs_bduss; STOKEN=dirs_stoken');
+
+      const seenUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        seenUrls.push(url);
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/sort') && url.includes('pdir_fid=fid_from_share')) {
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              list: [
+                { fid: 'fid_sub_1', file_name: '子文件夹A', dir: true, size: 0 },
+                { fid: 'fid_file_1', file_name: '视频.mp4', dir: false, size: 100 },
+              ],
+            },
+          });
+        }
+        if (url.includes('pan.baidu.com/api/list') && url.includes(encodeURIComponent('/来自：分享/二级目录'))) {
+          return makeJsonResponse({
+            errno: 0,
+            list: [
+              { fs_id: 5001, server_filename: '三级文件夹B', isdir: 1, size: 0, path: '/来自：分享/二级目录/三级文件夹B' },
+              { fs_id: 5002, server_filename: '说明.txt', isdir: 0, size: 50, path: '/来自：分享/二级目录/说明.txt' },
+            ],
+          });
+        }
+        return makeJsonResponse({ code: 0, errno: 0, data: { list: [] }, list: [] });
+      }) as typeof fetch;
+
+      try {
+        const qRes = await callLocalApi(
+          '/api/accounts/acc_real_quark_dirs/directories?parentId=fid_from_share&parentPath=' +
+            encodeURIComponent('/来自：分享')
+        );
+        assert.equal(qRes.status, 200);
+        assert.equal(qRes.data.directories.length, 1);
+        assert.equal(qRes.data.directories[0].id, 'fid_sub_1');
+        assert.equal(qRes.data.directories[0].path, '/来自：分享/子文件夹A');
+
+        const bRes = await callLocalApi(
+          '/api/accounts/acc_real_baidu_dirs/directories?parentPath=' +
+            encodeURIComponent('/来自：分享/二级目录')
+        );
+        assert.equal(bRes.status, 200);
+        assert.equal(bRes.data.directories.length, 1);
+        assert.equal(bRes.data.directories[0].name, '三级文件夹B');
+        assert.equal(bRes.data.directories[0].path, '/来自：分享/二级目录/三级文件夹B');
+        assert.ok(seenUrls.some((u) => u.includes('pdir_fid=fid_from_share')));
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── 14. Baidu write operations: deleteFiles, renameFile, moveFiles + toolsRoutes wiring ──
+    await test('baidu.ts 删广告（delete）、重命名（rename）、移动（move）与服务路由单测', async () => {
+      insertRealAccount('acc_real_baidu_ops', '百度写操作号', 'baidu', 'BDUSS=ops_bduss; STOKEN=ops_stoken');
+      const capturedOps: Array<{ opera: string; body: string }> = [];
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'ops_bds_tok' } });
+        }
+        if (url.includes('pan.baidu.com/api/filemanager')) {
+          const parsed = new URL(url);
+          capturedOps.push({ opera: parsed.searchParams.get('opera') || '', body: String(init?.body || '') });
+          return makeJsonResponse({ errno: 0, info: [] });
+        }
+        return makeJsonResponse({ errno: 0 });
+      }) as typeof fetch;
+
+      try {
+        const delCount = await baiduAdapter.deleteFiles('BDUSS=ops; STOKEN=ok', ['/来自：分享/扫码进群.jpg']);
+        assert.equal(delCount, 1);
+
+        await baiduAdapter.renameFile('BDUSS=ops; STOKEN=ok', '/来自：分享/【公众号】电影.mkv', '电影.mkv');
+        const moveCount = await baiduAdapter.moveFiles('BDUSS=ops; STOKEN=ok', ['/来自：分享/电影.mkv'], '/AI智能整理/4K电影');
+        assert.equal(moveCount, 1);
+
+        // Also test via Express route /api/tools/ad-remove/execute & /api/tools/batch-rename/execute
+        const delRoute = await callLocalApi('/api/tools/ad-remove/execute', {
+          method: 'POST',
+          body: JSON.stringify({
+            accountId: 'acc_real_baidu_ops',
+            fileIds: ['9001'],
+            filePaths: ['/来自：分享/广告二维码.png'],
+            fileNames: ['广告二维码.png'],
+            path: '/来自：分享',
+          }),
+        });
+        assert.equal(delRoute.status, 200);
+        assert.equal(delRoute.data.removedCount, 1);
+
+        const renameRoute = await callLocalApi('/api/tools/batch-rename/execute', {
+          method: 'POST',
+          body: JSON.stringify({
+            accountId: 'acc_real_baidu_ops',
+            items: [{ fileId: '9002', filePath: '/来自：分享/旧名.mp4', newName: '新名.mp4' }],
+          }),
+        });
+        assert.equal(renameRoute.status, 200);
+        assert.equal(renameRoute.data.renamedCount, 1);
+
+        assert.equal(capturedOps.filter((o) => o.opera === 'delete').length, 2);
+        assert.equal(capturedOps.filter((o) => o.opera === 'rename').length, 2);
+        assert.equal(capturedOps.filter((o) => o.opera === 'move').length, 1);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── 15. Electron OTA Manager: SHA-256 verification, path-traversal block, atomic switch, crash rollback, minShellVersion ──
+    await test('Electron OTA 热更新管理器（SHA-256 校验/篡改拒绝、路径穿越拦截、原子切换、崩溃自动回退、minShellVersion 门槛）', async () => {
+      const otaTmpRoot = fs.mkdtempSync(path.join(TMP_DIR, 'ota-userData-'));
+
+      // Build a valid .tar.gz OTA bundle
+      const validTarGz: Buffer = otaManager.buildTarGzFromEntries([
+        { name: 'dist/index.html', content: '<!doctype html><html><body>v1.0.2 OTA</body></html>' },
+        { name: 'dist-server/server/index.js', content: 'console.log("ota-server-1.0.2");\n' },
+        { name: 'package.json', content: JSON.stringify({ type: 'module', version: '1.0.2' }) },
+      ]);
+      const validSha256: string = otaManager.sha256Buffer(validTarGz);
+
+      // 1) SHA-256 mismatch MUST reject and clean temp/staging files
+      await assert.rejects(
+        () =>
+          otaManager.applyOtaUpdate({
+            userDataDir: otaTmpRoot,
+            shellVersion: '1.0.1',
+            version: '1.0.2',
+            bundleUrl: 'https://panlama.com/ota/panlema-ota-v1.0.2.tar.gz',
+            sha256: '0'.repeat(64),
+            minShellVersion: '1.0.1',
+            fetchImpl: (async () => makeBinaryResponse(validTarGz)) as typeof fetch,
+          }),
+        /SHA-256 校验失败/
+      );
+      assert.equal(fs.existsSync(path.join(otaTmpRoot, 'ota', 'staging-1.0.2')), false);
+      assert.equal(fs.existsSync(path.join(otaTmpRoot, 'ota', 'active.json')), false);
+
+      // 2) Path traversal (`../evil.js` and `/etc/evil`) MUST be blocked!
+      const evilTraversalTarGz: Buffer = otaManager.buildTarGzFromEntries([
+        { name: 'dist/index.html', content: '<html>ok</html>' },
+        { name: 'dist-server/server/index.js', content: 'ok' },
+        { name: '../escaped-evil.txt', content: 'pwned' },
+      ]);
+      const evilSha = otaManager.sha256Buffer(evilTraversalTarGz);
+      await assert.rejects(
+        () =>
+          otaManager.applyOtaUpdate({
+            userDataDir: otaTmpRoot,
+            shellVersion: '1.0.1',
+            version: '1.0.2',
+            bundleUrl: 'https://panlama.com/ota/evil.tar.gz',
+            sha256: evilSha,
+            fetchImpl: (async () => makeBinaryResponse(evilTraversalTarGz)) as typeof fetch,
+          }),
+        /目录穿越|路径穿越/
+      );
+      assert.equal(fs.existsSync(path.join(otaTmpRoot, 'ota', 'escaped-evil.txt')), false);
+
+      const absTraversalTarGz: Buffer = otaManager.buildTarGzFromEntries([
+        { name: '/etc/evil-ota.txt', content: 'pwned' },
+      ]);
+      await assert.rejects(
+        () =>
+          otaManager.applyOtaUpdate({
+            userDataDir: otaTmpRoot,
+            shellVersion: '1.0.1',
+            version: '1.0.2',
+            bundleUrl: 'https://panlama.com/ota/abs-evil.tar.gz',
+            sha256: otaManager.sha256Buffer(absTraversalTarGz),
+            fetchImpl: (async () => makeBinaryResponse(absTraversalTarGz)) as typeof fetch,
+          }),
+        /绝对路径穿越/
+      );
+
+      // 3) minShellVersion gate rejects when shellVersion < minShellVersion
+      await assert.rejects(
+        () =>
+          otaManager.applyOtaUpdate({
+            userDataDir: otaTmpRoot,
+            shellVersion: '1.0.0',
+            version: '1.1.0',
+            bundleUrl: 'https://panlama.com/ota/v1.1.0.tar.gz',
+            sha256: validSha256,
+            minShellVersion: '1.0.1',
+            fetchImpl: (async () => makeBinaryResponse(validTarGz)) as typeof fetch,
+          }),
+        /低于热更最低要求/
+      );
+
+      // 4) Valid bundle passes SHA-256, extracts cleanly, atomically writes active.json + current
+      const applied = await otaManager.applyOtaUpdate({
+        userDataDir: otaTmpRoot,
+        shellVersion: '1.0.1',
+        version: '1.0.2',
+        bundleUrl: 'https://panlama.com/ota/panlema-ota-v1.0.2.tar.gz',
+        sha256: validSha256,
+        minShellVersion: '1.0.1',
+        fetchImpl: (async () => makeBinaryResponse(validTarGz)) as typeof fetch,
+      });
+      assert.equal(applied.ok, true);
+      assert.equal(applied.version, '1.0.2');
+
+      const resolved = otaManager.resolveActiveOtaRuntime({
+        userDataDir: otaTmpRoot,
+        shellVersion: '1.0.1',
+      });
+      assert.equal(resolved.useOta, true);
+      assert.equal(resolved.version, '1.0.2');
+      assert.ok(resolved.staticDir.endsWith('dist'));
+      assert.ok(resolved.serverEntry.endsWith(path.join('dist-server', 'server', 'index.js')));
+
+      // If shell was later upgraded to >= 1.0.2 via installer, old OTA 1.0.2 is automatically bypassed
+      const bypassedByNewShell = otaManager.resolveActiveOtaRuntime({
+        userDataDir: otaTmpRoot,
+        shellVersion: '1.0.2',
+      });
+      assert.equal(bypassedByNewShell.useOta, false);
+      assert.equal(bypassedByNewShell.reason, 'ota_not_newer_than_shell');
+
+      // 5) Simulated boot crash triggers automatic rollback to built-in dist + dist-server
+      otaManager.recordOtaBootFailure(otaTmpRoot, '1.0.2', 'SyntaxError: simulated crash');
+      const afterCrash = otaManager.resolveActiveOtaRuntime({
+        userDataDir: otaTmpRoot,
+        shellVersion: '1.0.1',
+      });
+      assert.equal(afterCrash.useOta, false);
+      assert.equal(afterCrash.reason, 'previous_boot_failed');
+
+      // 6) checkAppUpdate OTA eligibility matrix (desktop eligible vs shell too old vs android/web fallback)
+      const otaManifest = {
+        latest: '1.0.2',
+        releasedAt: '2026-12-23',
+        notes: ['新增应用内秒级热更新'],
+        downloads: { mac: 'https://panlama.com/dl/mac-1.0.2.dmg' },
+        ota: {
+          version: '1.0.2',
+          bundleUrl: 'https://panlama.com/ota/panlema-ota-v1.0.2.tar.gz',
+          sha256: validSha256,
+          minShellVersion: '1.0.1',
+        },
+      };
+      const mockManifestFetch = (async () => makeJsonResponse(otaManifest)) as typeof fetch;
+
+      const desktopOtaOk = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.0.1',
+        shellVersion: '1.0.1',
+        platform: 'mac',
+        otaSupported: true,
+        fetchImpl: mockManifestFetch,
+        storage: null,
+      });
+      assert.equal(desktopOtaOk.hasUpdate, true);
+      assert.equal(desktopOtaOk.otaEligible, true);
+      assert.equal(desktopOtaOk.ota?.version, '1.0.2');
+
+      const oldShellFallback = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.0.0',
+        shellVersion: '1.0.0',
+        platform: 'mac',
+        otaSupported: true,
+        fetchImpl: mockManifestFetch,
+        storage: null,
+      });
+      assert.equal(oldShellFallback.hasUpdate, true);
+      assert.equal(oldShellFallback.otaEligible, false);
+      assert.equal(oldShellFallback.otaIneligibleReason, 'shell_version_too_old');
+
+      const androidFallback = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.0.1',
+        shellVersion: '1.0.1',
+        platform: 'android',
+        otaSupported: false,
+        fetchImpl: mockManifestFetch,
+        storage: null,
+      });
+      assert.equal(androidFallback.hasUpdate, true);
+      assert.equal(androidFallback.otaEligible, false);
+      assert.equal(androidFallback.otaIneligibleReason, 'non_desktop_platform');
+    });
+
+    console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();
   }

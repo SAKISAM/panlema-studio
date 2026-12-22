@@ -361,13 +361,23 @@ onMounted(() => {
     </div>
 
     <!-- Split Resource Modal -->
-    <div v-if="splitTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="splitTarget = null">
-      <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div class="font-extrabold text-sm flex items-center gap-2"><Scissors class="w-4 h-4 text-amber-300" /> 资源一键拆分 (Split)</div>
-          <button type="button" class="p-1 rounded-full bg-white/15" @click="splitTarget = null"><X class="w-4 h-4" /></button>
+    <div v-if="splitTarget" data-testid="split-resource-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="splitTarget = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-md shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="font-extrabold text-sm flex items-center gap-2 min-w-0 flex-1">
+            <Scissors class="w-4 h-4 text-amber-300 shrink-0" />
+            <span class="truncate">资源一键拆分 (Split)</span>
+          </div>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭资源拆分弹窗"
+            @click="splitTarget = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-5 space-y-4">
+        <div class="panlema-modal-body p-4 sm:p-5 space-y-4">
           <div class="text-xs text-slate-600">
             将「<strong>{{ splitTarget.customTitle || splitTarget.title }}</strong>」拆分为多条独立子资源，方便按不同平台/轮次分批推广：
           </div>
@@ -375,10 +385,10 @@ onMounted(() => {
             <label class="block text-xs font-bold text-slate-700 mb-1">拆分数量（2 ~ 6 条）</label>
             <input v-model.number="splitCount" type="number" min="2" max="6" class="w-full px-3.5 py-2 rounded-xl border border-[#DFDBD2] text-sm font-bold" />
           </div>
-          <div class="flex justify-end gap-2">
-            <button type="button" class="px-4 py-2 rounded-xl border border-[#DFDBD2] text-xs font-bold" @click="splitTarget = null">取消</button>
-            <button type="button" data-testid="confirm-split-btn" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold" @click="handleConfirmSplit">确认一键拆分</button>
-          </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-5 py-3.5 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end gap-2">
+          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 text-xs font-bold" @click="splitTarget = null">取消</button>
+          <button type="button" data-testid="confirm-split-btn" class="min-h-[40px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold" @click="handleConfirmSplit">确认一键拆分</button>
         </div>
       </div>
     </div>

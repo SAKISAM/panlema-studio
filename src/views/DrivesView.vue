@@ -197,7 +197,10 @@ async function handleCreateFolder() {
 async function handleBatchDelete() {
   if (!activeAccount.value || selectedFileIds.value.length === 0) return;
   try {
-    const res = await api.deleteFiles(activeAccount.value.id, selectedFileIds.value);
+    const selectedPaths = files.value
+      .filter((f) => selectedFileIds.value.includes(f.id))
+      .map((f) => f.path);
+    const res = await api.deleteFiles(activeAccount.value.id, selectedFileIds.value, selectedPaths);
     toast.success(res.message);
     await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
   } catch (err: any) {
@@ -208,9 +211,12 @@ async function handleBatchDelete() {
 async function handleMoveOrCopyConfirm() {
   if (!activeAccount.value || !moveCopyMode.value || selectedFileIds.value.length === 0) return;
   try {
+    const selectedPaths = files.value
+      .filter((f) => selectedFileIds.value.includes(f.id))
+      .map((f) => f.path);
     const res =
       moveCopyMode.value === 'move'
-        ? await api.moveFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value)
+        ? await api.moveFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value, selectedPaths)
         : await api.copyFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value);
     toast.success(res.message);
     moveCopyMode.value = null;
@@ -224,7 +230,12 @@ async function handleSingleRenameSubmit() {
   if (!activeAccount.value || !renamingFile.value || !renameSingleValue.value.trim()) return;
   try {
     await api.renameApply(activeAccount.value.id, [
-      { fileId: renamingFile.value.id, newName: renameSingleValue.value.trim(), originalName: renamingFile.value.name },
+      {
+        fileId: renamingFile.value.id,
+        filePath: renamingFile.value.path,
+        newName: renameSingleValue.value.trim(),
+        originalName: renamingFile.value.name,
+      },
     ]);
     toast.success(`已重命名为「${renameSingleValue.value.trim()}」`);
     renamingFile.value = null;
@@ -365,7 +376,12 @@ async function handleConfirmRename(items: RenamePreviewItem[]) {
   try {
     const res = await api.renameApply(
       activeAccount.value.id,
-      items.map((i) => ({ fileId: i.fileId, newName: i.newName, originalName: i.originalName }))
+      items.map((i) => ({
+        fileId: i.fileId,
+        filePath: i.filePath,
+        newName: i.newName,
+        originalName: i.originalName,
+      }))
     );
     toast.success(res.message);
     showRenameModal.value = false;
@@ -843,37 +859,57 @@ onMounted(() => {
     </div>
 
     <!-- Single Rename Modal -->
-    <div v-if="renamingFile" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4" @click.self="renamingFile = null">
-      <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl border border-[#EAE6DF]">
-        <h3 class="font-extrabold text-sm text-slate-900">重命名文件</h3>
-        <input v-model="renameSingleValue" type="text" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] text-sm" @keyup.enter="handleSingleRenameSubmit" />
-        <div class="flex justify-end gap-2">
-          <button type="button" class="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold" @click="renamingFile = null">取消</button>
-          <button type="button" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold" @click="handleSingleRenameSubmit">保存新名字</button>
+    <div v-if="renamingFile" data-testid="single-rename-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs" @click.self="renamingFile = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-md shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-5 py-3.5 border-b border-[#EAE6DF] bg-[#FAF9F6]">
+          <h3 class="font-extrabold text-sm sm:text-base text-slate-900 truncate min-w-0 flex-1">重命名文件</h3>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+            aria-label="关闭重命名弹窗"
+            @click="renamingFile = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
+        </div>
+        <div class="panlema-modal-body p-4 sm:p-5">
+          <input v-model="renameSingleValue" type="text" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] text-sm" @keyup.enter="handleSingleRenameSubmit" />
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-5 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end gap-2">
+          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 text-xs font-bold" @click="renamingFile = null">取消</button>
+          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" @click="handleSingleRenameSubmit">保存新名字</button>
         </div>
       </div>
     </div>
 
     <!-- FileInfo & FilePreview Modal -->
-    <div v-if="previewInfo" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="previewInfo = null">
-      <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h3 class="font-extrabold text-base">文件详情与在线预览（FileInfo & FilePreview）</h3>
-            <p class="text-xs text-slate-300 truncate">{{ previewInfo.file.name }}</p>
+    <div v-if="previewInfo" data-testid="file-preview-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="previewInfo = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base truncate">文件详情与在线预览</h3>
+            <p class="text-xs text-slate-300 truncate mt-0.5">{{ previewInfo.file.name }}</p>
           </div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="previewInfo = null"><X class="w-5 h-5" /></button>
+          <button
+            type="button"
+            data-testid="close-file-preview-modal-btn"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭文件预览弹窗"
+            @click="previewInfo = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-6 space-y-4">
-          <div class="grid grid-cols-2 gap-3 text-xs rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4">
-            <div><span class="text-slate-400">所属网盘：</span><strong>{{ previewInfo.accountName }}</strong></div>
-            <div><span class="text-slate-400">文件体积：</span><strong>{{ previewInfo.file.isDir ? '目录' : formatBytes(previewInfo.file.sizeBytes) }}</strong></div>
-            <div class="col-span-2"><span class="text-slate-400">完整路径：</span><strong class="font-mono">{{ previewInfo.file.path }}</strong></div>
-            <div><span class="text-slate-400">MIME 类型：</span><strong class="font-mono">{{ previewInfo.file.mimeType }}</strong></div>
-            <div><span class="text-slate-400">特征校验：</span><strong class="font-mono">{{ previewInfo.sha1Mock }}</strong></div>
+        <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4">
+            <div class="min-w-0 break-words"><span class="text-slate-400">所属网盘：</span><strong>{{ previewInfo.accountName }}</strong></div>
+            <div class="min-w-0 break-words"><span class="text-slate-400">文件体积：</span><strong>{{ previewInfo.file.isDir ? '目录' : formatBytes(previewInfo.file.sizeBytes) }}</strong></div>
+            <div class="sm:col-span-2 min-w-0 break-all"><span class="text-slate-400">完整路径：</span><strong class="font-mono">{{ previewInfo.file.path }}</strong></div>
+            <div class="min-w-0 break-all"><span class="text-slate-400">MIME 类型：</span><strong class="font-mono">{{ previewInfo.file.mimeType }}</strong></div>
+            <div class="min-w-0 break-all"><span class="text-slate-400">特征校验：</span><strong class="font-mono">{{ previewInfo.sha1Mock }}</strong></div>
           </div>
 
-          <div v-if="previewInfo.previewType === 'text'" class="rounded-2xl bg-slate-900 text-emerald-300 p-4 text-xs font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">
+          <div v-if="previewInfo.previewType === 'text'" class="rounded-2xl bg-slate-900 text-emerald-300 p-4 text-xs font-mono whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
             {{ previewInfo.previewText }}
           </div>
           <div v-else-if="previewInfo.previewType === 'image' && previewInfo.previewImageUrl" class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 text-center space-y-2">
@@ -881,17 +917,26 @@ onMounted(() => {
               :src="previewInfo.previewImageUrl"
               :alt="previewInfo.file.name"
               data-testid="file-preview-real-image"
-              class="max-h-72 mx-auto rounded-xl shadow-md object-contain bg-white"
+              class="max-h-72 max-w-full mx-auto rounded-xl shadow-md object-contain bg-white"
             />
-            <div class="text-xs font-bold text-emerald-700">✓ 推广图片在线预览（{{ previewInfo.file.name }}）</div>
+            <div class="text-xs font-bold text-emerald-700 break-all">✓ 推广图片在线预览（{{ previewInfo.file.name }}）</div>
           </div>
-          <div v-else class="rounded-2xl bg-indigo-50/60 border border-indigo-200 p-6 text-center space-y-2">
+          <div v-else class="rounded-2xl bg-indigo-50/60 border border-indigo-200 p-5 text-center space-y-2">
             <Film v-if="previewInfo.previewType === 'video'" class="w-10 h-10 text-indigo-600 mx-auto" />
             <Image v-else-if="previewInfo.previewType === 'image'" class="w-10 h-10 text-amber-600 mx-auto" />
             <FileText v-else class="w-10 h-10 text-blue-600 mx-auto" />
             <div class="font-bold text-sm text-slate-900">在线预览就绪（类型：{{ previewInfo.previewType.toUpperCase() }}）</div>
             <p class="text-xs text-slate-500">支持在设置中心第 11 项切换默认调用浏览器预览或外部 IINA / VLC / PotPlayer 播放。</p>
           </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button
+            type="button"
+            class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+            @click="previewInfo = null"
+          >
+            关闭
+          </button>
         </div>
       </div>
     </div>

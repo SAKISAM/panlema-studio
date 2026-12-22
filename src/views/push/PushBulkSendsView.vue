@@ -338,25 +338,35 @@ onMounted(() => {
     </div>
 
     <!-- Detail Modal -->
-    <div v-if="detailCampaign" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="detailCampaign = null">
-      <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <div class="font-extrabold text-sm">批量群发明细 · {{ detailCampaign.name }}</div>
-            <div class="text-[11px] text-slate-300">成功 {{ detailCampaign.successCount }} / 失败 {{ detailCampaign.failedCount }} / 总计 {{ detailCampaign.totalCount }}</div>
+    <div v-if="detailCampaign" data-testid="bulk-send-detail-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="detailCampaign = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <div class="font-extrabold text-sm truncate">批量群发明细 · {{ detailCampaign.name }}</div>
+            <div class="text-[11px] text-slate-300 truncate mt-0.5">成功 {{ detailCampaign.successCount }} / 失败 {{ detailCampaign.failedCount }} / 总计 {{ detailCampaign.totalCount }}</div>
           </div>
-          <button type="button" class="p-1 rounded-full bg-white/15" @click="detailCampaign = null"><X class="w-4 h-4" /></button>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭批量群发明细弹窗"
+            @click="detailCampaign = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-5 max-h-96 overflow-y-auto space-y-2">
+        <div class="panlema-modal-body p-4 sm:p-5 space-y-2">
           <div v-for="it in detailCampaign.items || []" :key="it.id" class="rounded-xl border border-[#EAE6DF] bg-[#FAF9F6] p-3 text-xs space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-slate-900">{{ it.resourceTitle }} → {{ it.targetName }}</span>
-              <span class="font-extrabold" :class="it.status === 'success' ? 'text-emerald-600' : 'text-rose-600'">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-slate-900 truncate min-w-0">{{ it.resourceTitle }} → {{ it.targetName }}</span>
+              <span class="font-extrabold shrink-0" :class="it.status === 'success' ? 'text-emerald-600' : 'text-rose-600'">
                 {{ it.status === 'success' ? '✓ 成功' : '✗ 失败' }}
               </span>
             </div>
-            <div class="text-[11px] text-slate-500">{{ it.detail }}</div>
+            <div class="text-[11px] text-slate-500 break-words">{{ it.detail }}</div>
           </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="detailCampaign = null">关闭</button>
         </div>
       </div>
     </div>

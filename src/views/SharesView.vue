@@ -332,16 +332,23 @@ onMounted(() => {
     </div>
 
     <!-- ShareDirBrowse Modal -->
-    <div v-if="browseModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="browseModal = null">
-      <div class="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h3 class="font-extrabold text-base">分享目录在线浏览（ShareDirBrowse）</h3>
-            <p class="text-xs text-slate-300">{{ browseModal.title }} · {{ browseModal.targetDirPath }}</p>
+    <div v-if="browseModal" data-testid="share-browse-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="browseModal = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base truncate">分享目录在线浏览</h3>
+            <p class="text-xs text-slate-300 truncate mt-0.5">{{ browseModal.title }} · {{ browseModal.targetDirPath }}</p>
           </div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="browseModal = null"><X class="w-5 h-5" /></button>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭分享目录浏览弹窗"
+            @click="browseModal = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-5 max-h-96 overflow-y-auto divide-y divide-[#F0ECE4]">
+        <div class="panlema-modal-body p-4 sm:p-5 divide-y divide-[#F0ECE4]">
           <div v-for="f in browseModal.files" :key="f.id" class="py-2.5 flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2 min-w-0">
               <Folder v-if="f.isDir" class="w-4 h-4 text-amber-600 shrink-0" />
@@ -350,6 +357,9 @@ onMounted(() => {
             </div>
             <span class="text-slate-400 shrink-0">{{ f.isDir ? '目录' : formatBytes(f.sizeBytes) }}</span>
           </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="browseModal = null">关闭</button>
         </div>
       </div>
     </div>

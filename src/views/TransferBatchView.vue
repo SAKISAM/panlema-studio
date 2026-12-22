@@ -6,6 +6,7 @@ import { DRIVE_MAP, SAMPLE_MESSY_TEXT, formatTimeAgo } from '@/constants/drives'
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   FolderInput,
   Sparkles,
@@ -13,7 +14,6 @@ import {
   AlertCircle,
   Loader2,
   Trash2,
-  X,
   History,
   Settings2,
 } from 'lucide-vue-next';
@@ -27,7 +27,8 @@ const records = computed(() => filterDemoList(rawRecords.value));
 const rawText = ref('');
 const parsedLinks = ref<ParsedLink[]>([]);
 const targetAccountId = ref('');
-const pathTemplate = ref('/我的推广资源/{YYYY-MM}/{分类}');
+const pathTemplate = ref('/来自：分享');
+const targetDirId = ref('');
 const category = ref('4K电影');
 const cleanAds = ref(true);
 const insertPromo = ref(true);
@@ -35,9 +36,12 @@ const cleanRename = ref(true);
 const createShare = ref(true);
 const sharePasscode = ref('');
 
-const showConfirmSheet = ref(false);
 const running = ref(false);
 const statusFilter = ref('all');
+
+const selectedAccount = computed(
+  () => accounts.value.find((a) => a.id === targetAccountId.value) || null
+);
 
 const resolvedPreviewPath = computed(() => {
   const now = new Date();
@@ -89,25 +93,22 @@ async function parseInput() {
 async function fillDemo() {
   rawText.value = SAMPLE_MESSY_TEXT;
   await parseInput();
-  toast.info('已填入批量链接示例，点“下一步：核对转存确认单”即可执行');
+  toast.info('已填入批量链接示例，点「立即开始批量转存」即可直达执行');
 }
 
-async function openConfirm() {
+async function executeBatch() {
   await parseInput();
   if (parsedLinks.value.length === 0) {
     toast.error('请先粘贴至少一条网盘链接');
     return;
   }
-  showConfirmSheet.value = true;
-}
-
-async function executeBatch() {
   running.value = true;
   try {
     const res = await api.runBatchTransfer({
       rawText: rawText.value,
       targetAccountId: targetAccountId.value,
       pathTemplate: pathTemplate.value,
+      targetDirId: targetDirId.value || undefined,
       category: category.value,
       cleanAds: cleanAds.value,
       insertPromo: insertPromo.value,
@@ -115,8 +116,11 @@ async function executeBatch() {
       createShare: createShare.value,
       sharePasscode: sharePasscode.value,
     });
-    showConfirmSheet.value = false;
-    toast.success(res.summary);
+    if (res.totals.succeeded > 0) {
+      toast.success(res.summary);
+    } else {
+      toast.error(res.summary);
+    }
     await loadData();
   } catch (err: any) {
     toast.error(err.message);
@@ -139,14 +143,14 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="transfer-batch-view">
     <PageGuideBanner
       page-key="transfer_batch"
-      purpose="大批量导入多条分享链接，按自定义日期/分类路径模板自动建目录转存，并管理全部历史转存明细。"
-      :steps="['粘贴多条网盘分享链接并配置保存路径模板', '点击核对转存确认弹窗检查目录和清洗开关', '确认执行后在下方转存记录中筛选与导出']"
+      purpose="大批量导入多条分享链接，可视化选择已有目录或按日期/分类路径模板一键直达转存（支持混合夸克+百度链接自动匹配账号），并管理全部历史明细。"
+      :steps="['粘贴多条网盘分享链接，点击「选目录」挑选网盘目录或输入路径模板', '确认清理与是否生成分享开关', '点击「立即开始批量转存」免弹窗一步直达执行']"
     />
 
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">批量转存与路径模板</h1>
-        <p class="text-sm text-slate-500 mt-1">支持动态目录模板（TransferPathConfig）、转存前确认单（TransferConfirmSheet）与完整历史记录。</p>
+        <p class="text-sm text-slate-500 mt-1">支持可视化目录选择、动态目录模板、点击即执行与完整历史记录。</p>
       </div>
       <button
         type="button"
@@ -188,8 +192,14 @@ onMounted(() => {
           </div>
 
           <div>
-            <label class="block text-[11px] font-bold text-slate-500 mb-1">路径模板（支持 {YYYY-MM} / {YYYY-MM-DD} / {分类} / {原文件夹名}）</label>
-            <input v-model="pathTemplate" type="text" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-mono" />
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">保存目录 / 路径模板（可选已有目录或填 {YYYY-MM}/{分类}）</label>
+            <DirectoryPicker
+              v-model="pathTemplate"
+              v-model:dir-id="targetDirId"
+              :account="selectedAccount"
+              placeholder="/来自：分享"
+              compact
+            />
           </div>
 
           <div class="grid grid-cols-2 gap-2">
@@ -222,11 +232,13 @@ onMounted(() => {
         <button
           type="button"
           data-testid="batch-transfer-confirm-btn"
-          class="px-6 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-md shadow-blue-600/20"
-          @click="openConfirm"
+          :disabled="running"
+          class="px-6 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-md shadow-blue-600/20"
+          @click="executeBatch"
         >
-          <FolderInput class="w-4 h-4" />
-          下一步：核对转存确认单
+          <Loader2 v-if="running" class="w-4 h-4 animate-spin" />
+          <FolderInput v-else class="w-4 h-4" />
+          {{ running ? '正在批量转存...' : `立即开始批量转存${parsedLinks.length ? `（${parsedLinks.length} 条）` : ''}` }}
         </button>
       </div>
     </section>
@@ -279,40 +291,5 @@ onMounted(() => {
         </div>
       </div>
     </section>
-
-    <!-- TransferConfirmSheet Modal -->
-    <div v-if="showConfirmSheet" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="showConfirmSheet = false">
-      <div class="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-blue-600 text-white flex items-center justify-between">
-          <h3 class="font-extrabold text-base">转存前确认单（TransferConfirmSheet）</h3>
-          <button type="button" class="p-1 rounded-full bg-white/15" @click="showConfirmSheet = false"><X class="w-5 h-5" /></button>
-        </div>
-        <div class="p-6 space-y-4">
-          <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3.5 text-xs space-y-1.5">
-            <div>共识别待转存链接：<strong class="text-blue-700">{{ parsedLinks.length }} 条</strong></div>
-            <div>解析目标目录：<strong class="font-mono text-slate-900">{{ resolvedPreviewPath }}</strong></div>
-          </div>
-          <div class="max-h-52 overflow-y-auto space-y-2">
-            <div v-for="l in parsedLinks" :key="l.id" class="rounded-xl border border-[#EAE6DF] px-3 py-2 text-xs">
-              <div class="font-bold text-slate-900">{{ l.label }}</div>
-              <div class="text-slate-500 truncate">{{ l.url }} {{ l.passcode ? `(提取码: ${l.passcode})` : '' }}</div>
-            </div>
-          </div>
-          <div class="flex gap-3 pt-2">
-            <button type="button" class="flex-1 py-2.5 rounded-xl bg-slate-100 font-bold text-sm text-slate-700" @click="showConfirmSheet = false">取消</button>
-            <button
-              type="button"
-              data-testid="confirm-batch-execute-btn"
-              :disabled="running"
-              class="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2"
-              @click="executeBatch"
-            >
-              <Loader2 v-if="running" class="w-4 h-4 animate-spin" />
-              {{ running ? '正在批量转存...' : '确认并开始批量转存' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
   </div>
 </template>

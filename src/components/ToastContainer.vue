@@ -6,7 +6,7 @@ const { toasts } = useToast();
 </script>
 
 <template>
-  <div class="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-[90] flex flex-col gap-2.5 max-w-sm w-[calc(100vw-2rem)] pointer-events-none">
+  <div class="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] lg:bottom-6 right-3 sm:right-4 lg:right-6 z-[90] flex flex-col gap-2.5 max-w-sm w-[calc(100vw-1.5rem)] sm:w-[calc(100vw-2rem)] pointer-events-none">
     <TransitionGroup name="toast">
       <div
         v-for="item in toasts"

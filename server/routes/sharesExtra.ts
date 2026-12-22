@@ -12,6 +12,7 @@ import { db, genId, pushNotification, writeSystemLog } from '../db.js';
 import { detectDriveFromUrl } from '../utils/linkParser.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
+import * as baiduAdapter from '../adapters/baidu.js';
 import { checkRealShareLink } from '../adapters/linkCheck.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
@@ -66,8 +67,13 @@ sharesExtraRouter.post(
         shareUrl = resShare.shareUrl;
         finalCode = passcodeMode === 'none' ? '' : resShare.passcode;
         remoteShareId = resShare.shareId || '';
+      } else if (account.drive_type === 'baidu') {
+        const resShare = await baiduAdapter.createShare(account.cookie, [item.fileId], item.title, passcode, expireDays);
+        shareUrl = resShare.shareUrl;
+        finalCode = resShare.passcode;
+        remoteShareId = resShare.shareId || '';
       } else {
-        throw new FriendlyError('当前真实网盘暂不支持批量创建分享，请使用夸克真实号或体验沙盒', 400);
+        throw new FriendlyError('当前真实网盘暂不支持批量创建分享，请使用夸克/百度真实号或体验沙盒', 400);
       }
 
       const id = genId('shr');
