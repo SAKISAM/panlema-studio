@@ -20,6 +20,7 @@ const {
   dialog,
   utilityProcess,
 } = require('electron');
+const otaManager = require('./otaManager.cjs');
 
 const APP_NAME = '盘了嘛工作台';
 const DEFAULT_PORT = 3005;
@@ -30,6 +31,7 @@ let tray = null;
 let serverChild = null;
 let serverPort = DEFAULT_PORT;
 let isQuitting = false;
+let activeOtaVersion = '';
 
 // Ensure single instance
 const gotLock = app.requestSingleInstanceLock();
@@ -124,6 +126,16 @@ function resolveRuntimePaths() {
   fs.mkdirSync(userDataDir, { recursive: true });
   const dbPath = path.join(userDataDir, 'panlema-studio.db');
 
+  const nodeModulesCandidates = app.isPackaged
+    ? [
+        path.join(unpackedRoot, 'node_modules'),
+        path.join(appRoot, 'node_modules'),
+        path.join(resRoot, 'node_modules'),
+      ]
+    : [path.join(appRoot, 'node_modules')];
+  const builtinNodeModulesDir =
+    nodeModulesCandidates.find((p) => fs.existsSync(p)) || nodeModulesCandidates[0];
+
   return {
     appRoot,
     resRoot,
@@ -134,6 +146,7 @@ function resolveRuntimePaths() {
     extensionZip,
     iconPath,
     dbPath,
+    builtinNodeModulesDir,
   };
 }
 
@@ -211,11 +224,10 @@ function stopBackendServer() {
   serverChild = null;
 }
 
-async function startBackendServer() {
+async function spawnAndVerifyBackend({ paths, serverEntry, staticDir, otaVersion }) {
   stopBackendServer();
-  const paths = resolveRuntimePaths();
-  if (!fs.existsSync(paths.serverEntry)) {
-    throw new Error(`找不到已编译的后端入口：${paths.serverEntry}，请先运行 npm run build`);
+  if (!fs.existsSync(serverEntry)) {
+    throw new Error(`找不到已编译的后端入口：${serverEntry}，请先运行 npm run build`);
   }
 
   serverPort = await findAvailablePort(DEFAULT_PORT);
@@ -224,22 +236,24 @@ async function startBackendServer() {
     PORT: String(serverPort),
     HOST,
     PANLEMA_DB_PATH: paths.dbPath,
-    PANLEMA_STATIC_DIR: paths.staticDir,
+    PANLEMA_STATIC_DIR: staticDir,
     PANLEMA_ARTIFACTS_DIR: paths.artifactsDir,
     PANLEMA_EXTENSION_ZIP: paths.extensionZip,
+    PANLEMA_SHELL_VERSION: app.getVersion(),
+    ...(otaVersion ? { PANLEMA_OTA_VERSION: otaVersion } : {}),
     NODE_ENV: 'production',
   };
 
   // Use real writable userDataDir as cwd (never app.asar which fails chdir on packaged apps)
   if (utilityProcess && typeof utilityProcess.fork === 'function') {
-    serverChild = utilityProcess.fork(paths.serverEntry, [], {
+    serverChild = utilityProcess.fork(serverEntry, [], {
       env,
       cwd: paths.userDataDir,
       serviceName: 'panlema-studio-backend',
       stdio: 'pipe',
     });
   } else {
-    serverChild = fork(paths.serverEntry, [], {
+    serverChild = fork(serverEntry, [], {
       execPath: process.execPath,
       cwd: paths.userDataDir,
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
@@ -270,6 +284,52 @@ async function startBackendServer() {
 
   await waitForBackendHealth(serverPort, serverChild, () => recentLogs.join('\n'), 20000);
   return { port: serverPort, paths };
+}
+
+async function startBackendServer() {
+  const paths = resolveRuntimePaths();
+  const shellVersion = app.getVersion();
+
+  const otaRuntime = otaManager.resolveActiveOtaRuntime({
+    userDataDir: paths.userDataDir,
+    shellVersion,
+    builtinNodeModulesDir: paths.builtinNodeModulesDir,
+  });
+
+  if (otaRuntime.useOta) {
+    try {
+      otaManager.recordOtaBootAttempt(paths.userDataDir, otaRuntime.version);
+      const started = await spawnAndVerifyBackend({
+        paths,
+        serverEntry: otaRuntime.serverEntry,
+        staticDir: otaRuntime.staticDir,
+        otaVersion: otaRuntime.version,
+      });
+      otaManager.recordOtaBootSuccess(paths.userDataDir, otaRuntime.version);
+      activeOtaVersion = otaRuntime.version;
+      return started;
+    } catch (otaErr) {
+      console.error(
+        `[Panlema OTA] 热更版本 v${otaRuntime.version} 启动失败，自动回退到内置版本 v${shellVersion}:`,
+        otaErr
+      );
+      otaManager.recordOtaBootFailure(
+        paths.userDataDir,
+        otaRuntime.version,
+        otaErr && otaErr.message ? otaErr.message : String(otaErr)
+      );
+      stopBackendServer();
+      activeOtaVersion = '';
+    }
+  }
+
+  activeOtaVersion = '';
+  return spawnAndVerifyBackend({
+    paths,
+    serverEntry: paths.serverEntry,
+    staticDir: paths.staticDir,
+    otaVersion: '',
+  });
 }
 
 function isSafeExternalUrl(rawUrl) {
@@ -389,9 +449,14 @@ function createSystemTray(port, iconPath) {
 // Safe IPC handlers for preload bridge
 ipcMain.handle('panlema:get-desktop-info', () => {
   const paths = resolveRuntimePaths();
+  const shellVersion = app.getVersion();
   return {
     appName: APP_NAME,
-    version: app.getVersion(),
+    version: activeOtaVersion || shellVersion,
+    shellVersion,
+    activeVersion: activeOtaVersion || shellVersion,
+    otaActive: Boolean(activeOtaVersion),
+    otaSupported: true,
     platform: process.platform,
     arch: process.arch,
     port: serverPort,
@@ -405,6 +470,45 @@ ipcMain.handle('panlema:open-external', async (_event, url) => {
     return { ok: false, error: '仅允许打开 http/https 链接' };
   }
   await shell.openExternal(url);
+  return { ok: true };
+});
+
+ipcMain.handle('panlema:apply-ota-update', async (event, payload) => {
+  const paths = resolveRuntimePaths();
+  const shellVersion = app.getVersion();
+  try {
+    const result = await otaManager.applyOtaUpdate({
+      userDataDir: paths.userDataDir,
+      shellVersion,
+      version: payload && payload.version,
+      bundleUrl: payload && payload.bundleUrl,
+      sha256: payload && payload.sha256,
+      minShellVersion: payload && payload.minShellVersion,
+      builtinNodeModulesDir: paths.builtinNodeModulesDir,
+      onProgress: (progress) => {
+        try {
+          if (event && event.sender && !event.sender.isDestroyed()) {
+            event.sender.send('panlema:ota-progress', progress);
+          }
+        } catch {
+          // ignore progress send error
+        }
+      },
+    });
+    return { ok: true, ...result };
+  } catch (err) {
+    return {
+      ok: false,
+      error: String(err && err.message ? err.message : err || 'OTA 热更新失败'),
+    };
+  }
+});
+
+ipcMain.handle('panlema:relaunch-app', () => {
+  isQuitting = true;
+  stopBackendServer();
+  app.relaunch();
+  app.exit(0);
   return { ok: true };
 });
 

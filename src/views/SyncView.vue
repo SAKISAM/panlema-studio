@@ -8,6 +8,7 @@ import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   RefreshCw,
   Plus,
@@ -41,6 +42,10 @@ const sourceUrl = ref('');
 const sourcePasscode = ref('');
 const targetAccountId = ref('');
 const targetDirPath = ref('/自动追更目录/我的连载');
+const targetDirId = ref('');
+const selectedAccount = computed(
+  () => accounts.value.find((a) => a.id === targetAccountId.value) || null
+);
 const frequency = ref<SyncFrequency>('hourly');
 const onlyNewFiles = ref(true);
 const autoCleanAds = ref(true);
@@ -87,6 +92,7 @@ async function handleCreate() {
       sourcePasscode: sourcePasscode.value.trim(),
       targetAccountId: targetAccountId.value,
       targetDirPath: targetDirPath.value.trim() || '/自动追更目录',
+      targetDirId: targetDirId.value || undefined,
       frequency: frequency.value,
       onlyNewFiles: onlyNewFiles.value,
       autoCleanAds: autoCleanAds.value,
@@ -209,15 +215,13 @@ onMounted(() => {
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }}）
             </option>
           </select>
-          <div class="relative">
-            <FolderOpen class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              v-model="targetDirPath"
-              type="text"
-              placeholder="/自动追更目录/我的连载"
-              class="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs focus:outline-none"
-            />
-          </div>
+          <DirectoryPicker
+            v-model="targetDirPath"
+            v-model:dir-id="targetDirId"
+            :account="selectedAccount"
+            placeholder="/自动追更目录/我的连载"
+            compact
+          />
         </div>
 
         <!-- Step 3 -->

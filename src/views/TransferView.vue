@@ -9,6 +9,7 @@ import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import { isVipRequiredError } from '@/api/vipError';
 import AddAccountModal from '@/components/AddAccountModal.vue';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   Zap,
   Sparkles,
@@ -58,6 +59,7 @@ const parsing = ref(false);
 
 const targetAccountId = ref('');
 const targetDirPath = ref('/来自：分享');
+const targetDirId = ref('');
 const savedDirFromSettings = ref('');
 const savedAccFromSettings = ref('');
 const showBindModal = ref(false);
@@ -76,17 +78,28 @@ const defaultPromoImage = computed(() => {
 });
 
 const running = ref(false);
+const runningMode = ref<'share' | 'transfer_only'>('share');
 const activeStepIdx = ref(0);
 const result = ref<PipelineRunResult | null>(null);
 
-const progressLabels = [
-  '解析分享链接与提取码',
-  '转存资源到我的网盘',
-  '自动扫描并清理他人广告',
-  '塞进我的推广引流文件',
-  '清洗别人水印重命名',
-  '生成我的专属新分享链接',
-];
+const progressLabels = computed(() =>
+  runningMode.value === 'transfer_only'
+    ? [
+        '解析分享链接与提取码',
+        '转存资源到我的网盘',
+        '自动扫描并清理他人广告',
+        '塞进我的推广引流文件',
+        '清洗别人水印重命名',
+      ]
+    : [
+        '解析分享链接与提取码',
+        '转存资源到我的网盘',
+        '自动扫描并清理他人广告',
+        '塞进我的推广引流文件',
+        '清洗别人水印重命名',
+        '生成我的专属新分享链接',
+      ]
+);
 
 const accounts = computed(() => visibleAccounts.value);
 
@@ -217,7 +230,7 @@ function selectPromoMode(next: PromoInsertMode) {
   promoMode.value = next;
 }
 
-async function handleRunPipeline() {
+async function handleRunPipeline(createShare = true) {
   if (insertPromo.value && (promoMode.value === 'image' || promoMode.value === 'both') && !requireVipAction('图片广告植入')) {
     return;
   }
@@ -231,11 +244,12 @@ async function handleRunPipeline() {
   }
 
   running.value = true;
+  runningMode.value = createShare ? 'share' : 'transfer_only';
   result.value = null;
   activeStepIdx.value = 0;
 
   const stepInterval = setInterval(() => {
-    if (activeStepIdx.value < progressLabels.length - 1) {
+    if (activeStepIdx.value < progressLabels.value.length - 1) {
       activeStepIdx.value++;
     }
   }, 240);
@@ -251,19 +265,27 @@ async function handleRunPipeline() {
       })),
       targetAccountId: targetAccountId.value,
       targetDirPath: targetDirPath.value || '/我的推广资源/2026-12',
+      targetDirId: targetDirId.value || undefined,
       options: {
         cleanAds: cleanAds.value,
         insertPromo: insertPromo.value,
         promoMode: promoMode.value,
         cleanRename: cleanRename.value,
-        createShare: true,
+        createShare,
         sharePasscode: sharePasscode.value.trim(),
       },
     });
-    activeStepIdx.value = progressLabels.length - 1;
+    activeStepIdx.value = progressLabels.value.length - 1;
     result.value = res;
     if (res.totals.succeeded > 0) {
-      toast.success('太棒了！全部转存清理完成，新链接已生成！');
+      const hasDegraded = res.items.some((it) => it.shareDegraded);
+      if (!createShare) {
+        toast.success('一键转存完成！文件已直接存进目标网盘目录');
+      } else if (hasDegraded) {
+        toast.warning('文件已成功转存到网盘，部分分享链接受限（已保留转存结果）');
+      } else {
+        toast.success('太棒了！全部转存清理完成，新链接已生成！');
+      }
     } else {
       toast.error('本次处理未能成功，请查看下方提示原因');
     }
@@ -684,16 +706,13 @@ onMounted(() => {
         </div>
 
         <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">保存文件夹（没有会自动帮你建好）</label>
-          <div class="relative">
-            <FolderOpen class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              v-model="targetDirPath"
-              type="text"
-              placeholder="/我的推广资源/2026-12"
-              class="w-full pl-10 pr-4 py-3 rounded-2xl border border-[#DFDBD2] bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-            />
-          </div>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">保存文件夹（可视化选目录 / 逐级展开 / 新建）</label>
+          <DirectoryPicker
+            v-model="targetDirPath"
+            v-model:dir-id="targetDirId"
+            :account="selectedAccount"
+            placeholder="/来自：分享"
+          />
         </div>
 
         <div class="md:col-span-2">
@@ -721,28 +740,50 @@ onMounted(() => {
               ? 'bg-blue-50 border-blue-200 text-blue-700 font-bold'
               : 'bg-[#FAF9F6] border-[#EAE6DF] text-slate-600 hover:bg-slate-100'
           "
-          @click="targetDirPath = preset"
+          @click="targetDirPath = preset; targetDirId = ''"
         >
           {{ preset }}
         </button>
       </div>
 
-      <!-- Giant Action Button -->
-      <button
-        type="button"
-        data-testid="run-pipeline-btn"
-        :disabled="running"
-        class="w-full py-4 sm:py-5 px-6 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white font-extrabold text-base sm:text-lg shadow-xl shadow-blue-600/25 flex items-center justify-center gap-2.5 transition active:scale-[0.99]"
-        @click="handleRunPipeline"
-      >
-        <Loader2 v-if="running" class="w-6 h-6 animate-spin" />
-        <Zap v-else class="w-6 h-6 text-amber-300" />
-        {{
-          running
-            ? '正在全自动转存、清广告并生成新链接...'
-            : `一键全自动转存并生成我的新链接${parsedLinks.length ? `（共 ${parsedLinks.length} 条）` : ''}`
-        }}
-      </button>
+      <!-- Dual Primary Action Buttons: Transfer & Share vs Transfer Only -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <button
+          type="button"
+          data-testid="run-pipeline-btn"
+          :disabled="running"
+          class="md:col-span-7 py-4 sm:py-5 px-6 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white font-extrabold text-base sm:text-lg shadow-xl shadow-blue-600/25 flex items-center justify-center gap-2.5 transition active:scale-[0.99]"
+          @click="handleRunPipeline(true)"
+        >
+          <Loader2 v-if="running && runningMode === 'share'" class="w-6 h-6 animate-spin" />
+          <Zap v-else class="w-6 h-6 text-amber-300" />
+          {{
+            running && runningMode === 'share'
+              ? '正在转存、清广告并生成新分享...'
+              : `转存并生成分享${parsedLinks.length ? `（共 ${parsedLinks.length} 条）` : ''}`
+          }}
+        </button>
+
+        <button
+          type="button"
+          data-testid="run-transfer-only-btn"
+          :disabled="running"
+          class="md:col-span-5 py-4 sm:py-5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-base shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition active:scale-[0.99]"
+          @click="handleRunPipeline(false)"
+        >
+          <Loader2 v-if="running && runningMode === 'transfer_only'" class="w-5 h-5 animate-spin" />
+          <FolderOpen v-else class="w-5 h-5 text-emerald-100" />
+          {{
+            running && runningMode === 'transfer_only'
+              ? '正在一键转存进网盘...'
+              : '仅一键转存（不生成分享）'
+          }}
+        </button>
+      </div>
+      <p class="text-[11px] text-slate-500 flex items-center gap-1.5">
+        <ShieldCheck class="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+        支持混合夸克 + 百度链接自动按平台匹配已绑定账号；若建分享受限也会保留转存成功结果，绝不误报失败。
+      </p>
 
       <!-- Live Progress Panel -->
       <div v-if="running" class="rounded-2xl bg-blue-50/70 border border-blue-200 p-5 space-y-3">
@@ -788,7 +829,13 @@ onMounted(() => {
           <AlertCircle v-else class="w-8 h-8 text-rose-600 shrink-0 mt-0.5" />
           <div>
             <h3 class="text-lg sm:text-xl font-extrabold text-slate-900">
-              {{ result.totals.succeeded > 0 ? '全部搞定！你的纯净新链接已出炉' : '本次未能成功处理' }}
+              {{
+                result.totals.succeeded > 0
+                  ? result.totals.sharesCreated > 0
+                    ? '全部搞定！你的纯净新链接已出炉'
+                    : '转存成功！资源已存入目标网盘目录'
+                  : '本次未能成功处理'
+              }}
             </h3>
             <p class="text-sm text-slate-700 mt-1 leading-relaxed font-medium">
               {{ result.summary }}
@@ -805,8 +852,8 @@ onMounted(() => {
         </button>
       </div>
 
-      <!-- Big Copy Buttons -->
-      <div v-if="result.totals.succeeded > 0" class="px-5 sm:px-6 py-4 bg-white border-b border-[#EAE6DF] flex flex-col sm:flex-row gap-3">
+      <!-- Big Copy Buttons (when at least one new share link was generated) -->
+      <div v-if="result.totals.sharesCreated > 0" class="px-5 sm:px-6 py-4 bg-white border-b border-[#EAE6DF] flex flex-col sm:flex-row gap-3">
         <button
           type="button"
           data-testid="copy-all-links-btn"
@@ -853,12 +900,18 @@ onMounted(() => {
           class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-4 space-y-2.5"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <span
                 class="w-2.5 h-2.5 rounded-full"
-                :class="item.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'"
+                :class="item.status === 'success' ? (item.shareDegraded ? 'bg-amber-500' : 'bg-emerald-500') : 'bg-rose-500'"
               />
               <span class="font-bold text-slate-900">{{ item.title }}</span>
+              <span
+                v-if="item.targetAccountName"
+                class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-semibold"
+              >
+                → {{ item.targetAccountName }} ({{ item.savedFolderPath }})
+              </span>
             </div>
             <div class="flex flex-wrap gap-1.5 text-xs">
               <span v-if="item.adsRemovedCount > 0" class="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
@@ -906,6 +959,22 @@ onMounted(() => {
                 复制这条
               </button>
             </div>
+          </div>
+
+          <div
+            v-else-if="item.status === 'success' && item.shareDegraded"
+            class="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 font-semibold flex items-start gap-2"
+          >
+            <AlertCircle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>{{ item.message }}</span>
+          </div>
+
+          <div
+            v-else-if="item.status === 'success'"
+            class="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 font-semibold flex items-center gap-2"
+          >
+            <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{{ item.message }}（共转存 {{ item.savedFileCount }} 项）</span>
           </div>
 
           <div v-else class="text-xs text-rose-600 font-medium">

@@ -136,7 +136,7 @@ export interface AdvancedRenameOptions {
 }
 
 export function applyAdvancedRename(
-  files: Array<Pick<DriveFileItem, 'id' | 'name' | 'isDir'>>,
+  files: Array<Pick<DriveFileItem, 'id' | 'name' | 'isDir'> & { path?: string }>,
   opts: AdvancedRenameOptions
 ): RenamePreviewItem[] {
   const season = Math.max(1, Number(opts.episodeSeason || 1));
@@ -207,6 +207,7 @@ export function applyAdvancedRename(
 
     return {
       fileId: file.id,
+      ...(file.path ? { filePath: file.path } : {}),
       originalName: file.name,
       newName,
       changed: newName !== file.name,
@@ -216,13 +217,14 @@ export function applyAdvancedRename(
 }
 
 export function buildRenamePreview(
-  files: Array<Pick<DriveFileItem, 'id' | 'name' | 'isDir'>>,
+  files: Array<Pick<DriveFileItem, 'id' | 'name' | 'isDir'> & { path?: string }>,
   rules: RenameRule[]
 ): RenamePreviewItem[] {
   return files.map((file) => {
     const cleaned = cleanFileName(file.name, rules, file.isDir);
     return {
       fileId: file.id,
+      ...(file.path ? { filePath: file.path } : {}),
       originalName: file.name,
       newName: cleaned.newName,
       changed: cleaned.changed,

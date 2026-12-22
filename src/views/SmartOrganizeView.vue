@@ -9,7 +9,19 @@ import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import ShareBatchScrapeModal from '@/components/ShareBatchScrapeModal.vue';
-import { Sparkles, Bot, FolderTree, Film, ArrowRight, CheckCircle2, Loader2 } from 'lucide-vue-next';
+import {
+  Sparkles,
+  Bot,
+  FolderTree,
+  Film,
+  ArrowRight,
+  CheckCircle2,
+  Loader2,
+  Folder,
+  ArrowLeft,
+  ChevronRight,
+  RefreshCw,
+} from 'lucide-vue-next';
 
 const toast = useToast();
 const { requireVipAction } = useLicense();
@@ -17,8 +29,12 @@ const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorks
 const accounts = computed(() => visibleAccounts.value);
 const libraries = ref<ResourceLibrary[]>([]);
 const accountId = ref('');
+const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
+  { id: 'root', name: '全部文件', path: '/' },
+]);
 const directories = ref<Array<{ id: string; name: string; path: string }>>([]);
-const selectedDirId = ref('root');
+const loadingDirs = ref(false);
+const checkedTargetDir = ref<{ id: string; name: string; path: string } | null>(null);
 
 const scanning = ref(false);
 const applying = ref(false);
@@ -27,7 +43,8 @@ const plan = ref<SmartOrganizePlanItem[]>([]);
 const adSkipped = ref(0);
 const showScrapeModal = ref(false);
 
-const selectedDir = computed(() => directories.value.find((d) => d.id === selectedDirId.value) || { id: 'root', name: '全部文件', path: '/' });
+const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
+const selectedDir = computed(() => checkedTargetDir.value || currentCrumb.value);
 const selectedCount = computed(() => plan.value.filter((p) => p.selected).length);
 
 watch(accounts, (list) => {
@@ -42,20 +59,50 @@ async function loadInitial() {
   accountId.value = pickPreferredAccount(accounts.value)?.id || '';
 }
 
-async function loadDirs() {
+async function loadDirs(parentId = currentCrumb.value.id, parentPath = currentCrumb.value.path) {
   if (!accountId.value) return;
+  loadingDirs.value = true;
   try {
-    const res = await api.listDirectories(accountId.value);
+    const res = await api.listDirectories(accountId.value, parentId, parentPath);
     directories.value = res.directories;
-    selectedDirId.value = res.directories[0]?.id || 'root';
     plan.value = [];
   } catch {
-    directories.value = [{ id: 'root', name: '全部文件 (根目录)', path: '/' }];
+    directories.value = [];
+  } finally {
+    loadingDirs.value = false;
+  }
+}
+
+async function enterFolder(dir: { id: string; name: string; path: string }) {
+  breadcrumbs.value.push({ id: dir.id, name: dir.name, path: dir.path });
+  checkedTargetDir.value = null;
+  await loadDirs(dir.id, dir.path);
+}
+
+async function jumpToCrumb(index: number) {
+  breadcrumbs.value = breadcrumbs.value.slice(0, index + 1);
+  checkedTargetDir.value = null;
+  const target = breadcrumbs.value[index];
+  await loadDirs(target.id, target.path);
+}
+
+async function goUpFolder() {
+  if (breadcrumbs.value.length <= 1) return;
+  await jumpToCrumb(breadcrumbs.value.length - 2);
+}
+
+function toggleTargetFolder(dir: { id: string; name: string; path: string }) {
+  if (checkedTargetDir.value?.id === dir.id) {
+    checkedTargetDir.value = null;
+  } else {
+    checkedTargetDir.value = dir;
   }
 }
 
 watch(accountId, () => {
-  void loadDirs();
+  breadcrumbs.value = [{ id: 'root', name: '全部文件', path: '/' }];
+  checkedTargetDir.value = null;
+  void loadDirs('root', '/');
 });
 
 async function handleScan() {
@@ -135,7 +182,7 @@ onMounted(async () => {
 
     <section class="studio-card p-5 space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-        <div class="md:col-span-4">
+        <div class="md:col-span-5">
           <label class="block text-xs font-bold text-slate-600 mb-1">选择网盘账号</label>
           <select v-model="accountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
@@ -144,11 +191,11 @@ onMounted(async () => {
           </select>
         </div>
 
-        <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-600 mb-1">扫描杂乱目录</label>
-          <select v-model="selectedDirId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm">
-            <option v-for="d in directories" :key="d.id" :value="d.id">{{ d.path }} ({{ d.name }})</option>
-          </select>
+        <div class="md:col-span-4">
+          <label class="block text-xs font-bold text-slate-600 mb-1">当前锁定整理目录</label>
+          <div class="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-xs font-mono font-bold text-indigo-800 truncate">
+            {{ selectedDir.path }}
+          </div>
         </div>
 
         <div class="md:col-span-3">
@@ -163,6 +210,85 @@ onMounted(async () => {
             <Bot v-else class="w-4 h-4" />
             生成智能整理方案
           </button>
+        </div>
+      </div>
+
+      <!-- Hierarchical Folder Explorer with Breadcrumbs -->
+      <div class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-3.5 space-y-2.5" data-testid="smart-organize-explorer">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1 flex-wrap text-xs" data-testid="smart-organize-breadcrumbs">
+            <button
+              type="button"
+              data-testid="smart-organize-up-btn"
+              :disabled="breadcrumbs.length <= 1 || loadingDirs"
+              class="px-2.5 py-1 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 font-bold"
+              @click="goUpFolder"
+            >
+              <ArrowLeft class="w-3.5 h-3.5" />
+              上一级
+            </button>
+            <template v-for="(crumb, idx) in breadcrumbs" :key="`${crumb.id}-${idx}`">
+              <ChevronRight v-if="idx > 0" class="w-3.5 h-3.5 text-slate-400" />
+              <button
+                type="button"
+                class="px-2 py-1 rounded-lg font-bold transition"
+                :class="idx === breadcrumbs.length - 1 ? 'bg-indigo-100 text-indigo-800' : 'text-slate-600 hover:bg-white'"
+                @click="jumpToCrumb(idx)"
+              >
+                {{ crumb.name }}
+              </button>
+            </template>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="text-slate-500">点击文件夹名进入子目录，左侧勾选框指定整理目录</span>
+            <button
+              type="button"
+              class="p-1.5 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
+              title="刷新目录"
+              @click="loadDirs()"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="loadingDirs ? 'animate-spin' : ''" />
+            </button>
+          </div>
+        </div>
+
+        <div v-if="loadingDirs" class="py-5 flex items-center justify-center gap-2 text-xs text-slate-400">
+          <Loader2 class="w-4 h-4 animate-spin text-indigo-600" /> 正在读取子文件夹...
+        </div>
+        <div v-else-if="directories.length === 0" class="py-4 text-center text-xs text-slate-400">
+          当前目录下暂无更深层级子文件夹，可直接点击上方「生成智能整理方案」分析 {{ currentCrumb.path }}
+        </div>
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-0.5">
+          <div
+            v-for="d in directories"
+            :key="d.id"
+            class="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 bg-white text-xs transition"
+            :class="checkedTargetDir?.id === d.id ? 'border-indigo-400 bg-indigo-50/40' : 'border-[#EAE6DF] hover:border-blue-300'"
+          >
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <input
+                type="checkbox"
+                :checked="checkedTargetDir?.id === d.id"
+                class="rounded text-indigo-600 shrink-0 cursor-pointer"
+                @change="toggleTargetFolder(d)"
+              />
+              <button
+                type="button"
+                class="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-blue-700"
+                @click="enterFolder(d)"
+              >
+                <Folder class="w-4 h-4 text-amber-500 shrink-0" />
+                <span class="font-bold text-slate-800 hover:text-blue-700 truncate">{{ d.name }}</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 font-bold text-[11px] shrink-0"
+              @click="enterFolder(d)"
+            >
+              进入
+            </button>
+          </div>
         </div>
       </div>
     </section>

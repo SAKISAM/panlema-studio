@@ -19,6 +19,14 @@ export interface AppVersionDownloads {
   fallback?: string;
 }
 
+export interface AppOtaPackage {
+  version: string;
+  bundleUrl: string;
+  sha256: string;
+  minShellVersion?: string;
+  sizeBytes?: number;
+}
+
 export interface AppVersionManifest {
   latest: string;
   minVersion?: string;
@@ -27,6 +35,7 @@ export interface AppVersionManifest {
   title?: string;
   notes?: string[];
   downloads?: AppVersionDownloads;
+  ota?: AppOtaPackage;
 }
 
 export interface PlatformDetectEnv {
@@ -47,6 +56,8 @@ export interface CheckAppUpdateOptions {
   manual?: boolean;
   timeoutMs?: number;
   currentVersion?: string;
+  shellVersion?: string;
+  otaSupported?: boolean;
   updateUrl?: string;
   platform?: ClientPlatform;
   fetchImpl?: typeof fetch;
@@ -58,12 +69,16 @@ export interface AppUpdateCheckResult {
   suppressedBySkip: boolean;
   forceUpdate: boolean;
   currentVersion: string;
+  shellVersion?: string;
   latestVersion: string;
   releasedAt: string;
   title: string;
   notes: string[];
   downloadUrl: string;
   platform: ClientPlatform;
+  ota?: AppOtaPackage | null;
+  otaEligible: boolean;
+  otaIneligibleReason?: string;
   error?: string;
   friendlyMessage?: string;
 }
@@ -343,6 +358,22 @@ function normalizeManifest(raw: any): AppVersionManifest | null {
     fallback: typeof downloadsRaw.fallback === 'string' ? downloadsRaw.fallback : undefined,
   };
 
+  let ota: AppOtaPackage | undefined;
+  if (raw.ota && typeof raw.ota === 'object') {
+    const otaVersion = String(raw.ota.version || latestRaw).trim().replace(/^[vV]/, '');
+    const bundleUrl = String(raw.ota.bundleUrl || '').trim();
+    const sha256 = String(raw.ota.sha256 || '').trim().toLowerCase();
+    const minShellVersion =
+      typeof raw.ota.minShellVersion === 'string' && raw.ota.minShellVersion.trim()
+        ? raw.ota.minShellVersion.trim().replace(/^[vV]/, '')
+        : undefined;
+    const sizeBytes =
+      typeof raw.ota.sizeBytes === 'number' && raw.ota.sizeBytes > 0 ? raw.ota.sizeBytes : undefined;
+    if (otaVersion && isSafeHttpUrl(bundleUrl) && /^[a-f0-9]{64}$/i.test(sha256)) {
+      ota = { version: otaVersion, bundleUrl, sha256, minShellVersion, sizeBytes };
+    }
+  }
+
   return {
     latest: latestRaw,
     minVersion:
@@ -354,7 +385,33 @@ function normalizeManifest(raw: any): AppVersionManifest | null {
     title: typeof raw.title === 'string' ? raw.title.trim() : '',
     notes,
     downloads,
+    ota,
   };
+}
+
+export function evaluateOtaCompatibility(
+  ota: AppOtaPackage | null | undefined,
+  opts: {
+    platform: ClientPlatform;
+    currentVersion: string;
+    shellVersion: string;
+    otaSupported: boolean;
+  }
+): { eligible: boolean; reason?: string } {
+  if (!ota) return { eligible: false, reason: 'no_ota_manifest' };
+  if (opts.platform !== 'mac' && opts.platform !== 'win') {
+    return { eligible: false, reason: 'non_desktop_platform' };
+  }
+  if (!opts.otaSupported) {
+    return { eligible: false, reason: 'desktop_bridge_unavailable' };
+  }
+  if (compareSemver(ota.version, opts.currentVersion) <= 0) {
+    return { eligible: false, reason: 'ota_not_newer' };
+  }
+  if (ota.minShellVersion && compareSemver(opts.shellVersion, ota.minShellVersion) < 0) {
+    return { eligible: false, reason: 'shell_version_too_old' };
+  }
+  return { eligible: true };
 }
 
 async function fetchManifestPayload(
@@ -417,7 +474,33 @@ export async function checkAppUpdate(
 ): Promise<AppUpdateCheckResult> {
   const manual = Boolean(options.manual);
   const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 5000;
-  const currentVersion = (options.currentVersion || APP_VERSION).trim().replace(/^[vV]/, '');
+  let resolvedCurrent = (options.currentVersion || APP_VERSION).trim().replace(/^[vV]/, '');
+  let resolvedShell = (options.shellVersion || resolvedCurrent).trim().replace(/^[vV]/, '');
+  const desktopBridge = typeof window !== 'undefined' ? window.panlemaDesktop : undefined;
+  let resolvedOtaSupported =
+    options.otaSupported !== undefined
+      ? Boolean(options.otaSupported)
+      : Boolean(desktopBridge?.isDesktop && typeof desktopBridge.applyOtaUpdate === 'function');
+
+  if (!options.currentVersion && !options.shellVersion && desktopBridge?.getDesktopInfo) {
+    try {
+      const info = await desktopBridge.getDesktopInfo();
+      if (info?.activeVersion || info?.version) {
+        resolvedCurrent = String(info.activeVersion || info.version).trim().replace(/^[vV]/, '');
+      }
+      if (info?.shellVersion) {
+        resolvedShell = String(info.shellVersion).trim().replace(/^[vV]/, '');
+      }
+      if (typeof info?.otaSupported === 'boolean' && options.otaSupported === undefined) {
+        resolvedOtaSupported = info.otaSupported && typeof desktopBridge.applyOtaUpdate === 'function';
+      }
+    } catch {
+      // ignore desktop info error
+    }
+  }
+
+  const currentVersion = resolvedCurrent;
+  const shellVersion = resolvedShell;
   const platform = options.platform || detectClientPlatform();
   const updateUrl = (options.updateUrl || getAppUpdateUrl()).trim();
 
@@ -426,12 +509,15 @@ export async function checkAppUpdate(
     suppressedBySkip: false,
     forceUpdate: false,
     currentVersion,
+    shellVersion,
     latestVersion: currentVersion,
     releasedAt: '',
     title: '',
     notes: [],
     downloadUrl: DEFAULT_FALLBACK_DOWNLOAD_URL,
     platform,
+    ota: null,
+    otaEligible: false,
     error: errorReason,
     ...(manual ? { friendlyMessage: UPDATE_CONNECT_ERROR_MESSAGE } : {}),
   });
@@ -453,6 +539,12 @@ export async function checkAppUpdate(
 
     const downloadUrl = pickDownloadUrl(manifest.downloads, platform);
     const isNewer = compareSemver(manifest.latest, currentVersion) > 0;
+    const otaCheck = evaluateOtaCompatibility(manifest.ota, {
+      platform,
+      currentVersion,
+      shellVersion,
+      otaSupported: resolvedOtaSupported,
+    });
 
     if (!isNewer) {
       return {
@@ -460,12 +552,15 @@ export async function checkAppUpdate(
         suppressedBySkip: false,
         forceUpdate: false,
         currentVersion,
+        shellVersion,
         latestVersion: manifest.latest,
         releasedAt: manifest.releasedAt || '',
         title: manifest.title || '',
         notes: manifest.notes || [],
         downloadUrl,
         platform,
+        ota: manifest.ota || null,
+        otaEligible: false,
         friendlyMessage: `当前已是最新版本 v${currentVersion}`,
       };
     }
@@ -484,12 +579,16 @@ export async function checkAppUpdate(
         suppressedBySkip: true,
         forceUpdate: false,
         currentVersion,
+        shellVersion,
         latestVersion: manifest.latest,
         releasedAt: manifest.releasedAt || '',
         title: manifest.title || `发现新版本 v${manifest.latest}`,
         notes: manifest.notes || [],
         downloadUrl,
         platform,
+        ota: manifest.ota || null,
+        otaEligible: otaCheck.eligible,
+        otaIneligibleReason: otaCheck.reason,
       };
     }
 
@@ -498,12 +597,16 @@ export async function checkAppUpdate(
       suppressedBySkip: false,
       forceUpdate,
       currentVersion,
+      shellVersion,
       latestVersion: manifest.latest,
       releasedAt: manifest.releasedAt || '',
       title: manifest.title || `发现新版本 v${manifest.latest}`,
       notes: manifest.notes || [],
       downloadUrl,
       platform,
+      ota: manifest.ota || null,
+      otaEligible: otaCheck.eligible,
+      otaIneligibleReason: otaCheck.reason,
     };
   } catch (err: any) {
     const reason =

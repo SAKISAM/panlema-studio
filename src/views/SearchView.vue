@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import type { DriveType, ResourceCatalogItem } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_LIST, DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   Search,
   Flame,
@@ -16,6 +18,7 @@ import {
   BookOpen,
   Film,
   Sparkles,
+  FolderInput,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -24,6 +27,25 @@ const emit = defineEmits<{
 }>();
 
 const toast = useToast();
+const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount, defaultDirForAccount } = useWorkspaceMode();
+const accounts = computed(() => visibleAccounts.value);
+const directAccountId = ref('');
+const directTargetDir = ref('/来自：分享');
+const directTargetDirId = ref('');
+const directSavingId = ref('');
+const selectedDirectAccount = computed(
+  () => accounts.value.find((a) => a.id === directAccountId.value) || null
+);
+
+watch(accounts, (list) => {
+  if (list.length > 0 && !list.some((a) => a.id === directAccountId.value)) {
+    const preferred = pickPreferredAccount(list);
+    if (preferred) {
+      directAccountId.value = preferred.id;
+      directTargetDir.value = defaultDirForAccount(preferred);
+    }
+  }
+});
 const searchQuery = ref('');
 const selectedCategory = ref('全部');
 const selectedDrive = ref<'all' | DriveType>('all');
@@ -121,6 +143,46 @@ function formatSnippet(item: ResourceCatalogItem): string {
   return `${item.title}\n${item.shareUrl}${item.passcode ? ` 提取码：${item.passcode}` : ''}`;
 }
 
+async function handleDirectSave(item: ResourceCatalogItem) {
+  const accId = directAccountId.value || accounts.value[0]?.id || '';
+  if (!accId) {
+    toast.error('请先绑定一个网盘账号再执行一键直存');
+    return;
+  }
+  directSavingId.value = item.id;
+  try {
+    const res = await api.runPipeline({
+      links: [
+        {
+          url: item.shareUrl,
+          passcode: item.passcode,
+          driveType: item.driveType,
+          label: item.title,
+        },
+      ],
+      targetAccountId: accId,
+      targetDirPath: directTargetDir.value || '/来自：分享',
+      targetDirId: directTargetDirId.value || undefined,
+      options: {
+        cleanAds: true,
+        insertPromo: false,
+        cleanRename: true,
+        createShare: false,
+      },
+    });
+    if (res.totals.succeeded > 0) {
+      const first = res.items[0];
+      toast.success(`一键直存成功：「${item.title}」已存入 ${first?.savedFolderPath || directTargetDir.value}`);
+    } else {
+      toast.error(res.items[0]?.message || res.summary || '一键直存失败');
+    }
+  } catch (err: any) {
+    toast.error(err.message || '一键直存失败');
+  } finally {
+    directSavingId.value = '';
+  }
+}
+
 function sendGrabbedLinkToTransfer() {
   const txt = quickGrabLink.value.trim();
   if (!txt) {
@@ -131,8 +193,18 @@ function sendGrabbedLinkToTransfer() {
   quickGrabLink.value = '';
 }
 
-onMounted(() => {
+onMounted(async () => {
   void doSearch();
+  try {
+    const [, setRes] = await Promise.all([refreshWorkspaceMode(), api.getSettings()]);
+    const preferred = pickPreferredAccount(accounts.value, setRes.settings.lastTargetAccountId);
+    if (preferred) {
+      directAccountId.value = preferred.id;
+      directTargetDir.value = defaultDirForAccount(preferred, setRes.settings.lastTargetDir);
+    }
+  } catch {
+    // non-fatal
+  }
 });
 </script>
 
@@ -252,6 +324,30 @@ onMounted(() => {
           </button>
         </div>
       </div>
+      <!-- Direct-save Target Account & Directory Bar -->
+      <div v-if="accounts.length > 0" class="rounded-2xl bg-emerald-50/50 border border-emerald-200/80 p-3 flex flex-col md:flex-row md:items-center gap-2.5">
+        <div class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 shrink-0">
+          <FolderInput class="w-4 h-4 text-emerald-600" />
+          一键直存目标：
+        </div>
+        <select
+          v-model="directAccountId"
+          class="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold text-slate-800"
+        >
+          <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
+            {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
+          </option>
+        </select>
+        <div class="flex-1 min-w-[220px]">
+          <DirectoryPicker
+            v-model="directTargetDir"
+            v-model:dir-id="directTargetDirId"
+            :account="selectedDirectAccount"
+            placeholder="/来自：分享"
+            compact
+          />
+        </div>
+      </div>
     </section>
 
     <!-- Search Input & Categories -->
@@ -324,6 +420,30 @@ onMounted(() => {
           送去一键转链
         </button>
       </div>
+      <!-- Direct-save Target Account & Directory Bar -->
+      <div v-if="accounts.length > 0" class="rounded-2xl bg-emerald-50/50 border border-emerald-200/80 p-3 flex flex-col md:flex-row md:items-center gap-2.5">
+        <div class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 shrink-0">
+          <FolderInput class="w-4 h-4 text-emerald-600" />
+          一键直存目标：
+        </div>
+        <select
+          v-model="directAccountId"
+          class="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold text-slate-800"
+        >
+          <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
+            {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
+          </option>
+        </select>
+        <div class="flex-1 min-w-[220px]">
+          <DirectoryPicker
+            v-model="directTargetDir"
+            v-model:dir-id="directTargetDirId"
+            :account="selectedDirectAccount"
+            placeholder="/来自：分享"
+            compact
+          />
+        </div>
+      </div>
     </section>
 
     <div v-if="externalNote" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -368,7 +488,18 @@ onMounted(() => {
             测活
           </button>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              :data-testid="`direct-save-${item.id}`"
+              :disabled="directSavingId === item.id"
+              class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center gap-1 shadow-sm"
+              @click="handleDirectSave(item)"
+            >
+              <Loader2 v-if="directSavingId === item.id" class="w-3.5 h-3.5 animate-spin" />
+              <FolderInput v-else class="w-3.5 h-3.5" />
+              一键直存
+            </button>
             <button
               type="button"
               class="px-3 py-1.5 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#DFDBD2] text-slate-700 font-bold text-xs inline-flex items-center gap-1"

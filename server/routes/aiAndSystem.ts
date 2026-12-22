@@ -11,6 +11,7 @@ import { db, genId, getSettings, writeSystemLog } from '../db.js';
 import { cleanFileName, detectAdFile } from '../utils/adCleaner.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
+import * as baiduAdapter from '../adapters/baidu.js';
 import { checkRealShareLink } from '../adapters/linkCheck.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
@@ -68,8 +69,10 @@ aiAndSystemRouter.post(
     } else if (account.drive_type === 'quark') {
       const qParent = parentId === 'root' ? '0' : parentId;
       files = (await quarkAdapter.listFilesRecursive(account.cookie, account.id, qParent, dirPath)).filter((f) => !f.isDir);
+    } else if (account.drive_type === 'baidu') {
+      files = (await baiduAdapter.listFilesRecursive(account.cookie, account.id, dirPath)).filter((f) => !f.isDir);
     } else {
-      throw new FriendlyError('该真实网盘暂不支持 AI 整理扫描，请在夸克真实号或体验沙盒中使用', 400);
+      throw new FriendlyError('该真实网盘暂不支持 AI 整理扫描，请在夸克/百度真实号或体验沙盒中使用', 400);
     }
 
     // Filter out obvious ad files from organize plan (mark separately)
@@ -174,13 +177,14 @@ aiAndSystemRouter.post(
     const account = getAccountRow(accountId);
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
     if (items.length === 0) throw new FriendlyError('请至少勾选一项整理方案再执行', 400);
-    if (account.mode !== 'sandbox' && account.drive_type !== 'quark') {
-      throw new FriendlyError('真实网盘 AI 移动整理目前支持夸克真实账号，其他网盘请在体验沙盒或批量重命名页操作', 400);
+    if (account.mode !== 'sandbox' && account.drive_type !== 'quark' && account.drive_type !== 'baidu') {
+      throw new FriendlyError('真实网盘 AI 移动整理目前支持夸克与百度真实账号，其他网盘请在体验沙盒或批量重命名页操作', 400);
     }
 
     let organizedCount = 0;
     const targetFolders = new Set<string>();
     const quarkFolderCache = new Map<string, string>();
+    const baiduFolderCache = new Set<string>();
 
     for (const item of items) {
       if (!item.fileId) continue;
@@ -197,7 +201,7 @@ aiAndSystemRouter.post(
           });
           targetFolders.add(item.suggestedFolder);
         }
-      } else {
+      } else if (account.drive_type === 'quark') {
         if (item.suggestedName && item.suggestedName !== item.originalName) {
           await quarkAdapter.renameFile(account.cookie, item.fileId, item.suggestedName);
         }
@@ -209,6 +213,22 @@ aiAndSystemRouter.post(
             quarkFolderCache.set(item.suggestedFolder, folderFid);
           }
           await quarkAdapter.moveFiles(account.cookie, [item.fileId], folderFid);
+          targetFolders.add(item.suggestedFolder);
+        }
+      } else if (account.drive_type === 'baidu') {
+        let currentPath = item.originalPath || (item.fileId.startsWith('/') ? item.fileId : '');
+        if (!currentPath) continue;
+        if (item.suggestedName && item.suggestedName !== item.originalName) {
+          await baiduAdapter.renameFile(account.cookie, currentPath, item.suggestedName);
+          const dirPrefix = currentPath.slice(0, currentPath.lastIndexOf('/')) || '';
+          currentPath = `${dirPrefix}/${item.suggestedName}`;
+        }
+        if (item.suggestedFolder) {
+          if (!baiduFolderCache.has(item.suggestedFolder)) {
+            await baiduAdapter.ensureFolderPath(account.cookie, account.id, item.suggestedFolder);
+            baiduFolderCache.add(item.suggestedFolder);
+          }
+          await baiduAdapter.moveFiles(account.cookie, [currentPath], item.suggestedFolder);
           targetFolders.add(item.suggestedFolder);
         }
       }

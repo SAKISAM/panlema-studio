@@ -457,8 +457,12 @@ apiRouter.post(
       files = recursive
         ? await quarkAdapter.listFilesRecursive(account.cookie, account.id, parentId, dirPath)
         : await quarkAdapter.listFiles(account.cookie, account.id, parentId, dirPath);
+    } else if (account.drive_type === 'baidu') {
+      files = recursive
+        ? await baiduAdapter.listFilesRecursive(account.cookie, account.id, dirPath)
+        : await baiduAdapter.listFiles(account.cookie, account.id, dirPath);
     } else {
-      throw new FriendlyError('当前网盘真实模式暂不支持自动删文件，请在夸克真实号或体验沙盒中使用', 400);
+      throw new FriendlyError('当前网盘真实模式暂不支持自动删文件，请在夸克/百度真实号或体验沙盒中使用', 400);
     }
 
     const adFiles = files.filter((f) => detectAdFile(f, settings).isAd);
@@ -472,6 +476,11 @@ apiRouter.post(
         await quarkAdapter.deleteFiles(
           account.cookie,
           adFiles.map((f) => f.id)
+        );
+      } else if (account.drive_type === 'baidu') {
+        await baiduAdapter.deleteFiles(
+          account.cookie,
+          adFiles.map((f) => f.path)
         );
       }
     }
@@ -559,9 +568,18 @@ apiRouter.post(
           { accountId: account.id, parentPath: dirPath }
         );
         createdFiles.push(uploaded);
+      } else if (account.drive_type === 'baidu') {
+        const uploaded = await baiduAdapter.uploadFile(
+          account.cookie,
+          dirPath,
+          promo.fileName,
+          promo.buffer,
+          { mimeType: promo.mimeType, accountId: account.id }
+        );
+        createdFiles.push(uploaded);
       } else {
         throw new FriendlyError(
-          `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传推广文件，请使用夸克真实账号或在网盘客户端手动上传推广模板`,
+          `${DRIVE_NAMES[account.drive_type]}真实模式暂不支持直传推广文件，请使用夸克/百度真实账号或在网盘客户端手动上传推广模板`,
           400
         );
       }
@@ -604,6 +622,8 @@ apiRouter.post(
       files = sandbox.listSandboxFiles(account.id, parentId);
     } else if (account.drive_type === 'quark') {
       files = await quarkAdapter.listFiles(account.cookie, account.id, parentId, dirPath);
+    } else if (account.drive_type === 'baidu') {
+      files = await baiduAdapter.listFiles(account.cookie, account.id, dirPath);
     } else {
       throw new FriendlyError('该网盘真实模式暂不支持批量重命名预览', 400);
     }
@@ -622,7 +642,7 @@ apiRouter.post(
     const account = getAccountRow(String(req.params.id));
     if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
 
-    const items: Array<{ fileId: string; newName: string; originalName?: string }> =
+    const items: Array<{ fileId: string; filePath?: string; newName: string; originalName?: string }> =
       Array.isArray(req.body?.items) ? req.body.items : [];
 
     if (items.length === 0) {
@@ -638,6 +658,12 @@ apiRouter.post(
       } else if (account.drive_type === 'quark') {
         await quarkAdapter.renameFile(account.cookie, item.fileId, item.newName.trim());
         renamed++;
+      } else if (account.drive_type === 'baidu') {
+        const targetPath = item.filePath || (item.fileId.startsWith('/') ? item.fileId : '');
+        if (targetPath) {
+          await baiduAdapter.renameFile(account.cookie, targetPath, item.newName.trim());
+          renamed++;
+        }
       }
     }
 

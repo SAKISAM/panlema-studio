@@ -3,6 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 function readPackageVersion(): string {
+  const otaEnvVer = String(process.env.PANLEMA_OTA_VERSION || '').trim().replace(/^[vV]/, '');
+  if (otaEnvVer) {
+    return otaEnvVer;
+  }
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(dir, '../../package.json'),
@@ -17,7 +21,10 @@ function readPackageVersion(): string {
         name?: string;
         version?: string;
       };
-      if (parsed?.version && (!parsed.name || parsed.name === 'panlema-studio')) {
+      if (
+        parsed?.version &&
+        (!parsed.name || parsed.name === 'panlema-studio' || parsed.name === 'panlema-studio-ota')
+      ) {
         return String(parsed.version).trim();
       }
     } catch {

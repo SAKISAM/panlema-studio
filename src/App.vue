@@ -150,12 +150,15 @@ const {
   checkingUpdate,
   showUpdateModal,
   updateInfo,
+  otaState,
   hasAvailableUpdate,
   checkForUpdatesSilent,
   checkForUpdatesManual,
   closeUpdateModal,
   skipCurrentUpdate,
   openCurrentUpdateDownload,
+  applyCurrentOtaUpdate,
+  relaunchForOtaUpdate,
 } = useAppUpdater();
 
 const isAndroidApp = computed(() => isAndroidNative());
@@ -963,13 +966,16 @@ onUnmounted(() => {
       @close="closeVipModal"
     />
 
-    <!-- In-App Update Notification Modal -->
+    <!-- In-App Update Notification Modal (Plan A + Desktop OTA Hot Update) -->
     <AppUpdateModal
       :visible="showUpdateModal"
       :update-info="updateInfo"
+      :ota-state="otaState"
       @close="closeUpdateModal"
       @skip="skipCurrentUpdate"
       @download="openCurrentUpdateDownload"
+      @apply-ota="applyCurrentOtaUpdate"
+      @relaunch-ota="relaunchForOtaUpdate"
     />
 
     <!-- Global Toast Notifications -->

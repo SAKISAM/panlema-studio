@@ -33,20 +33,25 @@ function getAccountMap() {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-function resolvePathTemplate(template: string, category: string, folderName: string): string {
+export function resolvePathTemplate(template: string, category: string, folderName: string): string {
   const now = new Date();
   const yyyy = String(now.getFullYear());
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
   const safeFolder = (folderName || '未命名资源').replace(/[\\/:*?"<>|]/g, '').slice(0, 28);
   const safeCategory = (category || '默认分类').replace(/[\\/:*?"<>|]/g, '').slice(0, 20);
-  return (template || '/我的推广资源/{YYYY-MM}')
+  const raw = (template || '').trim() || '/我的推广资源';
+  const replaced = raw
     .replace(/\{YYYY-MM-DD\}/g, `${yyyy}-${mm}-${dd}`)
     .replace(/\{YYYY-MM\}/g, `${yyyy}-${mm}`)
     .replace(/\{YYYY\}/g, yyyy)
     .replace(/\{分类\}/g, safeCategory)
     .replace(/\{原文件夹名\}/g, safeFolder)
+    .replace(/\\/g, '/')
     .replace(/\/{2,}/g, '/');
+  if (replaced === '/') return '/';
+  const withLead = replaced.startsWith('/') ? replaced : `/${replaced}`;
+  return withLead.replace(/\/+$/, '') || '/';
 }
 
 // ── Transfer Records ─────────────────────────────────────────────────────────
@@ -98,6 +103,7 @@ transferExtraRouter.post(
     const rawText = String(req.body?.rawText || '');
     const targetAccountId = String(req.body?.targetAccountId || '');
     const pathTemplate = String(req.body?.pathTemplate || '/我的推广资源/{YYYY-MM}/{分类}');
+    const targetDirId = String(req.body?.targetDirId || '').trim();
     const category = String(req.body?.category || '综合资源');
     const cleanAds = req.body?.cleanAds !== false;
     const insertPromo = req.body?.insertPromo !== false;
@@ -118,8 +124,9 @@ transferExtraRouter.post(
       throw new FriendlyError('没有识别到网盘链接，请检查粘贴的批量链接', 400);
     }
 
-    const resolvedDir = resolvePathTemplate(pathTemplate, category, parsed[0]?.label || '批量资源')
-      .replace(/\/[^/]+$/, '') || '/我的推广资源';
+    // Preserve user's chosen directory path (including single-level paths like `/来自：分享`) without truncation!
+    const hasPlaceholder = /\{(?:YYYY-MM-DD|YYYY-MM|YYYY|分类|原文件夹名)\}/.test(pathTemplate);
+    const resolvedDir = resolvePathTemplate(pathTemplate, category, parsed[0]?.label || '批量资源');
 
     const result = await runFourInOnePipeline({
       links: parsed.map((p) => ({
@@ -130,6 +137,7 @@ transferExtraRouter.post(
       })),
       targetAccountId,
       targetDirPath: resolvedDir,
+      targetDirId: !hasPlaceholder && targetDirId ? targetDirId : undefined,
       options: { cleanAds, insertPromo, cleanRename, createShare, sharePasscode },
     });
 
@@ -171,6 +179,7 @@ transferExtraRouter.post(
     const rawText = String(req.body?.rawText || '');
     const targetAccountId = String(req.body?.targetAccountId || '');
     const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源/文本转链').trim();
+    const targetDirId = String(req.body?.targetDirId || '').trim();
     const cleanAds = req.body?.cleanAds !== false;
     const insertPromo = req.body?.insertPromo !== false;
     const cleanRename = req.body?.cleanRename !== false;
@@ -191,6 +200,8 @@ transferExtraRouter.post(
       })),
       targetAccountId,
       targetDirPath,
+      targetDirId: targetDirId || undefined,
+      autoMatchPlatform: false,
       options: { cleanAds, insertPromo, cleanRename, createShare: true, sharePasscode },
     });
 

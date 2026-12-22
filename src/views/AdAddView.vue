@@ -19,6 +19,10 @@ import {
   Sparkles,
   Star,
   Trash2,
+  ArrowLeft,
+  ChevronRight,
+  RefreshCw,
+  X,
 } from 'lucide-vue-next';
 
 const toast = useToast();
@@ -26,8 +30,15 @@ const { requireVipAction } = useLicense();
 const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const accountId = ref('');
+const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
+  { id: 'root', name: '全部文件', path: '/' },
+]);
 const directories = ref<Array<{ id: string; name: string; path: string }>>([]);
-const selectedFolderIds = ref<string[]>([]);
+const loadingDirs = ref(false);
+const selectedFolders = ref<Array<{ id: string; name: string; path: string }>>([]);
+const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
+const selectedFolderIds = computed(() => selectedFolders.value.map((f) => f.id));
+const selectedFolderIdSet = computed(() => new Set(selectedFolderIds.value));
 
 const insertMode = ref<PromoInsertMode>('text');
 const templates = ref<PromoTemplate[]>([]);
@@ -86,35 +97,78 @@ function selectTextTemplate(tpl: PromoTemplate) {
   recursive.value = tpl.position === 'recursive';
 }
 
-async function loadDirs() {
+async function loadDirs(
+  parentId = currentCrumb.value.id,
+  parentPath = currentCrumb.value.path,
+  autoSelectSandbox = false
+) {
   if (!accountId.value) return;
+  loadingDirs.value = true;
   try {
-    const res = await api.listDirectories(accountId.value);
+    const res = await api.listDirectories(accountId.value, parentId, parentPath);
     directories.value = res.directories;
-    const activeAcc = accounts.value.find((a) => a.id === accountId.value);
-    if (activeAcc?.mode === 'real') {
-      selectedFolderIds.value = [];
-    } else {
-      selectedFolderIds.value = res.directories.slice(1, 3).map((d) => d.id);
-      if (selectedFolderIds.value.length === 0 && res.directories[0]) {
-        selectedFolderIds.value = [res.directories[0].id];
+    if (autoSelectSandbox) {
+      const activeAcc = accounts.value.find((a) => a.id === accountId.value);
+      if (activeAcc?.mode === 'real') {
+        selectedFolders.value = [];
+      } else {
+        selectedFolders.value =
+          res.directories.length > 0
+            ? res.directories.slice(0, 2)
+            : [{ id: 'root', name: '全部文件', path: '/' }];
       }
     }
   } catch {
     directories.value = [];
+  } finally {
+    loadingDirs.value = false;
   }
 }
 
+async function enterFolder(dir: { id: string; name: string; path: string }) {
+  breadcrumbs.value.push({ id: dir.id, name: dir.name, path: dir.path });
+  await loadDirs(dir.id, dir.path);
+}
+
+async function jumpToCrumb(index: number) {
+  breadcrumbs.value = breadcrumbs.value.slice(0, index + 1);
+  const target = breadcrumbs.value[index];
+  await loadDirs(target.id, target.path);
+}
+
+async function goUpFolder() {
+  if (breadcrumbs.value.length <= 1) return;
+  await jumpToCrumb(breadcrumbs.value.length - 2);
+}
+
 watch(accountId, () => {
-  void loadDirs();
+  breadcrumbs.value = [{ id: 'root', name: '全部文件', path: '/' }];
+  selectedFolders.value = [];
+  void loadDirs('root', '/', true);
 });
 
-function toggleDir(id: string) {
-  if (selectedFolderIds.value.includes(id)) {
-    selectedFolderIds.value = selectedFolderIds.value.filter((x) => x !== id);
+function toggleDir(dir: { id: string; name: string; path: string }) {
+  if (selectedFolderIdSet.value.has(dir.id)) {
+    selectedFolders.value = selectedFolders.value.filter((x) => x.id !== dir.id);
   } else {
-    selectedFolderIds.value.push(id);
+    selectedFolders.value = [...selectedFolders.value, dir];
   }
+}
+
+function selectAllCurrentDirs() {
+  const next = [...selectedFolders.value];
+  const existing = new Set(next.map((d) => d.id));
+  for (const d of directories.value) {
+    if (!existing.has(d.id)) {
+      next.push(d);
+      existing.add(d.id);
+    }
+  }
+  selectedFolders.value = next;
+}
+
+function toggleCurrentCrumbDir() {
+  toggleDir(currentCrumb.value);
 }
 
 function toggleImageAsset(assetId: string) {
@@ -268,9 +322,11 @@ async function handleExecute() {
 
   executing.value = true;
   try {
+    const targetFolderPaths = Object.fromEntries(selectedFolders.value.map((f) => [f.id, f.path]));
     const res = await api.executeAdAdd({
       accountId: accountId.value,
       targetFolderIds: selectedFolderIds.value,
+      targetFolderPaths,
       mode: insertMode.value,
       fileName: fileName.value,
       content: content.value,
@@ -290,7 +346,7 @@ async function handleExecute() {
 
 onMounted(async () => {
   await loadInitial();
-  await loadDirs();
+  await loadDirs('root', '/', true);
 });
 </script>
 
@@ -330,22 +386,102 @@ onMounted(async () => {
           </select>
         </div>
 
-        <div class="space-y-2">
-          <div class="flex items-center justify-between text-xs font-bold text-slate-600">
-            <span>勾选目标文件夹（已选 {{ selectedFolderIds.length }} 个）</span>
-            <button type="button" class="text-blue-600 hover:underline" @click="selectedFolderIds = directories.map((d) => d.id)">全选</button>
+        <div class="space-y-2.5" data-testid="ad-add-explorer">
+          <!-- Breadcrumbs -->
+          <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] px-2.5 py-2">
+            <div class="flex items-center gap-1 flex-wrap text-xs" data-testid="ad-add-breadcrumbs">
+              <button
+                type="button"
+                data-testid="ad-add-up-btn"
+                :disabled="breadcrumbs.length <= 1 || loadingDirs"
+                class="px-2 py-1 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 font-bold"
+                @click="goUpFolder"
+              >
+                <ArrowLeft class="w-3 h-3" />
+                上一级
+              </button>
+              <template v-for="(crumb, idx) in breadcrumbs" :key="`${crumb.id}-${idx}`">
+                <ChevronRight v-if="idx > 0" class="w-3 h-3 text-slate-400" />
+                <button
+                  type="button"
+                  class="px-1.5 py-0.5 rounded-lg font-bold transition"
+                  :class="idx === breadcrumbs.length - 1 ? 'bg-amber-100 text-amber-900' : 'text-slate-600 hover:bg-white'"
+                  @click="jumpToCrumb(idx)"
+                >
+                  {{ crumb.name }}
+                </button>
+              </template>
+            </div>
+            <button
+              type="button"
+              class="p-1 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
+              title="刷新目录"
+              @click="loadDirs()"
+            >
+              <RefreshCw class="w-3 h-3" :class="loadingDirs ? 'animate-spin' : ''" />
+            </button>
           </div>
-          <div class="max-h-96 overflow-y-auto space-y-1.5 pr-1">
-            <label
+
+          <div class="flex items-center justify-between text-xs font-bold text-slate-600 gap-1 flex-wrap">
+            <span>勾选目标目录（已选 {{ selectedFolderIds.length }} 个）</span>
+            <div class="flex items-center gap-2">
+              <button type="button" class="text-amber-700 hover:underline" @click="toggleCurrentCrumbDir">
+                {{ selectedFolderIdSet.has(currentCrumb.id) ? '取消当前目录' : '+ 勾选当前目录' }}
+              </button>
+              <button type="button" class="text-blue-600 hover:underline" @click="selectAllCurrentDirs">全选</button>
+            </div>
+          </div>
+
+          <div v-if="loadingDirs" class="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+            <Loader2 class="w-4 h-4 animate-spin text-amber-600" /> 正在读取子文件夹...
+          </div>
+          <div v-else-if="directories.length === 0" class="py-5 text-center text-xs text-slate-400">
+            当前目录下暂无子文件夹，可点上方「+ 勾选当前目录」
+          </div>
+          <div v-else class="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+            <div
               v-for="d in directories"
               :key="d.id"
-              class="flex items-center gap-2.5 rounded-xl border p-2.5 cursor-pointer text-xs transition"
-              :class="selectedFolderIds.includes(d.id) ? 'border-amber-400 bg-amber-50/50' : 'border-[#EAE6DF] bg-[#FAF9F6]'"
+              class="flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition"
+              :class="selectedFolderIdSet.has(d.id) ? 'border-amber-400 bg-amber-50/50' : 'border-[#EAE6DF] bg-[#FAF9F6] hover:border-blue-300'"
             >
-              <input type="checkbox" :checked="selectedFolderIds.includes(d.id)" class="rounded text-amber-600" @change="toggleDir(d.id)" />
-              <Folder class="w-4 h-4 text-amber-600 shrink-0" />
-              <span class="truncate font-bold text-slate-800">{{ d.path }}</span>
-            </label>
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <input
+                  type="checkbox"
+                  :checked="selectedFolderIdSet.has(d.id)"
+                  class="rounded text-amber-600 shrink-0 cursor-pointer"
+                  @change="toggleDir(d)"
+                />
+                <button
+                  type="button"
+                  class="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-blue-700"
+                  @click="enterFolder(d)"
+                >
+                  <Folder class="w-4 h-4 text-amber-600 shrink-0" />
+                  <span class="truncate font-bold text-slate-800 hover:text-blue-700">{{ d.name }}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-lg bg-white hover:bg-blue-50 border border-[#DFDBD2] text-slate-600 hover:text-blue-700 font-bold text-[11px] shrink-0"
+                @click="enterFolder(d)"
+              >
+                进入
+              </button>
+            </div>
+          </div>
+
+          <div v-if="selectedFolders.length > 0" class="flex flex-wrap gap-1.5 pt-1">
+            <span
+              v-for="sel in selectedFolders"
+              :key="sel.id"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold"
+            >
+              <span class="max-w-[140px] truncate font-mono">{{ sel.path }}</span>
+              <button type="button" class="text-amber-700 hover:text-rose-600" @click="toggleDir(sel)">
+                <X class="w-3 h-3" />
+              </button>
+            </span>
           </div>
         </div>
       </section>

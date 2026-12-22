@@ -197,7 +197,10 @@ async function handleCreateFolder() {
 async function handleBatchDelete() {
   if (!activeAccount.value || selectedFileIds.value.length === 0) return;
   try {
-    const res = await api.deleteFiles(activeAccount.value.id, selectedFileIds.value);
+    const selectedPaths = files.value
+      .filter((f) => selectedFileIds.value.includes(f.id))
+      .map((f) => f.path);
+    const res = await api.deleteFiles(activeAccount.value.id, selectedFileIds.value, selectedPaths);
     toast.success(res.message);
     await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
   } catch (err: any) {
@@ -208,9 +211,12 @@ async function handleBatchDelete() {
 async function handleMoveOrCopyConfirm() {
   if (!activeAccount.value || !moveCopyMode.value || selectedFileIds.value.length === 0) return;
   try {
+    const selectedPaths = files.value
+      .filter((f) => selectedFileIds.value.includes(f.id))
+      .map((f) => f.path);
     const res =
       moveCopyMode.value === 'move'
-        ? await api.moveFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value)
+        ? await api.moveFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value, selectedPaths)
         : await api.copyFiles(activeAccount.value.id, selectedFileIds.value, moveCopyTargetPath.value);
     toast.success(res.message);
     moveCopyMode.value = null;
@@ -224,7 +230,12 @@ async function handleSingleRenameSubmit() {
   if (!activeAccount.value || !renamingFile.value || !renameSingleValue.value.trim()) return;
   try {
     await api.renameApply(activeAccount.value.id, [
-      { fileId: renamingFile.value.id, newName: renameSingleValue.value.trim(), originalName: renamingFile.value.name },
+      {
+        fileId: renamingFile.value.id,
+        filePath: renamingFile.value.path,
+        newName: renameSingleValue.value.trim(),
+        originalName: renamingFile.value.name,
+      },
     ]);
     toast.success(`已重命名为「${renameSingleValue.value.trim()}」`);
     renamingFile.value = null;
@@ -365,7 +376,12 @@ async function handleConfirmRename(items: RenamePreviewItem[]) {
   try {
     const res = await api.renameApply(
       activeAccount.value.id,
-      items.map((i) => ({ fileId: i.fileId, newName: i.newName, originalName: i.originalName }))
+      items.map((i) => ({
+        fileId: i.fileId,
+        filePath: i.filePath,
+        newName: i.newName,
+        originalName: i.originalName,
+      }))
     );
     toast.success(res.message);
     showRenameModal.value = false;

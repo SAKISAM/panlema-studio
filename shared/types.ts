@@ -463,6 +463,7 @@ export interface RenameRule {
 
 export interface RenamePreviewItem {
   fileId: string;
+  filePath?: string;
   originalName: string;
   newName: string;
   changed: boolean;
@@ -582,6 +583,8 @@ export interface PipelineRunRequest {
   }>;
   targetAccountId: string;
   targetDirPath: string;
+  targetDirId?: string;
+  autoMatchPlatform?: boolean;
   options: {
     cleanAds: boolean;
     insertPromo: boolean;
@@ -599,6 +602,12 @@ export interface PipelineItemResult {
   title: string;
   status: 'success' | 'failed';
   message: string;
+  transferSucceeded?: boolean;
+  shareDegraded?: boolean;
+  shareErrorMessage?: string;
+  targetAccountId?: string;
+  targetAccountName?: string;
+  targetDrive?: DriveType;
   savedFolderPath: string;
   savedFileCount: number;
   adsRemovedCount: number;

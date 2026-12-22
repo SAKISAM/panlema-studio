@@ -23,10 +23,12 @@ const props = withDefaults(
   defineProps<{
     account: DriveAccount | null;
     modelValue: string;
+    dirId?: string;
     placeholder?: string;
     compact?: boolean;
   }>(),
   {
+    dirId: '',
     placeholder: '/我的推广资源/跨盘搬运',
     compact: false,
   }
@@ -34,6 +36,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:modelValue', val: string): void;
+  (e: 'update:dirId', val: string): void;
+  (e: 'select', dir: { id: string; path: string; name: string }): void;
 }>();
 
 const toast = useToast();
@@ -48,7 +52,7 @@ const showBrowser = ref(false);
 const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
   { id: 'root', name: '全部文件', path: '/' },
 ]);
-const folders = ref<DriveFileItem[]>([]);
+const folders = ref<Array<{ id: string; name: string; path: string; parentId: string }>>([]);
 const loading = ref(false);
 const browseError = ref('');
 
@@ -63,8 +67,8 @@ async function loadDir(parentId: string, dirPath: string) {
   loading.value = true;
   browseError.value = '';
   try {
-    const res = await api.listFiles(props.account.id, parentId, dirPath);
-    folders.value = res.files.filter((f) => f.isDir);
+    const res = await api.listDirectories(props.account.id, parentId, dirPath);
+    folders.value = res.directories;
   } catch (err: any) {
     folders.value = [];
     browseError.value = err?.message || '读取目录失败，可下方手动输入目标路径';
@@ -82,7 +86,7 @@ async function openBrowser() {
   await loadDir('root', '/');
 }
 
-async function enterFolder(folder: DriveFileItem) {
+async function enterFolder(folder: { id: string; name: string; path: string }) {
   breadcrumbs.value.push({ id: folder.id, name: folder.name, path: folder.path });
   await loadDir(folder.id, folder.path);
 }
@@ -114,6 +118,8 @@ async function handleCreateFolder() {
     await loadDir(currentCrumb.value.id, currentCrumb.value.path);
     if (res.folder?.path) {
       emit('update:modelValue', res.folder.path);
+      emit('update:dirId', res.folder.id || '');
+      emit('select', { id: res.folder.id || '', path: res.folder.path, name: res.folder.name });
     }
   } catch (err: any) {
     toast.error(err?.message || '新建目录失败');
@@ -124,12 +130,25 @@ async function handleCreateFolder() {
 
 function selectCurrentDir() {
   emit('update:modelValue', currentCrumb.value.path);
+  emit('update:dirId', currentCrumb.value.id);
+  emit('select', {
+    id: currentCrumb.value.id,
+    path: currentCrumb.value.path,
+    name: currentCrumb.value.name,
+  });
   showBrowser.value = false;
 }
 
-function selectFolderDirectly(folder: DriveFileItem) {
+function selectFolderDirectly(folder: { id: string; name: string; path: string }) {
   emit('update:modelValue', folder.path);
+  emit('update:dirId', folder.id);
+  emit('select', { id: folder.id, path: folder.path, name: folder.name });
   showBrowser.value = false;
+}
+
+function handleManualInput(val: string) {
+  emit('update:modelValue', val);
+  emit('update:dirId', '');
 }
 
 watch(
@@ -139,6 +158,7 @@ watch(
     breadcrumbs.value = [{ id: 'root', name: '全部文件', path: '/' }];
     folders.value = [];
     browseError.value = '';
+    emit('update:dirId', '');
   }
 );
 </script>
@@ -157,7 +177,7 @@ watch(
               ? 'w-full px-3 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20'
               : 'w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20'
           "
-          @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
+          @input="handleManualInput(($event.target as HTMLInputElement).value)"
         />
       </div>
       <button

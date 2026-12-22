@@ -301,19 +301,35 @@ export async function handleMobileApiRequest(
     const dirsMatch = path.match(/^\/api\/accounts\/([^/]+)\/directories$/);
     if (method === 'GET' && dirsMatch) {
       const acc = findAccount(dirsMatch[1]);
+      const rawParentId = (query.get('parentId') || '').trim();
+      const rawParentPath = (query.get('parentPath') || query.get('path') || '').trim();
+      const hasLevelParams = Boolean(rawParentId || rawParentPath);
       let files: DriveFileItem[] = [];
       if (acc.mode === 'sandbox') {
-        files = sandbox.listSandboxSubtree(acc.id, 'root').filter((f) => f.isDir);
+        files = hasLevelParams
+          ? sandbox.listSandboxFiles(acc.id, rawParentId || 'root').filter((f) => f.isDir)
+          : sandbox.listSandboxSubtree(acc.id, 'root').filter((f) => f.isDir);
       } else if (acc.driveType === 'quark') {
-        files = (await quarkClient.listQuarkFiles(acc.cookie, acc.id, '0', '/')).filter((f) => f.isDir);
+        const qParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
+        const qPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
+        files = (await quarkClient.listQuarkFiles(acc.cookie, acc.id, qParent, qPath)).filter((f) => f.isDir);
       } else if (acc.driveType === 'baidu') {
-        files = (await baiduClient.listBaiduFiles(acc.cookie, acc.id, '/')).filter((f) => f.isDir);
+        const bdPath = rawParentPath
+          ? rawParentPath === 'root'
+            ? '/'
+            : rawParentPath
+          : rawParentId && rawParentId.startsWith('/')
+          ? rawParentId
+          : '/';
+        files = (await baiduClient.listBaiduFiles(acc.cookie, acc.id, bdPath)).filter((f) => f.isDir);
       }
+      const mapped = files.map((f) => ({ id: f.id, name: f.name, path: f.path, parentId: f.parentId }));
       return ok({
-        directories: [
-          { id: 'root', name: '根目录 (/)', path: '/', parentId: '' },
-          ...files.map((f) => ({ id: f.id, name: f.name, path: f.path, parentId: f.parentId })),
-        ],
+        directories: hasLevelParams
+          ? mapped
+          : [{ id: 'root', name: '根目录 (/)', path: '/', parentId: '' }, ...mapped],
+        parentId: rawParentId || 'root',
+        parentPath: rawParentPath || '/',
       });
     }
 
@@ -677,6 +693,8 @@ export async function handleMobileApiRequest(
         })),
         targetAccountId: String(body?.targetAccountId || ''),
         targetDirPath: String(body?.targetDirPath || '/来自：分享'),
+        targetDirId: body?.targetDirId ? String(body.targetDirId) : undefined,
+        autoMatchPlatform: false,
         options: {
           cleanAds: body?.cleanAds !== false,
           insertPromo: body?.insertPromo !== false,
@@ -759,13 +777,24 @@ export async function handleMobileApiRequest(
     }
 
     if (method === 'POST' && path === '/api/transfer/batch') {
-      const resolvedDir = String(body?.pathTemplate || '/来自：分享/{date}')
-        .replace(/\{date\}/g, now.slice(0, 10))
-        .replace(/\{category\}/g, String(body?.category || '精选'));
+      const yyyy = now.slice(0, 4);
+      const ym = now.slice(0, 7);
+      const ymd = now.slice(0, 10);
+      const cat = String(body?.category || '精选');
+      const rawTemplate = String(body?.pathTemplate || '/来自：分享').trim() || '/来自：分享';
+      const resolvedDir = rawTemplate
+        .replace(/\{YYYY-MM-DD\}|\{date\}/g, ymd)
+        .replace(/\{YYYY-MM\}/g, ym)
+        .replace(/\{YYYY\}/g, yyyy)
+        .replace(/\{分类\}|\{category\}/g, cat)
+        .replace(/\{原文件夹名\}/g, '批量资源')
+        .replace(/\/{2,}/g, '/')
+        .replace(/\/+$/, '') || '/';
       const pipe = await runMobilePipeline({
         rawText: String(body?.rawText || ''),
         targetAccountId: String(body?.targetAccountId || ''),
         targetDirPath: resolvedDir,
+        targetDirId: body?.targetDirId ? String(body.targetDirId) : undefined,
         options: {
           cleanAds: body?.cleanAds !== false,
           insertPromo: body?.insertPromo !== false,

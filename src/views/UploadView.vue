@@ -6,13 +6,18 @@ import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
-import { Upload, FolderOpen, FileUp, CheckCircle2, Trash2, Loader2, Sparkles } from 'lucide-vue-next';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
+import { Upload, FileUp, CheckCircle2, Trash2, Loader2, Sparkles } from 'lucide-vue-next';
 
 const toast = useToast();
 const { visibleAccounts, filterDemoList, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
 const accounts = computed(() => visibleAccounts.value);
 const targetAccountId = ref('');
 const targetDirPath = ref('/来自：分享');
+const targetDirId = ref('');
+const selectedAccount = computed(
+  () => accounts.value.find((a) => a.id === targetAccountId.value) || null
+);
 const pendingFiles = ref<Array<{ name: string; sizeBytes: number; mimeType: string; content?: string }>>([]);
 const rawRecords = ref<UploadRecord[]>([]);
 const records = computed(() => filterDemoList(rawRecords.value));
@@ -101,6 +106,7 @@ async function handleStartUpload() {
     const res = await api.createUploads({
       accountId: targetAccountId.value,
       targetDirPath: targetDirPath.value.trim() || '/我的推广资源',
+      targetDirId: targetDirId.value || undefined,
       files: pendingFiles.value,
     });
     toast.success(res.message);
@@ -168,11 +174,13 @@ onMounted(() => {
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">目标文件夹路径</label>
-          <div class="relative">
-            <FolderOpen class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input v-model="targetDirPath" type="text" class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
-          </div>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">目标文件夹（支持浏览选择与新建）</label>
+          <DirectoryPicker
+            v-model="targetDirPath"
+            v-model:dir-id="targetDirId"
+            :account="selectedAccount"
+            placeholder="/来自：分享"
+          />
         </div>
       </div>
 

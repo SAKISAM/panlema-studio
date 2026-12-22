@@ -9,6 +9,7 @@ import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   FileText,
   Sparkles,
@@ -36,6 +37,7 @@ const { visibleAccounts, refreshWorkspaceMode, pickPreferredAccount } = useWorks
 const accounts = computed(() => visibleAccounts.value);
 const targetAccountId = ref('');
 const targetDirPath = ref('/来自：分享/文本转链');
+const targetDirId = ref('');
 const rawText = ref('');
 const convertedText = ref('');
 const convertStatus = ref<'idle' | 'success' | 'partial' | 'failed'>('idle');
@@ -144,6 +146,7 @@ async function handleConvert() {
       rawText: rawText.value,
       targetAccountId: targetAccountId.value,
       targetDirPath: targetDirPath.value,
+      targetDirId: targetDirId.value || undefined,
       cleanAds: cleanAds.value,
       insertPromo: insertPromo.value,
       cleanRename: cleanRename.value,
@@ -242,7 +245,15 @@ onMounted(() => {
             {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
           </option>
         </select>
-        <input v-model="targetDirPath" type="text" class="px-3.5 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs sm:text-sm w-56" />
+        <div class="w-full sm:w-72">
+          <DirectoryPicker
+            v-model="targetDirPath"
+            v-model:dir-id="targetDirId"
+            :account="selectedAccount"
+            placeholder="/来自：分享/文本转链"
+            compact
+          />
+        </div>
         <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700"><input v-model="cleanAds" type="checkbox" class="rounded text-blue-600" /> 清广告</label>
         <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700"><input v-model="insertPromo" type="checkbox" class="rounded text-blue-600" /> 插推广</label>
         <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700"><input v-model="cleanRename" type="checkbox" class="rounded text-blue-600" /> 洗水印</label>
