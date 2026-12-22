@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import type { CrossTransferJob, DriveFileItem } from '@shared/types';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { CrossTransferJob, CrossTransferSourceItem, DriveFileItem } from '@shared/types';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
@@ -8,6 +8,7 @@ import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import {
   ArrowLeftRight,
   Folder,
@@ -19,7 +20,12 @@ import {
   Eye,
   X,
   CheckCircle2,
+  AlertCircle,
+  Clock,
   Loader2,
+  ChevronRight,
+  ArrowLeft,
+  RefreshCw,
 } from 'lucide-vue-next';
 
 const toast = useToast();
@@ -33,10 +39,23 @@ const targetAccountId = ref('');
 const targetDirPath = ref('/我的推广资源/跨盘搬运');
 const concurrency = ref(3);
 
+// Source file explorer state (breadcrumbs + arbitrary drill-down + cross-dir selection)
+const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
+  { id: 'root', name: '全部文件', path: '/' },
+]);
 const sourceFiles = ref<DriveFileItem[]>([]);
-const selectedFileIds = ref<string[]>([]);
+const loadingSourceFiles = ref(false);
+const sourceBrowseError = ref('');
+const selectedItems = ref<CrossTransferSourceItem[]>([]);
+
 const creating = ref(false);
 const detailJob = ref<CrossTransferJob | null>(null);
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
+const sourceAccount = computed(() => accounts.value.find((a) => a.id === sourceAccountId.value) || null);
+const targetAccount = computed(() => accounts.value.find((a) => a.id === targetAccountId.value) || null);
+const selectedIdSet = computed(() => new Set(selectedItems.value.map((i) => i.id)));
 
 function syncAccountSelections() {
   const list = accounts.value;
@@ -52,42 +71,134 @@ function syncAccountSelections() {
 
 watch(accounts, syncAccountSelections);
 
+function ensurePollingIfRunning() {
+  const hasRunning = rawJobs.value.some((j) => j.status === 'running');
+  if (hasRunning && !pollTimer) {
+    pollTimer = setInterval(async () => {
+      try {
+        const jobRes = await api.getCrossTransferJobs();
+        rawJobs.value = jobRes.jobs;
+        if (detailJob.value) {
+          const updated = jobRes.jobs.find((j) => j.id === detailJob.value!.id);
+          if (updated) detailJob.value = updated;
+        }
+        if (!jobRes.jobs.some((j) => j.status === 'running') && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 1500);
+  } else if (!hasRunning && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
 async function loadData() {
   try {
     const [, jobRes] = await Promise.all([refreshWorkspaceMode(), api.getCrossTransferJobs()]);
     rawJobs.value = jobRes.jobs;
+    if (detailJob.value) {
+      const updated = jobRes.jobs.find((j) => j.id === detailJob.value!.id);
+      if (updated) detailJob.value = updated;
+    }
     syncAccountSelections();
+    ensurePollingIfRunning();
   } catch (err: any) {
     toast.error(err.message);
   }
 }
 
-async function loadSourceFiles() {
+async function loadSourceFiles(parentId = currentCrumb.value.id, dirPath = currentCrumb.value.path) {
   if (!sourceAccountId.value) return;
+  loadingSourceFiles.value = true;
+  sourceBrowseError.value = '';
   try {
-    const res = await api.listFiles(sourceAccountId.value, 'root', '/');
+    const res = await api.listFiles(sourceAccountId.value, parentId, dirPath);
     sourceFiles.value = res.files;
-    selectedFileIds.value = [];
-  } catch {
+  } catch (err: any) {
     sourceFiles.value = [];
+    sourceBrowseError.value = err?.message || '读取来源网盘目录失败，请确认账号在线状态';
+  } finally {
+    loadingSourceFiles.value = false;
   }
 }
 
+async function enterFolder(file: DriveFileItem) {
+  if (!file.isDir) return;
+  breadcrumbs.value.push({ id: file.id, name: file.name, path: file.path });
+  await loadSourceFiles(file.id, file.path);
+}
+
+async function jumpToCrumb(index: number) {
+  breadcrumbs.value = breadcrumbs.value.slice(0, index + 1);
+  const target = breadcrumbs.value[index];
+  await loadSourceFiles(target.id, target.path);
+}
+
+async function goUpFolder() {
+  if (breadcrumbs.value.length <= 1) return;
+  await jumpToCrumb(breadcrumbs.value.length - 2);
+}
+
+// Reset breadcrumbs & selected manifest whenever source account changes
 watch(sourceAccountId, () => {
-  void loadSourceFiles();
+  breadcrumbs.value = [{ id: 'root', name: '全部文件', path: '/' }];
+  selectedItems.value = [];
+  sourceBrowseError.value = '';
+  void loadSourceFiles('root', '/');
 });
 
-function toggleFile(id: string) {
-  if (selectedFileIds.value.includes(id)) {
-    selectedFileIds.value = selectedFileIds.value.filter((x) => x !== id);
+function toggleFile(file: DriveFileItem) {
+  if (selectedIdSet.value.has(file.id)) {
+    selectedItems.value = selectedItems.value.filter((x) => x.id !== file.id);
   } else {
-    selectedFileIds.value.push(id);
+    selectedItems.value = [
+      ...selectedItems.value,
+      {
+        id: file.id,
+        name: file.name,
+        path: file.path,
+        isDir: file.isDir,
+        sizeBytes: file.sizeBytes,
+        mimeType: file.mimeType,
+      },
+    ];
   }
+}
+
+function removeSelectedItem(id: string) {
+  selectedItems.value = selectedItems.value.filter((x) => x.id !== id);
+}
+
+function clearSelectedItems() {
+  selectedItems.value = [];
+}
+
+function selectQuickFirstTwo() {
+  const next = [...selectedItems.value];
+  const existing = new Set(next.map((i) => i.id));
+  for (const f of sourceFiles.value.slice(0, 2)) {
+    if (!existing.has(f.id)) {
+      next.push({
+        id: f.id,
+        name: f.name,
+        path: f.path,
+        isDir: f.isDir,
+        sizeBytes: f.sizeBytes,
+        mimeType: f.mimeType,
+      });
+      existing.add(f.id);
+    }
+  }
+  selectedItems.value = next;
 }
 
 async function handleCreateJob() {
   if (!requireVipAction('跨网盘搬运')) return;
-  if (selectedFileIds.value.length === 0) {
+  if (selectedItems.value.length === 0) {
     toast.error('请先勾选至少一个来源网盘的文件或文件夹');
     return;
   }
@@ -97,11 +208,20 @@ async function handleCreateJob() {
       sourceAccountId: sourceAccountId.value,
       targetAccountId: targetAccountId.value,
       targetDirPath: targetDirPath.value,
-      fileIds: selectedFileIds.value,
+      fileIds: selectedItems.value.map((i) => i.id),
+      sourceItems: selectedItems.value,
       concurrency: concurrency.value,
     });
-    toast.success(res.message);
-    selectedFileIds.value = [];
+    if (res.job.status === 'failed') {
+      toast.error(res.message);
+    } else if (res.job.status === 'partial') {
+      toast.warning(res.message);
+    } else if (res.job.status === 'running') {
+      toast.info(res.message);
+    } else {
+      toast.success(res.message);
+    }
+    selectedItems.value = [];
     await loadData();
     detailJob.value = res.job;
   } catch (err: any) {
@@ -117,7 +237,9 @@ async function handleJobAction(job: CrossTransferJob, action: 'pause' | 'resume'
   if (!requireVipAction('跨网盘搬运')) return;
   try {
     const res = await api.updateCrossTransferJob(job.id, action);
-    toast.info(res.message);
+    if (res.job.status === 'failed') toast.error(res.message);
+    else if (res.job.status === 'partial') toast.warning(res.message);
+    else toast.info(res.message);
     await loadData();
     if (detailJob.value?.id === job.id) detailJob.value = res.job;
   } catch (err: any) {
@@ -133,9 +255,46 @@ async function handleDeleteJob(id: string) {
   await loadData();
 }
 
+function statusBadgeClass(status: CrossTransferJob['status']): string {
+  switch (status) {
+    case 'success':
+      return 'bg-emerald-100 text-emerald-800';
+    case 'partial':
+      return 'bg-amber-100 text-amber-800';
+    case 'failed':
+      return 'bg-rose-100 text-rose-800';
+    case 'paused':
+      return 'bg-amber-100 text-amber-800';
+    default:
+      return 'bg-blue-100 text-blue-800';
+  }
+}
+
+function statusBadgeText(status: CrossTransferJob['status']): string {
+  switch (status) {
+    case 'success':
+      return '已完成';
+    case 'partial':
+      return '部分完成';
+    case 'failed':
+      return '失败';
+    case 'paused':
+      return '已暂停';
+    default:
+      return '传输中';
+  }
+}
+
 onMounted(async () => {
   await loadData();
-  await loadSourceFiles();
+  await loadSourceFiles('root', '/');
+});
+
+onUnmounted(() => {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 });
 </script>
 
@@ -143,39 +302,52 @@ onMounted(async () => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="cross-transfer-view">
     <PageGuideBanner
       page-key="cross_transfer"
-      purpose="将资源从一个网盘（如夸克）跨平台搬运到另一个网盘（如百度/阿里/迅雷），支持并发分片进度追踪、暂停与失败重试。"
-      :steps="['选择来源网盘并勾选要搬运的文件夹或文件', '选择目标网盘、目标目录和并发分片数', '点击开始搬运并在下方任务队列查看分片明细']"
+      purpose="将资源从一个网盘（如夸克）跨平台搬运到另一个网盘（如 UC / 百度），支持任意层级下钻选文件、可视化选目标目录、递归子目录流式搬运与逐项失败明细追踪。"
+      :steps="['选择来源网盘，点击文件夹进入任意子目录并勾选要搬运的文件或目录', '选择目标网盘并用目录选择器选定或新建目标文件夹', '启动跨盘搬运并在下方任务队列实时追踪进度、暂停或重试失败项']"
     />
 
     <div>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">跨网盘搬运中心（CrossTransfer）</h1>
-      <p class="text-sm text-slate-500 mt-1">源网盘目录 → 目标不同网盘目录，并发分片传输进度可视化、支持暂停/继续/重试与明细检查。</p>
+      <p class="text-sm text-slate-500 mt-1">源网盘任意子目录 → 目标不同网盘目录，本机流式分片中转、递归子目录保留层级、支持暂停/恢复/重试与逐项明细。</p>
     </div>
 
     <!-- Creator Panel -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-        <div class="md:col-span-4">
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
+        <div class="md:col-span-3">
           <label class="block text-xs font-bold text-slate-600 mb-1">来源网盘账号</label>
-          <select v-model="sourceAccountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
+          <select
+            v-model="sourceAccountId"
+            data-testid="cross-source-account-select"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold"
+          >
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
             </option>
           </select>
         </div>
 
-        <div class="md:col-span-4">
+        <div class="md:col-span-3">
           <label class="block text-xs font-bold text-slate-600 mb-1">目标不同网盘账号</label>
-          <select v-model="targetAccountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
+          <select
+            v-model="targetAccountId"
+            data-testid="cross-target-account-select"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold"
+          >
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id" :disabled="acc.id === sourceAccountId">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
             </option>
           </select>
         </div>
 
-        <div class="md:col-span-2">
-          <label class="block text-xs font-bold text-slate-600 mb-1">目标目录</label>
-          <input v-model="targetDirPath" type="text" class="w-full px-3 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+        <div class="md:col-span-4">
+          <label class="block text-xs font-bold text-slate-600 mb-1">目标目录（支持浏览下钻与新建）</label>
+          <DirectoryPicker
+            v-model="targetDirPath"
+            :account="targetAccount"
+            placeholder="/我的推广资源/跨盘搬运"
+            compact
+          />
         </div>
 
         <div class="md:col-span-2">
@@ -188,30 +360,184 @@ onMounted(async () => {
         </div>
       </div>
 
-      <!-- Source Files Selector -->
-      <div class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-3.5 space-y-2">
-        <div class="flex items-center justify-between text-xs font-bold text-slate-600">
-          <span>勾选来源网盘根目录文件/文件夹（已选 {{ selectedFileIds.length }} 项）</span>
-          <button
-            type="button"
-            class="text-blue-600 hover:underline"
-            @click="selectedFileIds = sourceFiles.slice(0, 2).map((f) => f.id)"
-          >
-            快速勾选前 2 项
-          </button>
+      <!-- Source Files Selector (with breadcrumbs, drill-down, decoupled checkbox) -->
+      <div class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-3.5 sm:p-4 space-y-3" data-testid="cross-source-explorer">
+        <!-- Explorer Header + Breadcrumbs -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1 flex-wrap text-xs" data-testid="cross-source-breadcrumbs">
+            <button
+              type="button"
+              data-testid="cross-source-up-btn"
+              :disabled="breadcrumbs.length <= 1 || loadingSourceFiles"
+              class="px-2.5 py-1 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 font-bold"
+              @click="goUpFolder"
+            >
+              <ArrowLeft class="w-3.5 h-3.5" />
+              上一级
+            </button>
+            <template v-for="(crumb, idx) in breadcrumbs" :key="`${crumb.id}-${idx}`">
+              <ChevronRight v-if="idx > 0" class="w-3.5 h-3.5 text-slate-400" />
+              <button
+                type="button"
+                class="px-2 py-1 rounded-lg font-bold transition"
+                :class="
+                  idx === breadcrumbs.length - 1
+                    ? 'bg-blue-100 text-blue-800'
+                    : 'text-slate-600 hover:bg-white'
+                "
+                @click="jumpToCrumb(idx)"
+              >
+                {{ crumb.name }}
+              </button>
+            </template>
+          </div>
+
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-bold text-slate-600">
+              当前路径：<span class="font-mono text-slate-800">{{ currentCrumb.path }}</span>
+            </span>
+            <button
+              type="button"
+              class="p-1.5 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
+              title="刷新当前目录"
+              @click="loadSourceFiles()"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="loadingSourceFiles ? 'animate-spin' : ''" />
+            </button>
+            <button
+              type="button"
+              class="text-blue-600 hover:underline font-bold"
+              @click="selectQuickFirstTwo"
+            >
+              快速勾选前 2 项
+            </button>
+          </div>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-          <label
+
+        <!-- Loading / Error / Empty / File Grid -->
+        <div
+          v-if="loadingSourceFiles"
+          class="py-10 flex items-center justify-center gap-2 text-xs text-slate-500"
+          data-testid="cross-source-loading"
+        >
+          <Loader2 class="w-5 h-5 animate-spin text-blue-600" />
+          正在读取「{{ sourceAccount?.name }}」目录 {{ currentCrumb.path }} ...
+        </div>
+
+        <div
+          v-else-if="sourceBrowseError"
+          class="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-800 flex items-start gap-2"
+        >
+          <AlertCircle class="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+          <div>
+            <p class="font-bold">无法读取当前目录</p>
+            <p class="mt-0.5">{{ sourceBrowseError }}</p>
+          </div>
+        </div>
+
+        <div v-else-if="sourceFiles.length === 0" class="py-8 text-center text-xs text-slate-400">
+          当前目录（{{ currentCrumb.path }}）暂无文件或子文件夹
+        </div>
+
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          <div
             v-for="f in sourceFiles"
             :key="f.id"
-            class="flex items-center gap-2.5 rounded-xl bg-white border p-2.5 cursor-pointer transition text-xs"
-            :class="selectedFileIds.includes(f.id) ? 'border-blue-500 bg-blue-50/40' : 'border-[#EAE6DF]'"
+            class="flex items-center gap-2 rounded-xl bg-white border p-2.5 transition text-xs"
+            :class="selectedIdSet.has(f.id) ? 'border-blue-500 bg-blue-50/40' : 'border-[#EAE6DF] hover:border-slate-300'"
+            :data-testid="`cross-source-item-${f.id}`"
           >
-            <input type="checkbox" :checked="selectedFileIds.includes(f.id)" class="rounded text-blue-600" @change="toggleFile(f.id)" />
-            <Folder v-if="f.isDir" class="w-4 h-4 text-amber-600 shrink-0" />
-            <FileText v-else class="w-4 h-4 text-slate-500 shrink-0" />
-            <span class="truncate font-bold text-slate-800">{{ f.name }}</span>
-          </label>
+            <!-- Checkbox ONLY toggles selection -->
+            <input
+              type="checkbox"
+              :checked="selectedIdSet.has(f.id)"
+              :aria-label="`勾选 ${f.name}`"
+              class="rounded text-blue-600 shrink-0 cursor-pointer"
+              @change="toggleFile(f)"
+            />
+
+            <!-- Folder name/icon drills down; file name toggles selection -->
+            <button
+              v-if="f.isDir"
+              type="button"
+              class="flex items-center gap-2 min-w-0 flex-1 text-left group"
+              :title="`点击进入文件夹：${f.name}`"
+              @click="enterFolder(f)"
+            >
+              <Folder class="w-4 h-4 text-amber-500 shrink-0" />
+              <span class="truncate font-bold text-slate-800 group-hover:text-blue-700">{{ f.name }}</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="flex items-center gap-2 min-w-0 flex-1 text-left"
+              @click="toggleFile(f)"
+            >
+              <FileText class="w-4 h-4 text-slate-400 shrink-0" />
+              <div class="min-w-0 flex-1">
+                <div class="truncate font-bold text-slate-800">{{ f.name }}</div>
+                <div class="text-[10px] text-slate-400">{{ formatBytes(f.sizeBytes) }}</div>
+              </div>
+            </button>
+
+            <!-- Explicit Enter button for folders -->
+            <button
+              v-if="f.isDir"
+              type="button"
+              :data-testid="`cross-enter-folder-${f.id}`"
+              class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 font-bold text-[11px] inline-flex items-center gap-0.5 shrink-0 transition"
+              @click="enterFolder(f)"
+            >
+              进入
+              <ChevronRight class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Cross-Directory Selected Manifest -->
+        <div
+          class="pt-2.5 border-t border-[#EAE6DF] space-y-2"
+          data-testid="cross-selected-manifest"
+        >
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-extrabold text-slate-700">
+              跨目录已选清单（已选 <span class="text-blue-700">{{ selectedItems.length }}</span> 项）
+            </span>
+            <button
+              v-if="selectedItems.length > 0"
+              type="button"
+              data-testid="cross-clear-selected-btn"
+              class="text-rose-600 hover:underline font-bold"
+              @click="clearSelectedItems"
+            >
+              清空已选
+            </button>
+          </div>
+
+          <div v-if="selectedItems.length === 0" class="text-[11px] text-slate-400">
+            勾选左侧复选框加入待搬运清单，点击文件夹名称或「进入」可钻入任意子目录继续跨目录多选。
+          </div>
+
+          <div v-else class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+            <span
+              v-for="item in selectedItems"
+              :key="item.id"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-blue-200 text-xs text-slate-800 shadow-2xs"
+            >
+              <Folder v-if="item.isDir" class="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <FileText v-else class="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <span class="font-bold max-w-[140px] truncate">{{ item.name }}</span>
+              <span class="text-[10px] text-slate-400 font-mono max-w-[160px] truncate">{{ item.path }}</span>
+              <button
+                type="button"
+                class="p-0.5 rounded-full hover:bg-rose-100 text-slate-400 hover:text-rose-600"
+                :aria-label="`移除 ${item.name}`"
+                @click="removeSelectedItem(item.id)"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </span>
+          </div>
         </div>
       </div>
 
@@ -225,7 +551,7 @@ onMounted(async () => {
         >
           <Loader2 v-if="creating" class="w-4 h-4 animate-spin" />
           <ArrowLeftRight v-else class="w-4 h-4" />
-          {{ creating ? '正在并发分片搬运...' : '启动跨网盘搬运任务' }}
+          {{ creating ? '正在初始化跨盘搬运...' : `启动跨网盘搬运任务${selectedItems.length > 0 ? `（${selectedItems.length} 项）` : ''}` }}
         </button>
       </div>
     </section>
@@ -239,24 +565,21 @@ onMounted(async () => {
           <div class="space-y-1.5 min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span
-                class="px-2.5 py-0.5 rounded-full text-xs font-extrabold"
-                :class="
-                  job.status === 'success'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : job.status === 'paused'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-blue-100 text-blue-800'
-                "
+                class="px-2.5 py-0.5 rounded-full text-xs font-extrabold inline-flex items-center gap-1"
+                :class="statusBadgeClass(job.status)"
               >
-                {{ job.status === 'success' ? '已完成' : job.status === 'paused' ? '已暂停' : '传输中' }}
+                <Loader2 v-if="job.status === 'running'" class="w-3 h-3 animate-spin" />
+                {{ statusBadgeText(job.status) }}
               </span>
               <span class="font-extrabold text-sm text-slate-900">
                 {{ job.sourceAccountName }} → {{ job.targetAccountName }}
               </span>
               <span class="text-xs text-slate-400 font-mono">{{ job.targetDirPath }}</span>
             </div>
-            <p class="text-xs text-slate-600">{{ job.summary }}</p>
-            <div class="flex items-center gap-3 text-xs text-slate-500">
+            <p class="text-xs" :class="job.status === 'failed' ? 'text-rose-700 font-semibold' : 'text-slate-600'">
+              {{ job.summary }}
+            </p>
+            <div class="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
               <span>文件：{{ job.completedFiles }}/{{ job.totalFiles }}</span>
               <span>体积：{{ formatBytes(job.transferredBytes) }} / {{ formatBytes(job.totalBytes) }}</span>
               <span>并发：{{ job.concurrency }} 线程</span>
@@ -294,7 +617,7 @@ onMounted(async () => {
             <button
               type="button"
               class="p-2 rounded-xl border border-[#DFDBD2] text-slate-600 hover:bg-slate-50"
-              title="重试校验"
+              title="重试失败项"
               @click="handleJobAction(job, 'retry')"
             >
               <RotateCcw class="w-4 h-4" />
@@ -322,20 +645,58 @@ onMounted(async () => {
           <button type="button" class="p-1.5 rounded-full bg-white/15" @click="detailJob = null"><X class="w-5 h-5" /></button>
         </div>
         <div class="p-6 overflow-y-auto space-y-3">
-          <div v-for="item in detailJob.items" :key="item.fileId" class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-3.5 space-y-2">
+          <div
+            v-for="(item, idx) in detailJob.items"
+            :key="`${item.fileId}-${idx}`"
+            class="rounded-2xl border p-3.5 space-y-2"
+            :class="
+              item.status === 'failed'
+                ? 'border-rose-200 bg-rose-50/40'
+                : 'border-[#EAE6DF] bg-[#FAF9F6]'
+            "
+          >
             <div class="flex items-center justify-between gap-2">
               <div class="font-bold text-sm text-slate-900 flex items-center gap-1.5 min-w-0">
-                <CheckCircle2 class="w-4 h-4 text-emerald-500 shrink-0" />
-                <span class="truncate">{{ item.fileName }}</span>
+                <CheckCircle2 v-if="item.status === 'done'" class="w-4 h-4 text-emerald-500 shrink-0" />
+                <AlertCircle v-else-if="item.status === 'failed'" class="w-4 h-4 text-rose-500 shrink-0" />
+                <Loader2 v-else-if="item.status === 'transferring'" class="w-4 h-4 text-blue-500 animate-spin shrink-0" />
+                <Clock v-else class="w-4 h-4 text-slate-400 shrink-0" />
+                <span class="truncate">{{ item.relativePath || item.fileName }}</span>
               </div>
-              <span class="text-xs font-extrabold text-emerald-700 shrink-0">{{ item.chunksDone }}/{{ item.chunksTotal }} 分片 · {{ item.progress }}%</span>
+              <span
+                class="text-xs font-extrabold shrink-0"
+                :class="
+                  item.status === 'failed'
+                    ? 'text-rose-700'
+                    : item.status === 'done'
+                    ? 'text-emerald-700'
+                    : 'text-blue-700'
+                "
+              >
+                {{ item.chunksDone }}/{{ item.chunksTotal }} 分片 · {{ item.progress }}%
+              </span>
             </div>
             <div class="h-2 rounded-full bg-slate-200 overflow-hidden">
-              <div class="h-full bg-emerald-500 rounded-full" :style="{ width: `${item.progress}%` }" />
+              <div
+                class="h-full rounded-full transition-all"
+                :class="
+                  item.status === 'failed'
+                    ? 'bg-rose-500'
+                    : item.status === 'done'
+                    ? 'bg-emerald-500'
+                    : 'bg-blue-500'
+                "
+                :style="{ width: `${item.progress}%` }"
+              />
             </div>
-            <div class="flex justify-between text-[11px] text-slate-500">
-              <span>{{ formatBytes(item.sizeBytes) }}</span>
-              <span>{{ item.message }}</span>
+            <div class="flex justify-between gap-2 text-[11px]">
+              <span class="text-slate-500 shrink-0">{{ formatBytes(item.sizeBytes) }}</span>
+              <span
+                class="text-right"
+                :class="item.status === 'failed' ? 'text-rose-700 font-semibold' : 'text-slate-500'"
+              >
+                {{ item.message }}
+              </span>
             </div>
           </div>
         </div>

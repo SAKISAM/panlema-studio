@@ -22,8 +22,10 @@ import { SPEED_PROFILES } from '../utils/speedProfile.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
 import * as baiduAdapter from '../adapters/baidu.js';
+import * as ucAdapter from '../adapters/uc.js';
 import { checkRealShareLink } from '../adapters/linkCheck.js';
 import { FriendlyError } from '../adapters/types.js';
+import { startCrossTransferJob } from '../services/crossTransferEngine.js';
 import {
   getAccountRow,
   runFourInOnePipeline,
@@ -200,6 +202,12 @@ apiRouter.post(
       return;
     }
 
+    if (driveType === 'uc') {
+      const result = await ucAdapter.verifyAccount(cookie);
+      res.json(result);
+      return;
+    }
+
     // Other drives: format validation + friendly note
     const looksValid = cookie.includes('=') && cookie.length >= 20;
     res.json({
@@ -257,6 +265,17 @@ apiRouter.post(
       }
     } else if (driveType === 'baidu') {
       const check = await baiduAdapter.verifyAccount(cookie);
+      if (check.ok) {
+        nickname = check.nickname;
+        usedBytes = check.usedBytes;
+        totalBytes = check.totalBytes;
+        statusMessage = check.message;
+      } else {
+        status = 'expired';
+        statusMessage = check.message;
+      }
+    } else if (driveType === 'uc') {
+      const check = await ucAdapter.verifyAccount(cookie);
       if (check.ok) {
         nickname = check.nickname;
         usedBytes = check.usedBytes;
@@ -338,6 +357,15 @@ apiRouter.post(
         usedBytes = r.usedBytes;
         totalBytes = r.totalBytes;
       }
+    } else if (account.drive_type === 'uc') {
+      const r = await ucAdapter.verifyAccount(account.cookie);
+      ok = r.ok;
+      message = r.message;
+      if (r.ok) {
+        nickname = r.nickname;
+        usedBytes = r.usedBytes;
+        totalBytes = r.totalBytes;
+      }
     } else {
       ok = account.cookie.length >= 20;
       message = ok ? 'Cookie 凭证已保存' : 'Cookie 不完整，请重新粘贴';
@@ -383,9 +411,11 @@ apiRouter.get(
       files = await quarkAdapter.listFiles(account.cookie, account.id, parentId, dirPath);
     } else if (account.drive_type === 'baidu') {
       files = await baiduAdapter.listFiles(account.cookie, account.id, dirPath);
+    } else if (account.drive_type === 'uc') {
+      files = await ucAdapter.listFiles(account.cookie, account.id, parentId, dirPath);
     } else {
       throw new FriendlyError(
-        `${DRIVE_NAMES[account.drive_type]}当前仅支持链接提取与测活，实时目录浏览请使用夸克、百度或体验沙盒账号`,
+        `${DRIVE_NAMES[account.drive_type]}当前仅支持链接提取与测活，实时目录浏览请使用夸克、百度、UC 或体验沙盒账号`,
         400
       );
     }
@@ -659,8 +689,16 @@ apiRouter.post(
       shareUrl = created.shareUrl;
       finalPasscode = created.passcode;
       remoteShareId = created.shareId || '';
+    } else if (account.drive_type === 'baidu') {
+      if (fileIds.length === 0) {
+        throw new FriendlyError('请先勾选至少一个文件或文件夹再生成分享', 400);
+      }
+      const created = await baiduAdapter.createShare(account.cookie, fileIds, title, passcode, expireDays);
+      shareUrl = created.shareUrl;
+      finalPasscode = created.passcode;
+      remoteShareId = created.shareId || '';
     } else {
-      throw new FriendlyError('该网盘真实模式暂不支持直接生成分享，请在夸克真实号或体验沙盒中使用', 400);
+      throw new FriendlyError('该网盘真实模式暂不支持直接生成分享，请在夸克、百度真实号或体验沙盒中使用', 400);
     }
 
     const id = genId('shr');
@@ -721,62 +759,28 @@ apiRouter.post(
     const targetAccountId = String(req.body?.targetAccountId || '');
     const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源/跨盘搬运').trim();
     const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const sourceItems = Array.isArray(req.body?.sourceItems) ? req.body.sourceItems : undefined;
+    const concurrency = Number(req.body?.concurrency || 3);
 
-    const src = getAccountRow(sourceAccountId);
-    const dst = getAccountRow(targetAccountId);
-    if (!src || !dst) {
-      throw new FriendlyError('请选择有效的来源网盘和目标网盘', 400);
-    }
-    if (src.id === dst.id) {
-      throw new FriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
-    }
-    if (fileIds.length === 0) {
-      throw new FriendlyError('请先选好要搬运的文件或文件夹', 400);
-    }
+    const { job, message } = await startCrossTransferJob({
+      sourceAccountId,
+      targetAccountId,
+      targetDirPath,
+      fileIds,
+      sourceItems,
+      concurrency,
+      waitForCompletion: true,
+    });
 
-    if (src.mode === 'sandbox' && dst.mode === 'sandbox') {
-      const result = sandbox.sandboxCopyCrossDrive({
-        sourceAccountId: src.id,
-        fileIds,
-        targetAccountId: dst.id,
-        targetDirPath,
-      });
-
-      const summary = `跨网盘搬运完成！已将 ${result.copiedFiles.length} 个文件从「${src.name}」搬运到「${dst.name}」的 ${result.targetFolderPath}`;
-      saveTaskRecord({
-        type: 'cross_transfer',
-        title: `跨网盘搬运：${src.name} → ${dst.name}`,
-        status: 'success',
-        summary,
-        steps: [
-          {
-            title: '读取来源网盘文件',
-            status: 'done',
-            detail: `选中 ${fileIds.length} 项准备搬运`,
-            timestamp: new Date().toISOString(),
-          },
-          {
-            title: '写入目标网盘目录',
-            status: 'done',
-            detail: summary,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-        stats: { copiedCount: result.copiedFiles.length, targetDirPath: result.targetFolderPath },
-      });
-
-      res.json({
-        copiedCount: result.copiedFiles.length,
-        targetFolderPath: result.targetFolderPath,
-        message: summary,
-      });
-      return;
-    }
-
-    throw new FriendlyError(
-      '真实网盘跨盘搬运需要本地大文件中转，当前演示版本可在体验沙盒账号间直接一键秒搬！',
-      400
-    );
+    const failedCount = job.items.filter((i) => i.status === 'failed').length;
+    res.json({
+      copiedCount: job.completedFiles,
+      failedCount,
+      status: job.status,
+      targetFolderPath: job.targetDirPath,
+      job,
+      message,
+    });
   })
 );
 

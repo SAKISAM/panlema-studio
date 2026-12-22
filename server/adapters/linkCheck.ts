@@ -2,6 +2,7 @@ import type { DriveType } from '../../shared/types.js';
 import { detectDriveFromUrl, DRIVE_NAMES } from '../utils/linkParser.js';
 import * as quarkAdapter from './quark.js';
 import * as baiduAdapter from './baidu.js';
+import * as ucAdapter from './uc.js';
 import type { LinkCheckResult } from './types.js';
 
 const DEFAULT_UA =
@@ -179,7 +180,7 @@ export async function checkRealShareLink(
     case 'alipan':
       return checkAlipan(shareUrl);
     case 'uc':
-      return checkUc(shareUrl, passcode);
+      return ucAdapter.checkShareLink(shareUrl, passcode);
     case 'xunlei':
     case 'cloud189':
     case 'cmcc':

@@ -1,10 +1,14 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { initDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
+
+// Prevent Node 20/24 Happy Eyeballs 250ms premature ETIMEDOUT on IPv4-only networks connecting to dual-stack CDNs
+net.setDefaultAutoSelectFamilyAttemptTimeout?.(3000);
 
 initDatabase();
 

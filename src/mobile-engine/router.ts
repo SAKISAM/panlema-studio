@@ -316,7 +316,7 @@ export async function handleMobileApiRequest(
       });
     }
 
-    const mkdirMatch = path.match(/^\/api\/accounts\/([^/]+)\/mkdir$/);
+    const mkdirMatch = path.match(/^\/api\/accounts\/([^/]+)\/(?:mkdir|directories)$/);
     if (method === 'POST' && mkdirMatch) {
       const acc = findAccount(mkdirMatch[1]);
       const name = String(body?.name || '').trim();
@@ -356,6 +356,26 @@ export async function handleMobileApiRequest(
               updatedAt: now,
             },
             message: `已在夸克云端创建文件夹「${name}」`,
+          },
+          201
+        );
+      }
+      if (acc.driveType === 'baidu') {
+        const created = await baiduClient.createBaiduDirectory(acc.cookie, parentPath, name);
+        return ok(
+          {
+            folder: {
+              id: created.id,
+              accountId: acc.id,
+              parentId: parentPath || '/',
+              name: created.name,
+              path: created.path,
+              isDir: true,
+              sizeBytes: 0,
+              mimeType: 'inode/directory',
+              updatedAt: now,
+            },
+            message: `已在百度网盘云端创建文件夹「${created.name}」`,
           },
           201
         );
@@ -641,8 +661,19 @@ export async function handleMobileApiRequest(
     if (method === 'POST' && path === '/api/text-convert') {
       assertMobileVip('文本原位转链');
       const rawText = String(body?.rawText || '');
+      const keepPasscodeFormat = body?.keepPasscodeFormat !== false;
+      const parsed = parseLinksFromText(rawText);
+      if (parsed.length === 0) {
+        throw new MobileFriendlyError('文案中没有检测到任何网盘分享链接，先粘贴一段带链接的推广文案试试', 400);
+      }
+
       const pipe = await runMobilePipeline({
-        rawText,
+        links: parsed.map((p) => ({
+          url: p.url,
+          passcode: p.passcode,
+          driveType: p.driveType,
+          label: p.label,
+        })),
         targetAccountId: String(body?.targetAccountId || ''),
         targetDirPath: String(body?.targetDirPath || '/来自：分享'),
         options: {
@@ -653,21 +684,77 @@ export async function handleMobileApiRequest(
           sharePasscode: body?.sharePasscode,
         },
       });
+
       let convertedText = rawText;
-      const replacements = pipe.items.map((it) => {
-        if (it.status === 'success' && it.newShareUrl) {
-          convertedText = convertedText.split(it.sourceUrl).join(it.newShareUrl);
+      const replacements = parsed.map((src, i) => {
+        const it = pipe.items[i];
+        const isOk = Boolean(it && it.status === 'success' && it.newShareUrl);
+        let effectiveNewUrl: string | null = isOk && it?.newShareUrl ? it.newShareUrl : null;
+        if (isOk && effectiveNewUrl && keepPasscodeFormat && it.newPasscode) {
+          if (/[?&](?:pwd|password|code)=[A-Za-z0-9]{4,8}/i.test(src.url)) {
+            try {
+              const u = new URL(effectiveNewUrl);
+              u.searchParams.set('pwd', it.newPasscode);
+              effectiveNewUrl = u.toString();
+            } catch {
+              effectiveNewUrl = effectiveNewUrl.includes('?')
+                ? `${effectiveNewUrl}&pwd=${it.newPasscode}`
+                : `${effectiveNewUrl}?pwd=${it.newPasscode}`;
+            }
+          }
+        }
+        if (isOk && effectiveNewUrl) {
+          convertedText = convertedText.split(src.url).join(effectiveNewUrl);
+          if (keepPasscodeFormat && src.passcode && it.newPasscode && src.passcode !== it.newPasscode) {
+            const escapedNewUrl = effectiveNewUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const pwdRe = new RegExp(
+              `(${escapedNewUrl}[^\\n]{0,24}?(?:提取码|访问码|密码|口令|pwd|code)[：:\\s=]*)${src.passcode}`,
+              'gi'
+            );
+            convertedText = convertedText.replace(pwdRe, `$1${it.newPasscode}`);
+          }
         }
         return {
-          title: it.title,
-          oldUrl: it.sourceUrl,
-          newUrl: it.newShareUrl,
-          oldPasscode: '',
-          newPasscode: it.newPasscode,
-          status: it.status,
+          title: it?.title || src.label,
+          driveType: src.driveType,
+          driveName: DRIVE_NAMES[src.driveType] || src.driveName || '网盘',
+          oldUrl: src.url,
+          newUrl: effectiveNewUrl,
+          oldPasscode: src.passcode,
+          newPasscode: it?.newPasscode || '',
+          status: (isOk ? 'succeeded' : 'failed') as 'succeeded' | 'failed' | 'skipped',
+          message: isOk ? it?.message || '已成功转存并原位替换' : it?.message || '转存建链失败',
         };
       });
-      return ok({ taskId: pipe.taskId, originalText: rawText, convertedText, replacements, totals: pipe.totals, summary: pipe.summary });
+
+      const succeededCount = replacements.filter((r) => r.status === 'succeeded').length;
+      const failedCount = replacements.filter((r) => r.status === 'failed').length;
+      const topStatus: 'success' | 'partial' | 'failed' =
+        succeededCount === 0 ? 'failed' : failedCount > 0 ? 'partial' : 'success';
+      const firstFail = replacements.find((r) => r.status === 'failed')?.message || '';
+      const summary =
+        topStatus === 'success'
+          ? `原位转链完成！已保持原文排版，成功替换 ${succeededCount}/${parsed.length} 条网盘链接与提取码。`
+          : topStatus === 'partial'
+          ? `部分转链完成：成功替换 ${succeededCount}/${parsed.length} 条链接，另有 ${failedCount} 条失败（失败链接已保留原样）。`
+          : `原位转链失败：0/${parsed.length} 条链接替换成功，原文未做变更。${firstFail ? `原因：${firstFail}` : ''}`;
+
+      writeMobileLog(
+        topStatus === 'success' ? 'success' : topStatus === 'partial' ? 'warn' : 'error',
+        'text_convert',
+        summary
+      );
+      persistMobileStore();
+
+      return ok({
+        taskId: pipe.taskId,
+        status: topStatus,
+        originalText: rawText,
+        convertedText,
+        replacements,
+        totals: pipe.totals,
+        summary,
+      });
     }
 
     if (method === 'POST' && path === '/api/transfer/batch') {
@@ -699,6 +786,33 @@ export async function handleMobileApiRequest(
       return ok({ ok: true });
     }
 
+    if (method === 'POST' && path === '/api/cross-transfer') {
+      const src = findAccount(String(body?.sourceAccountId || ''));
+      const dst = findAccount(String(body?.targetAccountId || ''));
+      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
+      const targetDirPath = String(body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
+      if (src.id === dst.id) throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
+      if (fileIds.length === 0) throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
+      if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
+        throw new MobileFriendlyError(
+          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘中转（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端跨网盘搬运中心执行真实跨盘搬运，或在体验沙盒账号间测试`,
+          400
+        );
+      }
+      const res = sandbox.sandboxCopyCrossDrive({
+        sourceAccountId: src.id,
+        fileIds,
+        targetAccountId: dst.id,
+        targetDirPath,
+      });
+      const summary = `已将 ${res.copiedFiles.length} 个文件${res.copiedDirs.length > 0 ? `（含 ${res.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${res.targetFolderPath}`;
+      return ok({
+        copiedCount: res.copiedFiles.length,
+        targetFolderPath: res.targetFolderPath,
+        message: summary,
+      });
+    }
+
     if (method === 'GET' && path === '/api/cross-transfer-jobs') {
       return ok({ jobs: store.crossTransferJobs });
     }
@@ -706,6 +820,53 @@ export async function handleMobileApiRequest(
       assertMobileVip('跨网盘搬运');
       const src = findAccount(String(body?.sourceAccountId || ''));
       const dst = findAccount(String(body?.targetAccountId || ''));
+      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
+      const targetDirPath = String(body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
+      const concurrency = Math.min(8, Math.max(1, Number(body?.concurrency || 2)));
+
+      if (src.id === dst.id) {
+        throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
+      }
+      if (fileIds.length === 0) {
+        throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
+      }
+      if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
+        throw new MobileFriendlyError(
+          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘流式搬运（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端（macOS/Windows）执行真实跨盘搬运，或在体验沙盒账号间测试`,
+          400
+        );
+      }
+
+      const copied = sandbox.sandboxCopyCrossDrive({
+        sourceAccountId: src.id,
+        fileIds,
+        targetAccountId: dst.id,
+        targetDirPath,
+      });
+      if (copied.copiedFiles.length === 0 && copied.copiedDirs.length === 0) {
+        throw new MobileFriendlyError('未在来源沙盒账号中找到选中的文件或目录，请刷新后重新选择', 400);
+      }
+
+      const items = copied.copiedFiles.map((f) => ({
+        fileId: f.id,
+        sourceFileId: f.id,
+        sourcePath: f.path,
+        relativePath: f.path.startsWith(copied.targetFolderPath)
+          ? f.path.slice(copied.targetFolderPath.length).replace(/^\/+/, '') || f.name
+          : f.name,
+        targetPath: f.path,
+        fileName: f.name,
+        sizeBytes: f.sizeBytes,
+        mimeType: f.mimeType,
+        chunksTotal: 1,
+        chunksDone: 1,
+        progress: 100,
+        status: 'done' as const,
+        message: '沙盒递归搬运完成',
+      }));
+      const totalBytes = items.reduce((s, it) => s + it.sizeBytes, 0);
+      const summary = `已将 ${items.length} 个文件${copied.copiedDirs.length > 0 ? `（含 ${copied.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${copied.targetFolderPath}`;
+
       const job = {
         id: genId('ctj'),
         sourceAccountId: src.id,
@@ -714,21 +875,49 @@ export async function handleMobileApiRequest(
         targetAccountId: dst.id,
         targetAccountName: dst.name,
         targetDrive: dst.driveType,
-        targetDirPath: String(body?.targetDirPath || '/跨盘搬运'),
+        targetDirPath: copied.targetFolderPath,
         status: 'success' as const,
-        totalFiles: Array.isArray(body?.fileIds) ? body.fileIds.length : 1,
-        completedFiles: Array.isArray(body?.fileIds) ? body.fileIds.length : 1,
-        totalBytes: 1024 * 1024,
-        transferredBytes: 1024 * 1024,
-        concurrency: Number(body?.concurrency || 2),
-        items: [],
-        summary: `已从「${src.name}」搬运至「${dst.name}」`,
+        totalFiles: items.length,
+        completedFiles: items.length,
+        totalBytes,
+        transferredBytes: totalBytes,
+        concurrency,
+        items,
+        summary,
         createdAt: now,
         updatedAt: now,
       };
       store.crossTransferJobs.unshift(job);
       persistMobileStore();
-      return ok({ job, message: job.summary }, 201);
+      return ok({ job, message: summary }, 201);
+    }
+
+    const crossJobMatch = path.match(/^\/api\/cross-transfer-jobs\/([^/]+)$/);
+    if (method === 'PATCH' && crossJobMatch) {
+      assertMobileVip('跨网盘搬运');
+      const job = store.crossTransferJobs.find((j) => j.id === crossJobMatch[1]);
+      if (!job) throw new MobileFriendlyError('找不到该跨盘搬运任务', 404);
+      const action = String(body?.action || '');
+      if (action === 'pause') {
+        job.status = 'paused';
+        job.summary = '任务已手动暂停';
+      } else if (action === 'resume' || action === 'retry') {
+        const src = store.accounts.find((a) => a.id === job.sourceAccountId);
+        const dst = store.accounts.find((a) => a.id === job.targetAccountId);
+        if (src?.mode !== 'sandbox' || dst?.mode !== 'sandbox') {
+          throw new MobileFriendlyError('移动端不支持恢复/重试真实网盘跨盘流式搬运，请使用桌面端', 400);
+        }
+        job.status = 'success';
+        job.summary = `沙盒任务已${action === 'retry' ? '重试校验' : '恢复完成'}`;
+      }
+      job.updatedAt = now;
+      persistMobileStore();
+      return ok({ job, message: job.summary });
+    }
+    if (method === 'DELETE' && crossJobMatch) {
+      store.crossTransferJobs = store.crossTransferJobs.filter((j) => j.id !== crossJobMatch[1]);
+      persistMobileStore();
+      return ok({ ok: true });
     }
 
     // ── Shares, Link Check, Repair, Export, Monitors ─────────────────────────
@@ -741,6 +930,8 @@ export async function handleMobileApiRequest(
       const created =
         acc.mode === 'sandbox'
           ? { ...sandbox.sandboxCreateShare(acc.driveType, title, passcode), shareId: '' }
+          : acc.driveType === 'baidu'
+          ? await baiduClient.createBaiduShare(acc.cookie, fileIds, title, passcode, Number(body?.expireDays || 0))
           : await quarkClient.createQuarkShare(acc.cookie, fileIds, title, passcode, Number(body?.expireDays || 0));
       const share: ShareRecord = {
         id: genId('shr'),

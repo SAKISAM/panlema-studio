@@ -232,14 +232,40 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
             ? transferRes.savedTopFids
             : savedFiles.map((f) => f.id);
         resourceTitle = transferRes.title || link.label;
+      } else if (account.drive_type === 'baidu' && link.driveType === 'baidu') {
+        const ensuredTarget = await baiduAdapter.ensureFolderPath(
+          account.cookie,
+          account.id,
+          targetDirPath
+        );
+        const transferRes = await baiduAdapter.transferShare(
+          account.cookie,
+          account.id,
+          link.url,
+          link.passcode,
+          ensuredTarget.path
+        );
+        savedFolderId = transferRes.savedFolderId;
+        savedFolderPath = transferRes.savedFolderPath;
+        savedFiles = transferRes.savedFiles;
+        savedTopFids =
+          transferRes.savedTopFids && transferRes.savedTopFids.length > 0
+            ? transferRes.savedTopFids
+            : savedFiles.map((f) => f.id);
+        resourceTitle = transferRes.title || link.label;
+      } else if (account.drive_type !== link.driveType) {
+        throw new FriendlyError(
+          `跨平台不匹配：当前选中了「${DRIVE_NAMES[account.drive_type]}」真实账号（${account.name}），无法直接转存「${DRIVE_NAMES[link.driveType]}」链接；请切换为「${DRIVE_NAMES[link.driveType]}」真实账号，或前往「跨网盘搬运中心」`,
+          400
+        );
       } else {
         throw new FriendlyError(
-          `当前真实账号为「${DRIVE_NAMES[account.drive_type]}」，暂不支持直接云端秒传「${DRIVE_NAMES[link.driveType]}」链接；你可以切到体验沙盒账号体验全流程，或绑定同网盘真实账号`,
+          `暂不支持「${DRIVE_NAMES[account.drive_type]}」真实账号云端自动转存，目前真实转存建链已打通夸克网盘与百度网盘`,
           400
         );
       }
 
-      // Build full scope of newly transferred items (including nested files inside newly saved folders on real Quark)
+      // Build full scope of newly transferred items (including nested files inside newly saved folders)
       let allTransferredItems: DriveFileItem[] = [...savedFiles];
       if (!isSandbox && account.drive_type === 'quark') {
         for (const topItem of savedFiles) {
@@ -249,6 +275,22 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
                 account.cookie,
                 account.id,
                 topItem.id,
+                topItem.path,
+                { maxDepth: 3, maxItems: 200 }
+              );
+              allTransferredItems.push(...nested);
+            } catch {
+              // Non-fatal if subfolder scan fails
+            }
+          }
+        }
+      } else if (!isSandbox && account.drive_type === 'baidu') {
+        for (const topItem of savedFiles) {
+          if (topItem.isDir) {
+            try {
+              const nested = await baiduAdapter.listFilesRecursive(
+                account.cookie,
+                account.id,
                 topItem.path,
                 { maxDepth: 3, maxItems: 200 }
               );
@@ -284,6 +326,11 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
             await quarkAdapter.deleteFiles(
               account.cookie,
               adFiles.map((f) => f.id)
+            );
+          } else if (account.drive_type === 'baidu') {
+            await baiduAdapter.deleteFiles(
+              account.cookie,
+              adFiles.map((f) => f.path)
             );
           }
           adsRemovedCount = adFiles.length;
@@ -378,6 +425,44 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
               )
             );
           }
+        } else if (account.drive_type === 'baidu') {
+          try {
+            const singleDir = savedFiles.length === 1 && savedFiles[0].isDir ? savedFiles[0] : null;
+            const promoParentPath = singleDir ? singleDir.path : savedFolderPath;
+            const names: string[] = [];
+            for (const promo of promoItems) {
+              const uploadedPromo = await baiduAdapter.uploadFile(
+                account.cookie,
+                promoParentPath,
+                promo.fileName,
+                promo.buffer,
+                { mimeType: promo.mimeType, accountId: account.id }
+              );
+              if (!singleDir) {
+                savedFiles.push(uploadedPromo);
+                savedTopFids.push(uploadedPromo.id);
+              }
+              allTransferredItems.push(uploadedPromo);
+              names.push(uploadedPromo.name);
+              insertedPromoFileNames.add(uploadedPromo.name);
+            }
+            promoInsertedName = names.join(' + ');
+            itemSteps.push(
+              makeStep(
+                '塞进我的推广文件',
+                'done',
+                `已真实上传推广素材「${promoInsertedName}」到百度云端 ${promoParentPath}`
+              )
+            );
+          } catch (uploadErr: any) {
+            itemSteps.push(
+              makeStep(
+                '塞进我的推广文件',
+                'skipped',
+                `百度云端上传推广文件未完成（${uploadErr instanceof FriendlyError ? uploadErr.message : '接口受限'}），未计入植入数`
+              )
+            );
+          }
         } else {
           itemSteps.push(
             makeStep(
@@ -407,6 +492,11 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
             sandbox.renameSandboxFile(account.id, item.fileId, item.newName);
           } else if (account.drive_type === 'quark') {
             await quarkAdapter.renameFile(account.cookie, item.fileId, item.newName);
+          } else if (account.drive_type === 'baidu') {
+            const targetFileForBaidu = allTransferredItems.find((f) => f.id === item.fileId);
+            if (targetFileForBaidu?.path) {
+              await baiduAdapter.renameFile(account.cookie, targetFileForBaidu.path, item.newName);
+            }
           }
           renamedCount++;
           renamedSamples.push({ before: item.originalName, after: item.newName });
@@ -445,6 +535,14 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
               account.drive_type,
               resourceTitle,
               req.options.sharePasscode || ''
+            )
+          : account.drive_type === 'baidu'
+          ? await baiduAdapter.createShare(
+              account.cookie,
+              shareFids,
+              resourceTitle,
+              req.options.sharePasscode || '',
+              settings.defaultShareExpireDays || 0
             )
           : await quarkAdapter.createShare(
               account.cookie,

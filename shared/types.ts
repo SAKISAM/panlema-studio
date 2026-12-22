@@ -158,10 +158,24 @@ export interface TransferRecord {
   createdAt: string;
 }
 
+export interface CrossTransferSourceItem {
+  id: string;
+  name: string;
+  path: string;
+  isDir: boolean;
+  sizeBytes?: number;
+  mimeType?: string;
+}
+
 export interface CrossTransferFileProgress {
   fileId: string;
+  sourceFileId?: string;
+  sourcePath?: string;
+  relativePath?: string;
+  targetPath?: string;
   fileName: string;
   sizeBytes: number;
+  mimeType?: string;
   chunksTotal: number;
   chunksDone: number;
   progress: number;
@@ -178,7 +192,7 @@ export interface CrossTransferJob {
   targetAccountName?: string;
   targetDrive?: DriveType;
   targetDirPath: string;
-  status: 'running' | 'paused' | 'success' | 'failed';
+  status: 'running' | 'paused' | 'success' | 'partial' | 'failed';
   totalFiles: number;
   completedFiles: number;
   totalBytes: number;
@@ -188,6 +202,28 @@ export interface CrossTransferJob {
   summary: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TextConvertReplacement {
+  title: string;
+  driveType: DriveType;
+  driveName: string;
+  oldUrl: string;
+  newUrl: string | null;
+  oldPasscode: string;
+  newPasscode: string;
+  status: 'succeeded' | 'failed' | 'skipped';
+  message: string;
+}
+
+export interface TextConvertResponse {
+  taskId: string;
+  status: 'success' | 'partial' | 'failed';
+  originalText: string;
+  convertedText: string;
+  replacements: TextConvertReplacement[];
+  totals: PipelineRunResult['totals'];
+  summary: string;
 }
 
 export interface ShareRecord {

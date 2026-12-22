@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { DriveFileItem } from '../../shared/types.js';
 import {
   FriendlyError,
   type CreateShareResult,
+  type DownloadUrlResult,
   type LinkCheckResult,
   type TransferResult,
+  type UploadProgressInfo,
   type VerifyAccountResult,
 } from './types.js';
 
@@ -32,6 +35,14 @@ async function fetchJson(
   options: RequestInit & { timeoutMs?: number } = {}
 ): Promise<{ ok: boolean; status: number; data: any }> {
   const controller = new AbortController();
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new FriendlyError('夸克网盘操作已取消或暂停', 499);
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 12000);
   try {
     const res = await fetch(url, {
@@ -47,12 +58,18 @@ async function fetchJson(
     }
     return { ok: res.ok, status: res.status, data };
   } catch (err: any) {
+    if (externalSignal?.aborted) {
+      throw new FriendlyError('夸克网盘操作已取消或暂停', 499);
+    }
     if (err?.name === 'AbortError') {
       throw new FriendlyError('连接夸克网盘超时，请检查网络后再试一次', 504);
     }
     throw new FriendlyError('暂时连不上夸克网盘服务器，请稍后再试', 502);
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -731,6 +748,294 @@ export async function uploadBuffer(
     path: `${normalizedBase}/${finalName}`,
     isDir: false,
     sizeBytes: Number(fin.size || buf.length),
+    mimeType: String(fin.format_type || mimeType),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function getDownloadUrl(
+  cookie: string,
+  fid: string,
+  signal?: AbortSignal
+): Promise<DownloadUrlResult> {
+  const res = await fetchJson(`${QUARK_BASE}/file/download?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ fids: [fid] }),
+    signal,
+  });
+
+  if (res.status === 401 || res.data?.code !== 0) {
+    throw new FriendlyError(
+      mapQuarkError(res.data?.code, '获取夸克文件下载直链失败，请检查账号 Cookie 或文件权限', res.data?.message),
+      400
+    );
+  }
+
+  const list = Array.isArray(res.data?.data) ? res.data.data : [];
+  const first = list[0];
+  if (!first?.download_url) {
+    throw new FriendlyError('夸克网盘未返回可用的文件下载直链（可能是目录或受限文件）', 400);
+  }
+
+  return {
+    downloadUrl: String(first.download_url),
+    headers: {
+      Cookie: cookie.trim(),
+      Referer: 'https://pan.quark.cn/',
+      'User-Agent': DEFAULT_UA,
+    },
+    fileName: first.file_name ? String(first.file_name) : undefined,
+    sizeBytes: first.size !== undefined ? Number(first.size) : undefined,
+    md5: first.md5 ? String(first.md5) : undefined,
+  };
+}
+
+async function computeFileHashes(filePath: string): Promise<{ md5: string; sha1: string; size: number }> {
+  const md5 = crypto.createHash('md5');
+  const sha1 = crypto.createHash('sha1');
+  let size = 0;
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      md5.update(buf);
+      sha1.update(buf);
+      size += buf.length;
+    });
+    stream.on('error', reject);
+    stream.on('end', () => resolve());
+  });
+  return { md5: md5.digest('hex'), sha1: sha1.digest('hex'), size };
+}
+
+async function readChunkRange(filePath: string, start: number, length: number): Promise<Buffer> {
+  const handle = await fs.promises.open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, start);
+    return bytesRead === length ? buffer : buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function uploadFile(
+  cookie: string,
+  parentFid: string,
+  fileName: string,
+  source: Buffer | { filePath: string; sizeBytes?: number; md5?: string; sha1?: string },
+  opts: {
+    mimeType?: string;
+    accountId?: string;
+    parentPath?: string;
+    onProgress?: (info: UploadProgressInfo) => void;
+    signal?: AbortSignal;
+  } = {}
+): Promise<DriveFileItem> {
+  const mimeType = opts.mimeType || 'application/octet-stream';
+  const accountId = opts.accountId || '';
+  const parentPath = opts.parentPath || '/';
+  const targetFid = parentFid === 'root' || !parentFid ? '0' : parentFid;
+  const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+
+  let totalSize = 0;
+  let md5 = '';
+  let sha1 = '';
+  let rawBuffer: Buffer | null = null;
+  let filePath = '';
+
+  if (Buffer.isBuffer(source)) {
+    rawBuffer = source;
+    totalSize = source.length;
+    if (totalSize === 0) {
+      throw new FriendlyError('上传文件内容不能为空', 400);
+    }
+    md5 = crypto.createHash('md5').update(source).digest('hex');
+    sha1 = crypto.createHash('sha1').update(source).digest('hex');
+  } else {
+    filePath = source.filePath;
+    if (source.md5 && source.sha1 && source.sizeBytes !== undefined) {
+      md5 = source.md5;
+      sha1 = source.sha1;
+      totalSize = source.sizeBytes;
+    } else {
+      const hashes = await computeFileHashes(filePath);
+      md5 = source.md5 || hashes.md5;
+      sha1 = source.sha1 || hashes.sha1;
+      totalSize = source.sizeBytes ?? hashes.size;
+    }
+    if (totalSize === 0) {
+      throw new FriendlyError('上传文件内容不能为空', 400);
+    }
+  }
+
+  const now = Date.now();
+  const preRes = await fetchJson(`${QUARK_BASE}/file/upload/pre?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      ccp_hash_update: true,
+      parallel_upload: true,
+      pdir_fid: targetFid,
+      dir_name: '',
+      size: totalSize,
+      file_name: fileName,
+      format_type: mimeType,
+      l_updated_at: now,
+      l_created_at: now,
+    }),
+    signal: opts.signal,
+  });
+
+  if (preRes.data?.code !== 0 || !preRes.data?.data?.task_id) {
+    throw new FriendlyError(
+      mapQuarkError(preRes.data?.code, `上传「${fileName}」初始化失败`, preRes.data?.message),
+      400
+    );
+  }
+
+  const preData = preRes.data.data;
+  const taskId = String(preData.task_id);
+  const partSize = Math.max(
+    1024 * 1024,
+    Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
+  );
+  const chunksTotal = Math.max(1, Math.ceil(totalSize / partSize));
+
+  const hashRes = await fetchJson(`${QUARK_BASE}/file/update/hash?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ md5, sha1, task_id: taskId }),
+    signal: opts.signal,
+  });
+
+  if (hashRes.data?.code !== 0) {
+    throw new FriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
+  }
+
+  if (!hashRes.data?.data?.finish) {
+    const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
+    const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
+    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
+
+    let offset = 0;
+    let partNumber = 1;
+    while (offset < totalSize) {
+      if (opts.signal?.aborted) {
+        throw new FriendlyError('夸克上传已取消或暂停', 499);
+      }
+      const chunkLen = Math.min(partSize, totalSize - offset);
+      const chunk = rawBuffer
+        ? rawBuffer.subarray(offset, offset + chunkLen)
+        : await readChunkRange(filePath, offset, chunkLen);
+
+      const gmtDate = new Date().toUTCString();
+      const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+
+      const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+        method: 'POST',
+        headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
+        signal: opts.signal,
+      });
+      if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
+        throw new FriendlyError(`获取夸克分片 #${partNumber} 上传授权签名失败`, 400);
+      }
+
+      const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+      const putRes = await fetch(putUrl, {
+        method: 'PUT',
+        headers: {
+          Authorization: String(authRes.data.data.auth_key),
+          'Content-Type': mimeType,
+          'x-oss-date': gmtDate,
+          'x-oss-user-agent': OSS_UA,
+        },
+        body: new Uint8Array(chunk),
+        signal: opts.signal,
+      });
+      const etag = putRes.headers.get('etag');
+      if (!putRes.ok || !etag) {
+        throw new FriendlyError(`上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`, 502);
+      }
+      uploadedParts.push({ partNumber, etag });
+      offset += chunk.length;
+      opts.onProgress?.({
+        uploadedBytes: offset,
+        totalBytes: totalSize,
+        chunksDone: partNumber,
+        chunksTotal,
+      });
+      partNumber++;
+    }
+
+    const partsXml = uploadedParts
+      .map((p) => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${p.etag}</ETag></Part>`)
+      .join('');
+    const xmlBody = `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>${partsXml}</CompleteMultipartUpload>`;
+    const md5Xml = crypto.createHash('md5').update(xmlBody).digest('base64');
+    const callbackB64 = Buffer.from(JSON.stringify(callback || {})).toString('base64');
+    const gmtDate2 = new Date().toUTCString();
+    const commitMeta = `POST\n${md5Xml}\napplication/xml\n${gmtDate2}\nx-oss-callback:${callbackB64}\nx-oss-date:${gmtDate2}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?uploadId=${upload_id}`;
+
+    const commitAuthRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+      method: 'POST',
+      headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ auth_info, auth_meta: commitMeta, task_id: taskId }),
+      signal: opts.signal,
+    });
+    if (commitAuthRes.data?.code !== 0 || !commitAuthRes.data?.data?.auth_key) {
+      throw new FriendlyError('获取夸克上传合并签名失败', 400);
+    }
+
+    const commitUrl = `https://${bucket}.${ossHost}/${obj_key}?uploadId=${upload_id}`;
+    const commitRes = await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: String(commitAuthRes.data.data.auth_key),
+        'Content-MD5': md5Xml,
+        'Content-Type': 'application/xml',
+        'x-oss-callback': callbackB64,
+        'x-oss-date': gmtDate2,
+        'x-oss-user-agent': OSS_UA,
+      },
+      body: xmlBody,
+      signal: opts.signal,
+    });
+    if (!commitRes.ok) {
+      throw new FriendlyError(`夸克分片合并失败 (HTTP ${commitRes.status})`, 502);
+    }
+  } else {
+    opts.onProgress?.({
+      uploadedBytes: totalSize,
+      totalBytes: totalSize,
+      chunksDone: chunksTotal,
+      chunksTotal,
+    });
+  }
+
+  const finishRes = await fetchJson(`${QUARK_BASE}/file/upload/finish?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ obj_key: preData.obj_key, task_id: taskId }),
+    signal: opts.signal,
+  });
+
+  if (finishRes.data?.code !== 0 || !finishRes.data?.data?.fid) {
+    throw new FriendlyError(mapQuarkError(finishRes.data?.code, `完成上传「${fileName}」失败`), 400);
+  }
+
+  const fin = finishRes.data.data;
+  const finalName = String(fin.file_name || fileName);
+  return {
+    id: String(fin.fid),
+    accountId,
+    parentId: targetFid,
+    name: finalName,
+    path: `${normalizedBase}/${finalName}`,
+    isDir: false,
+    sizeBytes: Number(fin.size || totalSize),
     mimeType: String(fin.format_type || mimeType),
     updatedAt: new Date().toISOString(),
   };

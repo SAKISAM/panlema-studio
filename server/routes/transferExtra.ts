@@ -1,15 +1,20 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import type {
-  CrossTransferFileProgress,
-  CrossTransferJob,
   DriveType,
+  TextConvertReplacement,
   TransferRecord,
 } from '../../shared/types.js';
-import { db, genId, getSettings, writeSystemLog } from '../db.js';
-import { parseLinksFromText } from '../utils/linkParser.js';
-import * as sandbox from '../adapters/sandbox.js';
+import { db, getSettings, writeSystemLog } from '../db.js';
+import { DRIVE_NAMES, parseLinksFromText } from '../utils/linkParser.js';
 import { FriendlyError } from '../adapters/types.js';
-import { getAccountRow, runFourInOnePipeline, saveTaskRecord } from '../services/pipeline.js';
+import { runFourInOnePipeline } from '../services/pipeline.js';
+import {
+  controlCrossTransferJob,
+  deleteCrossTransferJob,
+  getCrossTransferJobById,
+  listCrossTransferJobs,
+  startCrossTransferJob,
+} from '../services/crossTransferEngine.js';
 import { isVipActivated, requireVip, sendVipRequired } from '../services/license.js';
 
 export const transferExtraRouter = Router();
@@ -140,6 +145,24 @@ transferExtraRouter.post(
   })
 );
 
+function formatReplacementUrl(
+  oldUrl: string,
+  newUrl: string,
+  newPasscode: string,
+  keepPasscodeFormat: boolean
+): string {
+  if (!keepPasscodeFormat || !newPasscode) return newUrl;
+  const hadEmbeddedPwd = /[?&](?:pwd|password|code)=[A-Za-z0-9]{4,8}/i.test(oldUrl);
+  if (!hadEmbeddedPwd) return newUrl;
+  try {
+    const parsed = new URL(newUrl);
+    parsed.searchParams.set('pwd', newPasscode);
+    return parsed.toString();
+  } catch {
+    return newUrl.includes('?') ? `${newUrl}&pwd=${newPasscode}` : `${newUrl}?pwd=${newPasscode}`;
+  }
+}
+
 // ── TextConvert: In-Place Copy Link Replacement ──────────────────────────────
 transferExtraRouter.post(
   '/text-convert',
@@ -171,38 +194,41 @@ transferExtraRouter.post(
       options: { cleanAds, insertPromo, cleanRename, createShare: true, sharePasscode },
     });
 
-    // Replace each source URL (and its trailing passcode if any) in-place while preserving exact text layout!
+    // Replace each source URL (and its trailing or embedded ?pwd= passcode if any) in-place while preserving exact text layout!
     let convertedText = rawText;
-    const replacements: Array<{
-      title: string;
-      oldUrl: string;
-      newUrl: string | null;
-      oldPasscode: string;
-      newPasscode: string;
-      status: 'success' | 'failed';
-    }> = [];
+    const replacements: TextConvertReplacement[] = [];
 
     for (let i = 0; i < parsed.length; i++) {
       const src = parsed[i];
       const resItem = pipelineResult.items[i];
       if (!resItem) continue;
 
+      const isSucceeded = resItem.status === 'success' && Boolean(resItem.newShareUrl);
+      const effectiveNewUrl = isSucceeded && resItem.newShareUrl
+        ? formatReplacementUrl(src.url, resItem.newShareUrl, resItem.newPasscode, keepPasscodeFormat)
+        : null;
+
       replacements.push({
         title: resItem.title,
+        driveType: src.driveType,
+        driveName: DRIVE_NAMES[src.driveType] || src.driveName || '网盘',
         oldUrl: src.url,
-        newUrl: resItem.newShareUrl,
+        newUrl: effectiveNewUrl,
         oldPasscode: src.passcode,
         newPasscode: resItem.newPasscode,
-        status: resItem.status,
+        status: isSucceeded ? 'succeeded' : 'failed',
+        message: isSucceeded
+          ? resItem.message || '已成功转存并原位替换'
+          : resItem.message || '转存建链失败',
       });
 
-      if (resItem.status === 'success' && resItem.newShareUrl) {
+      if (isSucceeded && effectiveNewUrl) {
         const escapedUrl = src.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const urlRe = new RegExp(escapedUrl, 'g');
-        convertedText = convertedText.replace(urlRe, resItem.newShareUrl);
+        convertedText = convertedText.replace(urlRe, effectiveNewUrl);
 
         if (keepPasscodeFormat && src.passcode && resItem.newPasscode && src.passcode !== resItem.newPasscode) {
-          const escapedNewUrl = resItem.newShareUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const escapedNewUrl = effectiveNewUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           const pwdRe = new RegExp(
             `(${escapedNewUrl}[^\\n]{0,24}?(?:提取码|访问码|密码|口令|pwd|code)[：:\\s=]*)${src.passcode}`,
             'gi'
@@ -212,71 +238,59 @@ transferExtraRouter.post(
       }
     }
 
-    // Tag transfer records as text_convert
-    db.prepare(
-      "UPDATE transfer_records SET mode = 'text_convert' WHERE id IN (SELECT id FROM transfer_records ORDER BY created_at DESC LIMIT ?)"
-    ).run(pipelineResult.totals.succeeded);
+    const succeededCount = replacements.filter((r) => r.status === 'succeeded').length;
+    const failedCount = replacements.filter((r) => r.status === 'failed').length;
+    const topStatus: 'success' | 'partial' | 'failed' =
+      succeededCount === 0 ? 'failed' : failedCount > 0 ? 'partial' : 'success';
 
-    const settings = getSettings();
-    if (settings.enableShortDomainDisplay && settings.customShareDomain) {
-      // Optional display note
+    // Only tag successful transfer records as text_convert
+    if (succeededCount > 0) {
+      db.prepare(
+        "UPDATE transfer_records SET mode = 'text_convert' WHERE id IN (SELECT id FROM transfer_records ORDER BY created_at DESC LIMIT ?)"
+      ).run(succeededCount);
     }
 
+    const firstFailureMsg = replacements.find((r) => r.status === 'failed')?.message || '';
+    const summary =
+      topStatus === 'success'
+        ? `原位转链完成！已保持原文排版，成功替换 ${succeededCount}/${parsed.length} 条网盘链接与提取码。`
+        : topStatus === 'partial'
+        ? `部分转链完成：成功替换 ${succeededCount}/${parsed.length} 条链接，另有 ${failedCount} 条失败（失败链接已保留原样，请查看下方原因）。`
+        : `原位转链失败：0/${parsed.length} 条链接替换成功，原文未做变更。${firstFailureMsg ? `原因：${firstFailureMsg}` : '请查看下方失败明细。'}`;
+
     writeSystemLog(
-      'success',
+      topStatus === 'success' ? 'success' : topStatus === 'partial' ? 'warn' : 'error',
       'text_convert',
-      `文本原位转链完成：已替换 ${pipelineResult.totals.succeeded}/${parsed.length} 条链接`
+      topStatus === 'failed'
+        ? `文本原位转链失败：0/${parsed.length} 条替换成功`
+        : `文本原位转链完成：已替换 ${succeededCount}/${parsed.length} 条链接`,
+      summary
     );
 
     res.json({
       taskId: pipelineResult.taskId,
+      status: topStatus,
       originalText: rawText,
       convertedText,
       replacements,
       totals: pipelineResult.totals,
-      summary: `原位转链完成！已保持原文排版，自动替换了 ${pipelineResult.totals.succeeded} 条网盘链接与提取码。`,
+      summary,
     });
   })
 );
 
 // ── Cross-Drive Transfer Jobs (CrossTransferView + CrossTransferDetail) ──────
-function rowToCrossJob(row: any, accMap: ReturnType<typeof getAccountMap>): CrossTransferJob {
-  let items: CrossTransferFileProgress[] = [];
-  try {
-    items = JSON.parse(row.items_json || '[]');
-  } catch {
-    items = [];
-  }
-  const srcAcc = accMap.get(row.source_account_id);
-  const dstAcc = accMap.get(row.target_account_id);
-  return {
-    id: row.id,
-    sourceAccountId: row.source_account_id,
-    sourceAccountName: srcAcc?.name || '未知源账号',
-    sourceDrive: srcAcc?.drive_type || 'quark',
-    targetAccountId: row.target_account_id,
-    targetAccountName: dstAcc?.name || '未知目标账号',
-    targetDrive: dstAcc?.drive_type || 'baidu',
-    targetDirPath: row.target_dir_path,
-    status: row.status,
-    totalFiles: Number(row.total_files || 0),
-    completedFiles: Number(row.completed_files || 0),
-    totalBytes: Number(row.total_bytes || 0),
-    transferredBytes: Number(row.transferred_bytes || 0),
-    concurrency: Number(row.concurrency || 3),
-    items,
-    summary: row.summary,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
 transferExtraRouter.get('/cross-transfer-jobs', (_req, res) => {
-  const accMap = getAccountMap();
-  const rows = db
-    .prepare('SELECT * FROM cross_transfer_jobs ORDER BY created_at DESC LIMIT 60')
-    .all() as Array<any>;
-  res.json({ jobs: rows.map((r) => rowToCrossJob(r, accMap)) });
+  res.json({ jobs: listCrossTransferJobs() });
+});
+
+transferExtraRouter.get('/cross-transfer-jobs/:id', (req, res) => {
+  const job = getCrossTransferJobById(String(req.params.id));
+  if (!job) {
+    res.status(404).json({ error: '找不到该跨盘搬运任务' });
+    return;
+  }
+  res.json({ job });
 });
 
 transferExtraRouter.post(
@@ -287,118 +301,40 @@ transferExtraRouter.post(
     const targetAccountId = String(req.body?.targetAccountId || '');
     const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源/跨盘搬运').trim();
     const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const sourceItems = Array.isArray(req.body?.sourceItems) ? req.body.sourceItems : undefined;
     const concurrency = Math.min(8, Math.max(1, Number(req.body?.concurrency || 3)));
+    const waitForCompletion = Boolean(req.body?.waitForCompletion);
 
-    const src = getAccountRow(sourceAccountId);
-    const dst = getAccountRow(targetAccountId);
-    if (!src || !dst) throw new FriendlyError('请选择有效的来源网盘和目标网盘', 400);
-    if (src.id === dst.id) throw new FriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
-    if (fileIds.length === 0) throw new FriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
-    if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-      throw new FriendlyError('跨盘大文件中转搬运在当前版本支持体验沙盒账号间秒级演练，请先选择体验沙盒账号', 400);
-    }
-
-    const result = sandbox.sandboxCopyCrossDrive({
-      sourceAccountId: src.id,
-      fileIds,
-      targetAccountId: dst.id,
+    const { job, message } = await startCrossTransferJob({
+      sourceAccountId,
+      targetAccountId,
       targetDirPath,
-    });
-
-    const items: CrossTransferFileProgress[] = result.copiedFiles.map((f) => {
-      const chunks = Math.max(1, Math.min(32, Math.ceil(f.sizeBytes / (256 * 1024 * 1024))));
-      return {
-        fileId: f.id,
-        fileName: f.name,
-        sizeBytes: f.sizeBytes,
-        chunksTotal: chunks,
-        chunksDone: chunks,
-        progress: 100,
-        status: 'done',
-        message: `并发 ${concurrency} 分片搬运完成并校验通过`,
-      };
-    });
-
-    const totalBytes = items.reduce((sum, it) => sum + it.sizeBytes, 0);
-    const id = genId('ctj');
-    const now = new Date().toISOString();
-    const summary = `已将 ${items.length} 个文件从「${src.name}」跨盘搬运至「${dst.name}」的 ${result.targetFolderPath}`;
-
-    db.prepare(
-      `INSERT INTO cross_transfer_jobs (
-        id, source_account_id, target_account_id, target_dir_path, status,
-        total_files, completed_files, total_bytes, transferred_bytes, concurrency,
-        items_json, summary, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'success', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      src.id,
-      dst.id,
-      result.targetFolderPath,
-      items.length,
-      items.length,
-      totalBytes,
-      totalBytes,
+      fileIds,
+      sourceItems,
       concurrency,
-      JSON.stringify(items),
-      summary,
-      now,
-      now
-    );
-
-    saveTaskRecord({
-      type: 'cross_transfer',
-      title: `跨网盘搬运：${src.name} → ${dst.name}`,
-      status: 'success',
-      summary,
-      steps: [
-        { title: '解析源目录文件树', status: 'done', detail: `共 ${items.length} 个文件待分片中转`, timestamp: now },
-        { title: '并发分片下载上传', status: 'done', detail: summary, timestamp: now },
-      ],
-      stats: { copiedCount: items.length, concurrency, targetDirPath: result.targetFolderPath },
+      waitForCompletion,
     });
 
-    writeSystemLog('success', 'cross_transfer', summary);
-    const createdRow = db.prepare('SELECT * FROM cross_transfer_jobs WHERE id = ?').get(id);
-    res.status(201).json({
-      job: rowToCrossJob(createdRow, getAccountMap()),
-      message: summary,
-    });
+    res.status(201).json({ job, message });
   })
 );
 
-transferExtraRouter.patch('/cross-transfer-jobs/:id', requireVip('跨网盘搬运'), (req, res) => {
-  const id = String(req.params.id);
-  const row = db.prepare('SELECT * FROM cross_transfer_jobs WHERE id = ?').get(id) as any;
-  if (!row) {
-    res.status(404).json({ error: '找不到该跨盘搬运任务' });
-    return;
-  }
-  const action = String(req.body?.action || '');
-  const now = new Date().toISOString();
-  let nextStatus = row.status;
-  let nextSummary = row.summary;
-
-  if (action === 'pause') {
-    nextStatus = 'paused';
-    nextSummary = '任务已手动暂停，可随时点击恢复继续传输';
-  } else if (action === 'resume' || action === 'retry') {
-    nextStatus = 'success';
-    nextSummary = `任务已${action === 'retry' ? '重试' : '恢复'}并全部完成分片校验`;
-    db.prepare('UPDATE cross_transfer_jobs SET completed_files = total_files, transferred_bytes = total_bytes WHERE id = ?').run(id);
-  }
-
-  db.prepare('UPDATE cross_transfer_jobs SET status = ?, summary = ?, updated_at = ? WHERE id = ?').run(
-    nextStatus,
-    nextSummary,
-    now,
-    id
-  );
-  const updated = db.prepare('SELECT * FROM cross_transfer_jobs WHERE id = ?').get(id);
-  res.json({ job: rowToCrossJob(updated, getAccountMap()), message: nextSummary });
-});
+transferExtraRouter.patch(
+  '/cross-transfer-jobs/:id',
+  requireVip('跨网盘搬运'),
+  wrap(async (req, res) => {
+    const id = String(req.params.id);
+    const action = String(req.body?.action || '') as 'pause' | 'resume' | 'retry';
+    if (action !== 'pause' && action !== 'resume' && action !== 'retry') {
+      throw new FriendlyError('无效的任务操作类型', 400);
+    }
+    const waitForCompletion = Boolean(req.body?.waitForCompletion);
+    const { job, message } = await controlCrossTransferJob(id, action, { waitForCompletion });
+    res.json({ job, message });
+  })
+);
 
 transferExtraRouter.delete('/cross-transfer-jobs/:id', (req, res) => {
-  db.prepare('DELETE FROM cross_transfer_jobs WHERE id = ?').run(String(req.params.id));
+  deleteCrossTransferJob(String(req.params.id));
   res.json({ ok: true });
 });

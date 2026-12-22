@@ -3,6 +3,8 @@ import type { DriveFileItem, OriginalDirBookmark, UploadRecord } from '../../sha
 import { db, genId, writeSystemLog } from '../db.js';
 import * as sandbox from '../adapters/sandbox.js';
 import * as quarkAdapter from '../adapters/quark.js';
+import * as ucAdapter from '../adapters/uc.js';
+import * as baiduAdapter from '../adapters/baidu.js';
 import { FriendlyError } from '../adapters/types.js';
 import { getAccountRow, saveTaskRecord } from '../services/pipeline.js';
 
@@ -52,54 +54,120 @@ filesExtraRouter.get(
       return;
     }
 
+    if (account.drive_type === 'uc') {
+      const topFiles = await ucAdapter.listFiles(account.cookie, account.id, '0', '/');
+      const dirs = topFiles.filter((f) => f.isDir);
+      res.json({
+        directories: [
+          { id: '0', name: '全部文件 (根目录)', path: '/', parentId: '' },
+          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
+        ],
+      });
+      return;
+    }
+
+    if (account.drive_type === 'baidu') {
+      const topFiles = await baiduAdapter.listFiles(account.cookie, account.id, '/');
+      const dirs = topFiles.filter((f) => f.isDir);
+      res.json({
+        directories: [
+          { id: '/', name: '全部文件 (根目录)', path: '/', parentId: '' },
+          ...dirs.map((d) => ({ id: d.id, name: d.name, path: d.path, parentId: d.parentId })),
+        ],
+      });
+      return;
+    }
+
     res.json({
       directories: [{ id: 'root', name: '全部文件 (根目录)', path: '/', parentId: '' }],
     });
   })
 );
 
-// Create folder
-filesExtraRouter.post(
-  '/accounts/:id/mkdir',
-  wrap(async (req, res) => {
-    const account = getAccountRow(String(req.params.id));
-    if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
+// Shared create directory handler (mounted on both /mkdir and /directories)
+const handleCreateDirectory: AsyncHandler = async (req, res) => {
+  const account = getAccountRow(String(req.params.id));
+  if (!account) throw new FriendlyError('找不到这个网盘账号', 404);
 
-    const parentId = String(req.body?.parentId || 'root');
-    const parentPath = String(req.body?.parentPath || '/');
-    const name = String(req.body?.name || '').trim();
-    if (!name) throw new FriendlyError('请输入新文件夹名称', 400);
+  const parentId = String(req.body?.parentId || 'root');
+  const parentPath = String(req.body?.parentPath || '/');
+  const name = String(req.body?.name || '').trim();
+  if (!name) throw new FriendlyError('请输入新文件夹名称', 400);
 
-    if (account.mode === 'sandbox') {
-      const folder = sandbox.createSandboxFolder(account.id, parentId, parentPath, name);
-      writeSystemLog('info', 'files', `新建文件夹：${account.name} ${folder.path}`);
-      res.status(201).json({ folder, message: `已创建文件夹「${folder.name}」` });
-      return;
-    }
+  if (account.mode === 'sandbox') {
+    const folder = sandbox.createSandboxFolder(account.id, parentId, parentPath, name);
+    writeSystemLog('info', 'files', `新建文件夹：${account.name} ${folder.path}`);
+    res.status(201).json({ folder, message: `已创建文件夹「${folder.name}」` });
+    return;
+  }
 
-    if (account.drive_type === 'quark') {
-      const qParent = parentId === 'root' || !parentId ? '0' : parentId;
-      const created = await quarkAdapter.createFolder(account.cookie, qParent, name);
-      const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
-      const folder: DriveFileItem = {
-        id: created.fid,
-        accountId: account.id,
-        parentId: qParent,
-        name: created.name,
-        path: `${normalizedBase}/${created.name}`,
-        isDir: true,
-        sizeBytes: 0,
-        mimeType: 'inode/directory',
-        updatedAt: new Date().toISOString(),
-      };
-      writeSystemLog('info', 'files', `真实夸克新建文件夹：${account.name} ${folder.path}`);
-      res.status(201).json({ folder, message: `已在夸克云端创建文件夹「${folder.name}」` });
-      return;
-    }
+  if (account.drive_type === 'quark') {
+    const qParent = parentId === 'root' || !parentId ? '0' : parentId;
+    const created = await quarkAdapter.createFolder(account.cookie, qParent, name);
+    const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+    const folder: DriveFileItem = {
+      id: created.fid,
+      accountId: account.id,
+      parentId: qParent,
+      name: created.name,
+      path: `${normalizedBase}/${created.name}`,
+      isDir: true,
+      sizeBytes: 0,
+      mimeType: 'inode/directory',
+      updatedAt: new Date().toISOString(),
+    };
+    writeSystemLog('info', 'files', `真实夸克新建文件夹：${account.name} ${folder.path}`);
+    res.status(201).json({ folder, message: `已在夸克云端创建文件夹「${folder.name}」` });
+    return;
+  }
 
-    throw new FriendlyError('当前真实网盘暂不支持在线新建目录，请在夸克真实账号或对应官方客户端操作', 400);
-  })
-);
+  if (account.drive_type === 'uc') {
+    const ucParent = parentId === 'root' || !parentId ? '0' : parentId;
+    const created = await ucAdapter.createDirectory(account.cookie, ucParent, name);
+    const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+    const folder: DriveFileItem = {
+      id: created.fid,
+      accountId: account.id,
+      parentId: ucParent,
+      name: created.name,
+      path: `${normalizedBase}/${created.name}`,
+      isDir: true,
+      sizeBytes: 0,
+      mimeType: 'inode/directory',
+      updatedAt: new Date().toISOString(),
+    };
+    writeSystemLog('info', 'files', `真实 UC 新建文件夹：${account.name} ${folder.path}`);
+    res.status(201).json({ folder, message: `已在 UC 网盘云端创建文件夹「${folder.name}」` });
+    return;
+  }
+
+  if (account.drive_type === 'baidu') {
+    const created = await baiduAdapter.createDirectory(account.cookie, parentPath, name);
+    const folder: DriveFileItem = {
+      id: created.id,
+      accountId: account.id,
+      parentId: parentPath || '/',
+      name: created.name,
+      path: created.path,
+      isDir: true,
+      sizeBytes: 0,
+      mimeType: 'inode/directory',
+      updatedAt: new Date().toISOString(),
+    };
+    writeSystemLog('info', 'files', `真实百度新建文件夹：${account.name} ${folder.path}`);
+    res.status(201).json({ folder, message: `已在百度网盘云端创建文件夹「${folder.name}」` });
+    return;
+  }
+
+  throw new FriendlyError(
+    '当前真实网盘暂不支持在线新建目录，请在夸克、UC、百度真实账号或对应官方客户端操作',
+    400
+  );
+};
+
+// Create folder (both /mkdir and RESTful /directories)
+filesExtraRouter.post('/accounts/:id/mkdir', wrap(handleCreateDirectory));
+filesExtraRouter.post('/accounts/:id/directories', wrap(handleCreateDirectory));
 
 // Batch delete files
 filesExtraRouter.post(

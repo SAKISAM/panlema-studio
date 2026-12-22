@@ -376,54 +376,83 @@ export function sandboxCheckShareLink(shareUrl: string, currentStatus: ShareStat
   };
 }
 
+function copySandboxSubtreeRecursive(params: {
+  sourceAccountId: string;
+  srcItem: DriveFileItem;
+  targetAccountId: string;
+  targetParentId: string;
+  targetParentPath: string;
+  copiedFiles: DriveFileItem[];
+  copiedDirs: DriveFileItem[];
+  visited?: Set<string>;
+}): void {
+  const visited = params.visited ?? new Set<string>();
+  if (visited.has(params.srcItem.id)) return;
+  visited.add(params.srcItem.id);
+
+  const normParent =
+    params.targetParentPath === '/' ? '' : params.targetParentPath.replace(/\/+$/, '');
+
+  if (params.srcItem.isDir) {
+    const subFolder = ensureSandboxFolderPath(
+      params.targetAccountId,
+      `${normParent}/${params.srcItem.name}`
+    );
+    params.copiedDirs.push(subFolder);
+    const children = listSandboxFiles(params.sourceAccountId, params.srcItem.id);
+    for (const child of children) {
+      copySandboxSubtreeRecursive({
+        sourceAccountId: params.sourceAccountId,
+        srcItem: child,
+        targetAccountId: params.targetAccountId,
+        targetParentId: subFolder.id,
+        targetParentPath: subFolder.path,
+        copiedFiles: params.copiedFiles,
+        copiedDirs: params.copiedDirs,
+        visited,
+      });
+    }
+  } else {
+    params.copiedFiles.push(
+      createSandboxFile({
+        accountId: params.targetAccountId,
+        parentId: params.targetParentId,
+        parentPath: params.targetParentPath,
+        name: params.srcItem.name,
+        sizeBytes: params.srcItem.sizeBytes,
+        mimeType: params.srcItem.mimeType,
+        content: params.srcItem.content || '',
+      })
+    );
+  }
+}
+
 export function sandboxCopyCrossDrive(params: {
   sourceAccountId: string;
   fileIds: string[];
   targetAccountId: string;
   targetDirPath: string;
-}): { copiedFiles: DriveFileItem[]; targetFolderPath: string } {
+}): { copiedFiles: DriveFileItem[]; copiedDirs: DriveFileItem[]; targetFolderPath: string } {
   const targetFolder = ensureSandboxFolderPath(params.targetAccountId, params.targetDirPath);
   const copiedFiles: DriveFileItem[] = [];
+  const copiedDirs: DriveFileItem[] = [];
 
   for (const fid of params.fileIds) {
     const src = getSandboxFileById(fid);
     if (!src || src.accountId !== params.sourceAccountId) continue;
 
-    if (src.isDir) {
-      const subFolder = ensureSandboxFolderPath(
-        params.targetAccountId,
-        `${targetFolder.path.replace(/\/+$/, '')}/${src.name}`
-      );
-      const children = listSandboxFiles(params.sourceAccountId, src.id);
-      for (const child of children) {
-        if (!child.isDir) {
-          copiedFiles.push(
-            createSandboxFile({
-              accountId: params.targetAccountId,
-              parentId: subFolder.id,
-              parentPath: subFolder.path,
-              name: child.name,
-              sizeBytes: child.sizeBytes,
-              mimeType: child.mimeType,
-            })
-          );
-        }
-      }
-    } else {
-      copiedFiles.push(
-        createSandboxFile({
-          accountId: params.targetAccountId,
-          parentId: targetFolder.id,
-          parentPath: targetFolder.path,
-          name: src.name,
-          sizeBytes: src.sizeBytes,
-          mimeType: src.mimeType,
-        })
-      );
-    }
+    copySandboxSubtreeRecursive({
+      sourceAccountId: params.sourceAccountId,
+      srcItem: src,
+      targetAccountId: params.targetAccountId,
+      targetParentId: targetFolder.id,
+      targetParentPath: targetFolder.path,
+      copiedFiles,
+      copiedDirs,
+    });
   }
 
-  return { copiedFiles, targetFolderPath: targetFolder.path };
+  return { copiedFiles, copiedDirs, targetFolderPath: targetFolder.path };
 }
 
 export function createSandboxAccount(driveType: DriveType, customName?: string) {
@@ -510,35 +539,18 @@ export function moveOrCopySandboxFiles(params: {
       }
       count++;
     } else {
-      if (src.isDir) {
-        const subFolder = ensureSandboxFolderPath(params.accountId, newPath);
-        const children = listSandboxFiles(params.accountId, src.id);
-        for (const c of children) {
-          if (!c.isDir) {
-            createSandboxFile({
-              accountId: params.accountId,
-              parentId: subFolder.id,
-              parentPath: subFolder.path,
-              name: c.name,
-              sizeBytes: c.sizeBytes,
-              mimeType: c.mimeType,
-              content: c.content || '',
-            });
-          }
-        }
-        count++;
-      } else {
-        createSandboxFile({
-          accountId: params.accountId,
-          parentId: targetFolder.id,
-          parentPath: targetFolder.path,
-          name: src.name,
-          sizeBytes: src.sizeBytes,
-          mimeType: src.mimeType,
-          content: src.content || '',
-        });
-        count++;
-      }
+      const copiedFiles: DriveFileItem[] = [];
+      const copiedDirs: DriveFileItem[] = [];
+      copySandboxSubtreeRecursive({
+        sourceAccountId: params.accountId,
+        srcItem: src,
+        targetAccountId: params.accountId,
+        targetParentId: targetFolder.id,
+        targetParentPath: targetFolder.path,
+        copiedFiles,
+        copiedDirs,
+      });
+      count += Math.max(1, copiedFiles.length);
     }
   }
 

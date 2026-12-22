@@ -27,6 +27,8 @@
     "desktop:pack:mac:all": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --x64 --config electron-builder.yml --publish never",
     "start": "node dist-server/server/index.js",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "tsx scripts/test-unit.ts && tsx scripts/test-e2e.ts",
+    "test:unit": "tsx scripts/test-unit.ts",
     "test:e2e": "tsx scripts/test-e2e.ts",
     "verify:browser": "tsx scripts/verify-browser.ts"
   },

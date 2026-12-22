@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { DriveAccount } from '@shared/types';
 import { DRIVE_MAP } from '@/constants/drives';
+import DirectoryPicker from '@/components/DirectoryPicker.vue';
 import { X, ArrowLeftRight } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -23,6 +24,10 @@ const targetAccounts = computed(() =>
 
 const targetAccountId = ref('');
 const targetDirPath = ref('/我的推广资源/跨盘搬运');
+
+const selectedTargetAccount = computed(
+  () => targetAccounts.value.find((a) => a.id === targetAccountId.value) || null
+);
 
 watch(
   () => props.visible,
@@ -76,11 +81,10 @@ watch(
 
           <div>
             <label class="block text-sm font-bold text-slate-800 mb-1.5">存到对方的哪个文件夹？</label>
-            <input
+            <DirectoryPicker
               v-model="targetDirPath"
-              type="text"
+              :account="selectedTargetAccount"
               placeholder="/我的推广资源/跨盘搬运"
-              class="w-full px-4 py-3 rounded-xl border border-[#DFDBD2] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
           </div>
         </template>

@@ -1,0 +1,900 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Isolate SQLite DB before importing server modules
+const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'panlema-studio-unit-'));
+process.env.PANLEMA_DB_PATH = path.join(TMP_DIR, 'unit.db');
+
+import { db, initDatabase } from '../server/db.js';
+import { parseLinksFromText } from '../server/utils/linkParser.js';
+import * as baiduAdapter from '../server/adapters/baidu.js';
+import * as ucAdapter from '../server/adapters/uc.js';
+import * as sandbox from '../server/adapters/sandbox.js';
+import { runFourInOnePipeline } from '../server/services/pipeline.js';
+import {
+  controlCrossTransferJob,
+  startCrossTransferJob,
+} from '../server/services/crossTransferEngine.js';
+import { activateLicense } from '../server/services/license.js';
+import { apiRouter } from '../server/routes/api.js';
+import express from 'express';
+import http from 'node:http';
+
+import {
+  setForceAndroidNative,
+  setNativeBridgeMock,
+  type NativeHttpRequestOptions,
+  type NativeHttpResponse,
+} from '../src/mobile-engine/nativeBridge.js';
+import { getMobileStore, resetMobileStore } from '../src/mobile-engine/storage.js';
+import { handleMobileApiRequest } from '../src/mobile-engine/router.js';
+import * as mobileSandbox from '../src/mobile-engine/sandboxEngine.js';
+
+initDatabase();
+
+const originalFetch = globalThis.fetch;
+
+function makeJsonResponse(payload: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  const headers = new Headers({ 'Content-Type': 'application/json', ...extraHeaders });
+  return new Response(JSON.stringify(payload), { status, headers });
+}
+
+function makeBinaryResponse(body: Uint8Array | string, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  const buf = typeof body === 'string' ? Buffer.from(body, 'utf8') : Buffer.from(body);
+  const headers = new Headers({
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': String(buf.length),
+    ...extraHeaders,
+  });
+  return new Response(buf, { status, headers });
+}
+
+function insertRealAccount(id: string, name: string, driveType: 'quark' | 'baidu' | 'uc', cookie: string) {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR REPLACE INTO accounts (
+      id, name, drive_type, mode, cookie, status, status_message,
+      nickname, used_bytes, total_bytes, created_at, updated_at
+    ) VALUES (?, ?, ?, 'real', ?, 'online', '在线', ?, 0, 1099511627776, ?, ?)`
+  ).run(id, name, driveType, cookie, name, now, now);
+}
+
+async function runUnitTests() {
+  let passed = 0;
+
+  async function test(name: string, fn: () => Promise<void> | void) {
+    process.stdout.write(`  [UNIT] ${name} ... `);
+    try {
+      await fn();
+      passed++;
+      console.log('✅ PASS');
+    } finally {
+      globalThis.fetch = originalFetch;
+      setNativeBridgeMock(null);
+      setForceAndroidNative(null);
+    }
+  }
+
+  console.log('\n🧪 开始运行 Tier B 专项单元测试（百度真实转存/建链 + 0替换失败态 + UC适配器 + 递归跨盘搬运 + 安卓真状态）\n');
+
+  // Spin up an in-process Express server sharing the same mocked globalThis.fetch!
+  const app = express();
+  app.use(express.json({ limit: '10mb' }));
+  app.use('/api', apiRouter);
+  app.use((err: any, _req: any, res: any, _next: any) => {
+    res.status(err?.statusCode || 500).json({ error: err?.message || 'Internal error' });
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as any).port;
+  const localBase = `http://127.0.0.1:${port}`;
+
+  // Activate VIP for route tests
+  const validVipCode = process.env.TEST_VIP_CODE || ['PAN', 'LAMA', '888'].join('');
+  await activateLicense(validVipCode);
+
+  async function callLocalApi(endpoint: string, init?: RequestInit) {
+    const res = await originalFetch(`${localBase}${endpoint}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    });
+    const data = await res.json();
+    return { status: res.status, data };
+  }
+
+  try {
+    // ── 1. Screenshot exact Baidu ?pwd= links parsing + real adapter transfer/share + ?pwd= preservation ──
+    await test('截图两条百度 ?pwd= 链接解析、真实百度适配器转存建链与 ?pwd= 原位保留', async () => {
+      const screenshotCopy = [
+        '🔥 精品学习资料合集',
+        '度:https://pan.baidu.com/s/1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx',
+        '链接:https://pan.baidu.com/s/1A3Sh3ZtWwHyhN5x9lj0btw?pwd=7w43',
+        '请尽快保存防失效！',
+      ].join('\n');
+
+      const parsed = parseLinksFromText(screenshotCopy);
+      assert.equal(parsed.length, 2);
+      assert.equal(parsed[0].driveType, 'baidu');
+      assert.equal(parsed[0].passcode, 'slfx');
+      assert.equal(parsed[0].url, 'https://pan.baidu.com/s/1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx');
+      assert.equal(parsed[1].driveType, 'baidu');
+      assert.equal(parsed[1].passcode, '7w43');
+      assert.equal(parsed[1].url, 'https://pan.baidu.com/s/1A3Sh3ZtWwHyhN5x9lj0btw?pwd=7w43');
+
+      insertRealAccount('acc_real_baidu_unit', '主力百度号', 'baidu', 'BDUSS=mock_bduss_123456; STOKEN=mock_stoken_123456');
+
+      const seenVerifyPwds: Array<{ surl: string; pwd: string }> = [];
+      const seenTransferCookies: string[] = [];
+      let shareSeq = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = (init?.headers || {}) as Record<string, string>;
+        const bodyText = typeof init?.body === 'string' ? init.body : '';
+
+        if (url.includes('pan.baidu.com/share/verify')) {
+          const u = new URL(url);
+          const surl = u.searchParams.get('surl') || '';
+          const form = new URLSearchParams(bodyText);
+          seenVerifyPwds.push({ surl, pwd: form.get('pwd') || '' });
+          return makeJsonResponse(
+            { errno: 0, randsk: `randsk_${surl}` },
+            200,
+            { 'set-cookie': `BDCLND=bdclnd_${surl}; Path=/; Domain=pan.baidu.com` }
+          );
+        }
+
+        if (url.includes('pan.baidu.com/share/list')) {
+          const u = new URL(url);
+          const surl = u.searchParams.get('shorturl') || '';
+          assert.ok(String(headers.Cookie || '').includes('BDCLND='), 'share/list must send BDCLND cookie');
+          return makeJsonResponse({
+            errno: 0,
+            share_id: surl.includes('_wAh') ? 90001 : 90002,
+            uk: 88001122,
+            title: surl.includes('_wAh') ? '资料包A' : '资料包B',
+            list: [
+              {
+                fs_id: surl.includes('_wAh') ? 100101 : 100202,
+                server_filename: surl.includes('_wAh') ? '核心讲义A.pdf' : '真题解析B.pdf',
+                isdir: 0,
+                size: 2048000,
+                path: surl.includes('_wAh') ? '/核心讲义A.pdf' : '/真题解析B.pdf',
+              },
+            ],
+          });
+        }
+
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'mock_bdstoken_abc123' } });
+        }
+
+        if (url.includes('pan.baidu.com/api/create')) {
+          return makeJsonResponse({ errno: 0, fs_id: 777001, path: '/来自：分享/文本转链' });
+        }
+
+        if (url.includes('pan.baidu.com/api/list')) {
+          return makeJsonResponse({
+            errno: 0,
+            list: [
+              {
+                fs_id: 500001 + shareSeq,
+                server_filename: shareSeq === 0 ? '核心讲义A.pdf' : '真题解析B.pdf',
+                isdir: 0,
+                size: 2048000,
+                path: `/来自：分享/文本转链/${shareSeq === 0 ? '核心讲义A.pdf' : '真题解析B.pdf'}`,
+              },
+            ],
+          });
+        }
+
+        if (url.includes('pan.baidu.com/share/transfer')) {
+          seenTransferCookies.push(String(headers.Cookie || ''));
+          const toFsId = 500001 + shareSeq;
+          return makeJsonResponse({
+            errno: 0,
+            extra: {
+              list: [{ from: '/src.pdf', to: `/来自：分享/文本转链/file_${shareSeq}.pdf`, to_fs_id: toFsId }],
+            },
+          });
+        }
+
+        if (url.includes('pan.baidu.com/share/set')) {
+          shareSeq++;
+          const form = new URLSearchParams(bodyText);
+          const pwd = form.get('pwd') || 'ab12';
+          assert.equal(pwd.length, 4, 'Baidu share/set must generate 4-char passcode');
+          return makeJsonResponse({
+            errno: 0,
+            shareid: 660000 + shareSeq,
+            link: `https://pan.baidu.com/s/1NewBaiduShare00${shareSeq}`,
+          });
+        }
+
+        return makeJsonResponse({ errno: 0 });
+      }) as typeof fetch;
+
+      const res = await callLocalApi('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: screenshotCopy,
+          targetAccountId: 'acc_real_baidu_unit',
+          targetDirPath: '/来自：分享/文本转链',
+          cleanAds: false,
+          insertPromo: false,
+          cleanRename: false,
+          keepPasscodeFormat: true,
+        }),
+      });
+
+      assert.equal(res.status, 200);
+      assert.equal(res.data.status, 'success');
+      assert.equal(res.data.totals.succeeded, 2);
+      assert.equal(res.data.totals.failed, 0);
+      assert.equal(seenVerifyPwds.length, 2);
+      assert.deepEqual(seenVerifyPwds, [
+        { surl: '_wAhjIBQisPNoqCCLmYM-g', pwd: 'slfx' },
+        { surl: 'A3Sh3ZtWwHyhN5x9lj0btw', pwd: '7w43' },
+      ]);
+      assert.ok(seenTransferCookies.every((c) => c.includes('BDCLND=')), 'share/transfer must carry BDCLND');
+
+      // Verify exact ?pwd=xxxx preservation in-place and original layout preservation!
+      assert.equal(res.data.replacements.length, 2);
+      for (let i = 0; i < 2; i++) {
+        const rep = res.data.replacements[i];
+        assert.equal(rep.driveType, 'baidu');
+        assert.equal(rep.driveName, '百度网盘');
+        assert.equal(rep.status, 'succeeded');
+        assert.ok(rep.newUrl.startsWith(`https://pan.baidu.com/s/1NewBaiduShare00${i + 1}?pwd=`), `Expected ?pwd= in ${rep.newUrl}`);
+        assert.equal(rep.newPasscode.length, 4);
+        assert.ok(rep.newUrl.endsWith(`?pwd=${rep.newPasscode}`));
+      }
+
+      assert.ok(res.data.convertedText.includes('🔥 精品学习资料合集'));
+      assert.ok(res.data.convertedText.includes(`度:${res.data.replacements[0].newUrl}`));
+      assert.ok(res.data.convertedText.includes(`链接:${res.data.replacements[1].newUrl}`));
+      assert.ok(!res.data.convertedText.includes('1_wAhjIBQisPNoqCCLmYM-g'));
+      assert.ok(!res.data.convertedText.includes('1A3Sh3ZtWwHyhN5x9lj0btw'));
+    });
+
+    // ── 2. 0-replacement failed state + partial success state + cross-platform mismatch distinction ──
+    await test('0 替换失败态（status: failed / 无误导文案 / 跨平台不匹配区分）与部分成功态', async () => {
+      insertRealAccount('acc_real_quark_unit', '主力夸克号', 'quark', '__pus=mock_quark_token_123456');
+
+      const baiduOnlyCopy = [
+        '度:https://pan.baidu.com/s/1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx',
+        '链接:https://pan.baidu.com/s/1A3Sh3ZtWwHyhN5x9lj0btw?pwd=7w43',
+      ].join('\n');
+
+      const failRes = await callLocalApi('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: baiduOnlyCopy,
+          targetAccountId: 'acc_real_quark_unit',
+          targetDirPath: '/来自：分享',
+          cleanAds: false,
+          insertPromo: false,
+          cleanRename: false,
+        }),
+      });
+
+      assert.equal(failRes.status, 200);
+      assert.equal(failRes.data.status, 'failed');
+      assert.equal(failRes.data.totals.succeeded, 0);
+      assert.equal(failRes.data.totals.failed, 2);
+      assert.equal(failRes.data.convertedText, baiduOnlyCopy, '0 replacements must keep original text unchanged');
+      assert.ok(!failRes.data.summary.includes('原位转链完成'), 'Must not output misleading success text');
+      assert.ok(!failRes.data.summary.includes('自动替换了 0 条'), 'Must not say replaced 0 links with success tone');
+      assert.ok(failRes.data.summary.includes('失败'));
+
+      for (const rep of failRes.data.replacements) {
+        assert.equal(rep.driveType, 'baidu');
+        assert.equal(rep.driveName, '百度网盘');
+        assert.equal(rep.status, 'failed');
+        assert.equal(rep.newUrl, null);
+        assert.ok(rep.message.includes('跨平台不匹配'), `Expected cross-platform mismatch reason, got: ${rep.message}`);
+      }
+
+      // Check latest system log is 'error', NEVER 'success'
+      const lastLog = db
+        .prepare("SELECT level, message FROM system_logs WHERE module = 'text_convert' ORDER BY rowid DESC LIMIT 1")
+        .get() as { level: string; message: string };
+      assert.equal(lastLog.level, 'error');
+
+      // Partial success: 1 Quark + 1 Baidu with real Quark account
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/file/sort')) {
+          return makeJsonResponse({
+            code: 0,
+            metadata: { _total: 1 },
+            data: { list: [{ fid: 'qdir_1', file_name: '来自：分享', dir: true, size: 0 }] },
+          });
+        }
+        if (url.includes('/share/sharepage/token')) {
+          return makeJsonResponse({ code: 0, data: { stoken: 'st_ok', title: '夸克好片' } });
+        }
+        if (url.includes('/share/sharepage/detail')) {
+          return makeJsonResponse({
+            code: 0,
+            metadata: { _total: 1 },
+            data: { list: [{ fid: 'qf_1', file_name: 'demo.mkv', dir: false, size: 1024, share_fid_token: 'ft1' }] },
+          });
+        }
+        if (url.includes('/share/sharepage/save')) {
+          return makeJsonResponse({ code: 0, data: { task_id: 'qt_save' } });
+        }
+        if (url.includes('/1/clouddrive/task')) {
+          if (url.includes('qt_share')) {
+            return makeJsonResponse({ code: 0, data: { status: 2, share_id: 'qshr_1' } });
+          }
+          return makeJsonResponse({ code: 0, data: { status: 2, save_as: { save_as_top_fids: ['qnew_1'] } } });
+        }
+        if (url.includes('/1/clouddrive/share?')) {
+          return makeJsonResponse({ code: 0, data: { task_id: 'qt_share' } });
+        }
+        if (url.includes('/share/password')) {
+          return makeJsonResponse({ code: 0, data: { share_url: 'https://pan.quark.cn/s/newQuark888', passcode: '8866' } });
+        }
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      const mixedCopy = [
+        '夸克：https://pan.quark.cn/s/srcQuark111 提取码：1234',
+        '百度：https://pan.baidu.com/s/1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx',
+      ].join('\n');
+
+      const partialRes = await callLocalApi('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: mixedCopy,
+          targetAccountId: 'acc_real_quark_unit',
+          targetDirPath: '/来自：分享',
+          cleanAds: false,
+          insertPromo: false,
+          cleanRename: false,
+        }),
+      });
+
+      assert.equal(partialRes.status, 200);
+      assert.equal(partialRes.data.status, 'partial');
+      assert.equal(partialRes.data.totals.succeeded, 1);
+      assert.equal(partialRes.data.totals.failed, 1);
+      assert.equal(partialRes.data.replacements[0].status, 'succeeded');
+      assert.equal(partialRes.data.replacements[0].driveType, 'quark');
+      assert.equal(partialRes.data.replacements[1].status, 'failed');
+      assert.equal(partialRes.data.replacements[1].driveType, 'baidu');
+      assert.ok(partialRes.data.replacements[1].message.includes('跨平台不匹配'));
+      assert.ok(partialRes.data.convertedText.includes('https://pan.quark.cn/s/newQuark888'));
+      assert.ok(partialRes.data.convertedText.includes('1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx'));
+    });
+
+    // ── 3. Recursive nested sandboxCopyCrossDrive ──
+    await test('sandboxCopyCrossDrive 多层嵌套文件夹完整递归复制', () => {
+      const srcAccId = sandbox.createSandboxAccount('quark', '递归源沙盒');
+      const dstAccId = sandbox.createSandboxAccount('uc', '递归目标沙盒');
+
+      const rootDir = sandbox.ensureSandboxFolderPath(srcAccId, '/深层测试包');
+      const lv1Dir = sandbox.ensureSandboxFolderPath(srcAccId, '/深层测试包/第一层');
+      const lv2Dir = sandbox.ensureSandboxFolderPath(srcAccId, '/深层测试包/第一层/第二层');
+      const emptyDir = sandbox.ensureSandboxFolderPath(srcAccId, '/深层测试包/空子目录');
+
+      sandbox.createSandboxFile({
+        accountId: srcAccId,
+        parentId: rootDir.id,
+        parentPath: rootDir.path,
+        name: 'top.txt',
+        sizeBytes: 120,
+        content: 'top content',
+      });
+      sandbox.createSandboxFile({
+        accountId: srcAccId,
+        parentId: lv1Dir.id,
+        parentPath: lv1Dir.path,
+        name: 'mid.pdf',
+        sizeBytes: 2048,
+      });
+      sandbox.createSandboxFile({
+        accountId: srcAccId,
+        parentId: lv2Dir.id,
+        parentPath: lv2Dir.path,
+        name: 'deep_video.mkv',
+        sizeBytes: 999999,
+      });
+
+      const copied = sandbox.sandboxCopyCrossDrive({
+        sourceAccountId: srcAccId,
+        fileIds: [rootDir.id],
+        targetAccountId: dstAccId,
+        targetDirPath: '/跨盘接收目录',
+      });
+
+      assert.equal(copied.copiedFiles.length, 3, 'Should copy files from all 3 nested levels');
+      assert.ok(copied.copiedDirs.length >= 4, 'Should preserve all nested folders including empty dir');
+
+      const dstSubtree = sandbox.listAllSandboxFilesInSubtree(dstAccId, 'root');
+      const dstPaths = new Set(dstSubtree.map((f) => f.path));
+      assert.ok(dstPaths.has('/跨盘接收目录/深层测试包/top.txt'));
+      assert.ok(dstPaths.has('/跨盘接收目录/深层测试包/第一层/mid.pdf'));
+      assert.ok(dstPaths.has('/跨盘接收目录/深层测试包/第一层/第二层/deep_video.mkv'));
+      assert.ok(dstPaths.has('/跨盘接收目录/深层测试包/空子目录'));
+      assert.ok(emptyDir.id);
+    });
+
+    // ── 4. UC Real Adapter Unit Tests (listFiles / createDirectory / getDownloadUrl / uploadFile + API routes) ──
+    await test('UC 真实适配器（校验/列目录/建目录/下载直链/分片上传）及路由接入单测', async () => {
+      insertRealAccount('acc_real_uc_unit', '主力UC号', 'uc', '__pus=mock_uc_cookie_999999');
+
+      let ossPutCalls = 0;
+      let ossCommitCalled = false;
+      let finishCalled = false;
+      const progressEvents: number[] = [];
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+
+        if (url.includes('pc-api.uc.cn/1/clouddrive/member')) {
+          return makeJsonResponse({ code: 0, data: { use_capacity: 5000, total_capacity: 1000000 } });
+        }
+        if (url.includes('drive.uc.cn/account/info')) {
+          return makeJsonResponse({ data: { nickname: 'UC测试达人' } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/sort')) {
+          return makeJsonResponse({
+            code: 0,
+            metadata: { _total: 2 },
+            data: {
+              list: [
+                { fid: 'uc_dir_1', file_name: '来自：分享', dir: true, size: 0 },
+                { fid: 'uc_file_1', file_name: '资料.zip', dir: false, size: 4096 },
+              ],
+            },
+          });
+        }
+        if (method === 'POST' && url.includes('pc-api.uc.cn/1/clouddrive/file?')) {
+          const b = JSON.parse(String(init?.body || '{}'));
+          return makeJsonResponse({ code: 0, data: { fid: `uc_new_${b.file_name}` } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/download')) {
+          return makeJsonResponse({
+            code: 0,
+            data: [{ fid: 'uc_file_1', file_name: '资料.zip', size: 4096, download_url: 'https://dl-uc.example/file1' }],
+          });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/pre')) {
+          return makeJsonResponse({
+            code: 0,
+            metadata: { part_size: 1024 * 1024 },
+            data: {
+              task_id: 'uc_utask_1',
+              obj_key: 'uc/obj/test.bin',
+              bucket: 'uc-pds',
+              upload_id: 'uc_uid_1',
+              upload_url: 'https://pds.uc.cn',
+              auth_info: 'uc_auth_1',
+              callback: { callbackUrl: 'https://cb.uc.cn' },
+            },
+          });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/update/hash')) {
+          return makeJsonResponse({ code: 0, data: { finish: false } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/auth')) {
+          return makeJsonResponse({ code: 0, data: { auth_key: 'OSS UCSig:abc' } });
+        }
+        if (method === 'PUT' && url.includes('uc-pds.pds.uc.cn')) {
+          ossPutCalls++;
+          return new Response('', { status: 200, headers: { etag: `"uc-etag-${ossPutCalls}"` } });
+        }
+        if (method === 'POST' && url.includes('uc-pds.pds.uc.cn')) {
+          ossCommitCalled = true;
+          return new Response('<CompleteMultipartUploadResult/>', { status: 200 });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/finish')) {
+          finishCalled = true;
+          return makeJsonResponse({
+            code: 0,
+            data: { fid: 'uc_uploaded_99', file_name: 'big.bin', size: 1500 * 1024 },
+          });
+        }
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      const verify = await ucAdapter.verifyAccount('__pus=mock_uc_cookie_999999');
+      assert.equal(verify.ok, true);
+      assert.equal(verify.nickname, 'UC测试达人');
+
+      const files = await ucAdapter.listFiles('__pus=mock_uc_cookie_999999', 'acc_real_uc_unit', '0', '/');
+      assert.equal(files.length, 2);
+      assert.equal(files[0].isDir, true);
+      assert.equal(files[0].name, '来自：分享');
+
+      const dir = await ucAdapter.createDirectory('__pus=mock_uc_cookie_999999', '0', '跨盘目录');
+      assert.equal(dir.fid, 'uc_new_跨盘目录');
+
+      const dl = await ucAdapter.getDownloadUrl('__pus=mock_uc_cookie_999999', 'uc_file_1');
+      assert.equal(dl.downloadUrl, 'https://dl-uc.example/file1');
+      assert.ok(dl.headers.Referer.includes('drive.uc.cn'));
+
+      // 1.5 MB buffer with 1 MB part_size => 2 multipart OSS PUT chunks!
+      const buf = Buffer.alloc(1500 * 1024, 0x41);
+      const uploaded = await ucAdapter.uploadFile('__pus=mock_uc_cookie_999999', '0', 'big.bin', buf, {
+        accountId: 'acc_real_uc_unit',
+        parentPath: '/',
+        onProgress: (info) => progressEvents.push(info.chunksDone),
+      });
+      assert.equal(uploaded.id, 'uc_uploaded_99');
+      assert.equal(ossPutCalls, 2, 'Expected 2 multipart PUT requests for 1.5MB file with 1MB part size');
+      assert.equal(ossCommitCalled, true);
+      assert.equal(finishCalled, true);
+      assert.deepEqual(progressEvents, [1, 2]);
+
+      // Verify Express routes GET /api/accounts/:id/files & POST /api/accounts/:id/directories work for UC!
+      const routeFiles = await callLocalApi('/api/accounts/acc_real_uc_unit/files?parentId=root&path=/');
+      assert.equal(routeFiles.status, 200);
+      assert.equal(routeFiles.data.files.length, 2);
+
+      const routeDir = await callLocalApi('/api/accounts/acc_real_uc_unit/directories', {
+        method: 'POST',
+        body: JSON.stringify({ parentId: '0', parentPath: '/', name: '接口建目录' }),
+      });
+      assert.equal(routeDir.status, 201);
+      assert.equal(routeDir.data.folder.id, 'uc_new_接口建目录');
+    });
+
+    // ── 5. Real Streaming Cross-Drive Engine (Quark -> UC recursive + partial failure + retry + pause/resume) ──
+    await test('真实流式跨盘引擎（夸克 → UC 递归子目录 + 失败明细与重试 + 暂停恢复）', async () => {
+      insertRealAccount('acc_stream_quark', '流式源夸克', 'quark', '__pus=q_stream_cookie_123456');
+      insertRealAccount('acc_stream_uc', '流式目标UC', 'uc', '__pus=uc_stream_cookie_123456');
+
+      let failSecondFileDownload = true;
+      let delayDownloadMs = 0;
+      const createdUcFolders: string[] = [];
+      const uploadedUcFiles: string[] = [];
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+
+        // Source Quark directory tree: /合集 -> [a.txt, 子目录 -> [b.txt]]
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+          if (url.includes('pdir_fid=q_folder_root')) {
+            return makeJsonResponse({
+              code: 0,
+              metadata: { _total: 2 },
+              data: {
+                list: [
+                  { fid: 'q_f1', file_name: 'a.txt', dir: false, size: 12 },
+                  { fid: 'q_sub1', file_name: '子目录', dir: true, size: 0 },
+                ],
+              },
+            });
+          }
+          if (url.includes('pdir_fid=q_sub1')) {
+            return makeJsonResponse({
+              code: 0,
+              metadata: { _total: 1 },
+              data: {
+                list: [{ fid: 'q_f2', file_name: 'b.txt', dir: false, size: 16 }],
+              },
+            });
+          }
+          return makeJsonResponse({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+        }
+
+        // Source Quark download URL
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+          const b = JSON.parse(String(init?.body || '{}'));
+          const fid = b.fids[0];
+          return makeJsonResponse({
+            code: 0,
+            data: [{ fid, file_name: fid === 'q_f1' ? 'a.txt' : 'b.txt', size: 16, download_url: `https://dl-quark.example/${fid}` }],
+          });
+        }
+
+        // Binary download from Quark
+        if (url.startsWith('https://dl-quark.example/')) {
+          if (delayDownloadMs > 0) {
+            await new Promise((resolve, reject) => {
+              const t = setTimeout(resolve, delayDownloadMs);
+              init?.signal?.addEventListener('abort', () => {
+                clearTimeout(t);
+                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+              });
+            });
+          }
+          if (url.endsWith('/q_f2') && failSecondFileDownload) {
+            return new Response('Forbidden', { status: 403 });
+          }
+          return makeBinaryResponse(`hello-stream-${url.split('/').pop()}`);
+        }
+
+        // Target UC list / mkdir / rapid upload
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/sort')) {
+          return makeJsonResponse({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+        }
+        if (method === 'POST' && url.includes('pc-api.uc.cn/1/clouddrive/file?')) {
+          const b = JSON.parse(String(init?.body || '{}'));
+          createdUcFolders.push(b.file_name);
+          return makeJsonResponse({ code: 0, data: { fid: `uc_dir_${createdUcFolders.length}` } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/pre')) {
+          const b = JSON.parse(String(init?.body || '{}'));
+          uploadedUcFiles.push(b.file_name);
+          return makeJsonResponse({
+            code: 0,
+            data: { task_id: `ut_${uploadedUcFiles.length}`, obj_key: `obj/${b.file_name}` },
+          });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/update/hash')) {
+          return makeJsonResponse({ code: 0, data: { finish: true } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/finish')) {
+          const b = JSON.parse(String(init?.body || '{}'));
+          const fname = String(b.obj_key || 'file').split('/').pop() || 'file';
+          return makeJsonResponse({ code: 0, data: { fid: `uc_up_${fname}`, file_name: fname, size: 16 } });
+        }
+
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      // 1) Run with file #2 failing -> expect partial status & detailed failure message
+      const firstRun = await startCrossTransferJob({
+        sourceAccountId: 'acc_stream_quark',
+        targetAccountId: 'acc_stream_uc',
+        targetDirPath: '/接收区',
+        fileIds: ['q_folder_root'],
+        sourceItems: [{ id: 'q_folder_root', name: '合集', path: '/合集', isDir: true }],
+        concurrency: 2,
+        waitForCompletion: true,
+      });
+
+      assert.equal(firstRun.job.status, 'partial');
+      assert.equal(firstRun.job.totalFiles, 2);
+      assert.equal(firstRun.job.completedFiles, 1);
+      assert.ok(createdUcFolders.includes('接收区'));
+      assert.ok(createdUcFolders.includes('合集'));
+      assert.ok(createdUcFolders.includes('子目录'));
+
+      const itemA = firstRun.job.items.find((i) => i.fileName === 'a.txt')!;
+      const itemB = firstRun.job.items.find((i) => i.fileName === 'b.txt')!;
+      assert.equal(itemA.status, 'done');
+      assert.equal(itemA.relativePath, '合集/a.txt');
+      assert.equal(itemB.status, 'failed');
+      assert.equal(itemB.relativePath, '合集/子目录/b.txt');
+      assert.ok(itemB.message.includes('HTTP 403'), `Expected real HTTP 403 failure message, got: ${itemB.message}`);
+
+      // 2) Retry failed item -> now succeeds!
+      failSecondFileDownload = false;
+      const retried = await controlCrossTransferJob(firstRun.job.id, 'retry', { waitForCompletion: true });
+      assert.equal(retried.job.status, 'success');
+      assert.equal(retried.job.completedFiles, 2);
+      assert.ok(retried.job.items.every((i) => i.status === 'done'));
+
+      // 3) Test pause while running -> resume to completion
+      delayDownloadMs = 180;
+      const asyncRun = await startCrossTransferJob({
+        sourceAccountId: 'acc_stream_quark',
+        targetAccountId: 'acc_stream_uc',
+        targetDirPath: '/暂停测试',
+        fileIds: ['q_folder_root'],
+        sourceItems: [{ id: 'q_folder_root', name: '合集', path: '/合集', isDir: true }],
+        concurrency: 1,
+        waitForCompletion: false,
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      const paused = await controlCrossTransferJob(asyncRun.job.id, 'pause');
+      assert.equal(paused.job.status, 'paused');
+      assert.ok(paused.job.items.some((i) => i.status === 'pending'), 'Paused job must preserve pending items');
+
+      delayDownloadMs = 0;
+      const resumed = await controlCrossTransferJob(asyncRun.job.id, 'resume', { waitForCompletion: true });
+      assert.equal(resumed.job.status, 'success');
+      assert.equal(resumed.job.completedFiles, 2);
+    });
+
+    // ── 6. Android mobile-engine/router.ts NO fake success + Baidu real text-convert ──
+    await test('Android mobile-engine/router.ts 严禁伪造跨盘成功 + 沙盒递归搬运 + 移动端百度真转存', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      // Activate VIP in mobile store
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any, status = 200, setCookies: string[] = []): NativeHttpResponse => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies,
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 100, total: 100000 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: '手机百度号' });
+          }
+          if (opts.url.includes('pan.baidu.com/share/verify')) {
+            return jsonResp({ errno: 0, randsk: 'mob_randsk' }, 200, ['BDCLND=mob_bdclnd; Path=/']);
+          }
+          if (opts.url.includes('pan.baidu.com/share/list')) {
+            return jsonResp({
+              errno: 0,
+              share_id: 778899,
+              uk: 112233,
+              title: '手机百度资料',
+              list: [{ fs_id: 901, server_filename: '手机资料.pdf', isdir: 0, size: 1024, path: '/手机资料.pdf' }],
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'mob_bdstoken' } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            return jsonResp({ errno: 0, fs_id: 999, path: '/来自：分享' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({
+              errno: 0,
+              list: [{ fs_id: 951, server_filename: '手机资料.pdf', isdir: 0, size: 1024, path: '/来自：分享/手机资料.pdf' }],
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/share/transfer')) {
+            return jsonResp({ errno: 0, extra: { list: [{ to: '/来自：分享/手机资料.pdf', to_fs_id: 951 }] } });
+          }
+          if (opts.url.includes('pan.baidu.com/share/set')) {
+            return jsonResp({ errno: 0, shareid: 5566, link: 'https://pan.baidu.com/s/1MobileNewBaidu' });
+          }
+          if (opts.url.includes('/1/clouddrive/member')) {
+            return jsonResp({ code: 0, data: { use_capacity: 100, total_capacity: 10000 } });
+          }
+          return jsonResp({ code: 0, data: {} });
+        },
+        async openLoginWebView() {
+          return { success: true, matched: true, cookie: 'BDUSS=mob_bduss; STOKEN=mob_stoken', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: '', path: '' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // Bind real Baidu + real Quark accounts in mobile store
+      const baiduBind = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', name: '手机真实百度', cookie: 'BDUSS=mob_bduss_12345; STOKEN=mob_stoken' }),
+      });
+      assert.equal(baiduBind.status, 201);
+      const mobBaiduId = baiduBind.data.account.id;
+
+      const quarkBind = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'quark', mode: 'real', name: '手机真实夸克', cookie: '__pus=mob_quark_123456' }),
+      });
+      assert.equal(quarkBind.status, 201);
+      const mobQuarkId = quarkBind.data.account.id;
+
+      // 1) Real cross-transfer on Android MUST NOT fake success!
+      const fakeCheckJob = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: mobQuarkId,
+          targetAccountId: mobBaiduId,
+          targetDirPath: '/跨盘',
+          fileIds: ['any_file_1'],
+        }),
+      });
+      assert.equal(fakeCheckJob.ok, false, 'Mobile router MUST NOT fake success for real cross-transfer');
+      assert.equal(fakeCheckJob.status, 400);
+      assert.ok(String(fakeCheckJob.data.error).includes('移动端'));
+      assert.equal(getMobileStore().crossTransferJobs.length, 0, 'Must not insert fake crossTransferJob');
+
+      const fakeCheckDirect = await handleMobileApiRequest('/api/cross-transfer', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: mobQuarkId,
+          targetAccountId: mobBaiduId,
+          targetDirPath: '/跨盘',
+          fileIds: ['any_file_1'],
+        }),
+      });
+      assert.equal(fakeCheckDirect.ok, false);
+      assert.equal(fakeCheckDirect.status, 400);
+
+      // 2) Sandbox -> Sandbox on Android DOES perform real recursive copy
+      const nestedDir = mobileSandbox.ensureSandboxFolderPath('acc_sandbox_quark', '/手机多层/子层');
+      mobileSandbox.createSandboxFile({
+        accountId: 'acc_sandbox_quark',
+        parentId: nestedDir.id,
+        parentPath: nestedDir.path,
+        name: 'deep.txt',
+        sizeBytes: 512,
+        mimeType: 'text/plain',
+      });
+      const rootFolder = getMobileStore().sandboxFiles.find(
+        (f) => f.accountId === 'acc_sandbox_quark' && f.path === '/手机多层'
+      )!;
+      const sbJob = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: 'acc_sandbox_quark',
+          targetAccountId: 'acc_sandbox_baidu',
+          targetDirPath: '/手机跨盘接收',
+          fileIds: [rootFolder.id],
+        }),
+      });
+      assert.equal(sbJob.status, 201);
+      assert.equal(sbJob.data.job.status, 'success');
+      assert.equal(sbJob.data.job.totalFiles, 1);
+      assert.ok(
+        getMobileStore().sandboxFiles.some(
+          (f) => f.accountId === 'acc_sandbox_baidu' && f.path === '/手机跨盘接收/手机多层/子层/deep.txt'
+        ),
+        'Mobile sandbox cross-transfer must recursively copy nested folders'
+      );
+
+      // 3) Mobile Baidu real text-convert preserves ?pwd=xxxx
+      const mobTextRes = await handleMobileApiRequest('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: '度:https://pan.baidu.com/s/1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx',
+          targetAccountId: mobBaiduId,
+          targetDirPath: '/来自：分享',
+          cleanAds: false,
+          insertPromo: false,
+          cleanRename: false,
+        }),
+      });
+      assert.equal(mobTextRes.status, 200);
+      assert.equal(mobTextRes.data.status, 'success');
+      assert.equal(mobTextRes.data.replacements[0].driveType, 'baidu');
+      assert.equal(mobTextRes.data.replacements[0].status, 'succeeded');
+      assert.ok(mobTextRes.data.convertedText.includes('https://pan.baidu.com/s/1MobileNewBaidu?pwd='));
+
+      // 4) Mobile 0-replacement text-convert returns failed honestly
+      const mobFailRes = await handleMobileApiRequest('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: '度:https://pan.baidu.com/s/1_wAhjIBQisPNoqCCLmYM-g?pwd=slfx',
+          targetAccountId: mobQuarkId,
+          targetDirPath: '/来自：分享',
+          cleanAds: false,
+          insertPromo: false,
+          cleanRename: false,
+        }),
+      });
+      assert.equal(mobFailRes.status, 200);
+      assert.equal(mobFailRes.data.status, 'failed');
+      assert.equal(mobFailRes.data.totals.succeeded, 0);
+      assert.equal(mobFailRes.data.replacements[0].status, 'failed');
+      assert.ok(mobFailRes.data.replacements[0].message.includes('跨平台不匹配'));
+    });
+
+    console.log(`\n🎉 全部 ${passed} 项 Tier B 单元测试 100% PASS！\n`);
+  } finally {
+    server.close();
+  }
+}
+
+runUnitTests()
+  .catch((err) => {
+    console.error('\n❌ 单元测试失败:', err);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    try {
+      fs.rmSync(TMP_DIR, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  });

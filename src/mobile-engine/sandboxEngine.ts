@@ -204,3 +204,54 @@ export function sandboxCheckShareLink(shareUrl: string, currentStatus: ShareStat
   }
   return { status: 'valid', message: '演示链接绿灯正常' };
 }
+
+export function sandboxCopyCrossDrive(params: {
+  sourceAccountId: string;
+  fileIds: string[];
+  targetAccountId: string;
+  targetDirPath: string;
+}): { copiedFiles: DriveFileItem[]; copiedDirs: string[]; targetFolderPath: string } {
+  const store = getMobileStore();
+  const targetFolder = ensureSandboxFolderPath(params.targetAccountId, params.targetDirPath);
+  const copiedFiles: DriveFileItem[] = [];
+  const copiedDirs: string[] = [];
+  const visited = new Set<string>();
+
+  function copyNode(srcItem: DriveFileItem, dstParentId: string, dstParentPath: string) {
+    if (visited.has(srcItem.id)) return;
+    visited.add(srcItem.id);
+
+    const normParent = dstParentPath === '/' ? '' : dstParentPath.replace(/\/+$/, '');
+    if (srcItem.isDir) {
+      const subPath = `${normParent}/${srcItem.name}`;
+      const subFolder = ensureSandboxFolderPath(params.targetAccountId, subPath);
+      copiedDirs.push(subFolder.path);
+      const children = listSandboxFiles(params.sourceAccountId, srcItem.id);
+      for (const child of children) {
+        copyNode(child, subFolder.id, subFolder.path);
+      }
+    } else {
+      copiedFiles.push(
+        createSandboxFile({
+          accountId: params.targetAccountId,
+          parentId: dstParentId,
+          parentPath: dstParentPath,
+          name: srcItem.name,
+          sizeBytes: srcItem.sizeBytes,
+          mimeType: srcItem.mimeType,
+          content: srcItem.content,
+        })
+      );
+    }
+  }
+
+  for (const fid of params.fileIds) {
+    const src = store.sandboxFiles.find(
+      (f) => f.accountId === params.sourceAccountId && f.id === fid
+    );
+    if (!src) continue;
+    copyNode(src, targetFolder.id, targetFolder.path);
+  }
+
+  return { copiedFiles, copiedDirs, targetFolderPath: targetFolder.path };
+}
