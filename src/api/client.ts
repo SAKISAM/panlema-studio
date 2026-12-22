@@ -3,6 +3,7 @@ import type {
   AppSettings,
   BrowserSyncResponse,
   CrossTransferJob,
+  CrossTransferSourceItem,
   DriveAccount,
   DriveFileItem,
   DriveType,
@@ -29,6 +30,7 @@ import type {
   SyncTask,
   SystemLogRecord,
   TaskRecord,
+  TextConvertResponse,
   TransferRecord,
   UploadRecord,
 } from '@shared/types';
@@ -335,21 +337,7 @@ export const api = {
     sharePasscode?: string;
     keepPasscodeFormat?: boolean;
   }) {
-    return request<{
-      taskId: string;
-      originalText: string;
-      convertedText: string;
-      replacements: Array<{
-        title: string;
-        oldUrl: string;
-        newUrl: string | null;
-        oldPasscode: string;
-        newPasscode: string;
-        status: 'success' | 'failed';
-      }>;
-      totals: PipelineRunResult['totals'];
-      summary: string;
-    }>('/api/text-convert', {
+    return request<TextConvertResponse>('/api/text-convert', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -360,15 +348,25 @@ export const api = {
     targetAccountId: string;
     targetDirPath: string;
     fileIds: string[];
+    sourceItems?: CrossTransferSourceItem[];
+    concurrency?: number;
   }) {
-    return request<{ copiedCount: number; targetFolderPath: string; message: string }>(
-      '/api/cross-transfer',
-      { method: 'POST', body: JSON.stringify(payload) }
-    );
+    return request<{
+      copiedCount: number;
+      failedCount?: number;
+      status?: CrossTransferJob['status'];
+      targetFolderPath: string;
+      job?: CrossTransferJob;
+      message: string;
+    }>('/api/cross-transfer', { method: 'POST', body: JSON.stringify(payload) });
   },
 
   getCrossTransferJobs() {
     return request<{ jobs: CrossTransferJob[] }>('/api/cross-transfer-jobs');
+  },
+
+  getCrossTransferJob(id: string) {
+    return request<{ job: CrossTransferJob }>(`/api/cross-transfer-jobs/${encodeURIComponent(id)}`);
   },
 
   createCrossTransferJob(payload: {
@@ -376,7 +374,9 @@ export const api = {
     targetAccountId: string;
     targetDirPath: string;
     fileIds: string[];
+    sourceItems?: CrossTransferSourceItem[];
     concurrency?: number;
+    waitForCompletion?: boolean;
   }) {
     return request<{ job: CrossTransferJob; message: string }>('/api/cross-transfer-jobs', {
       method: 'POST',

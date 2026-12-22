@@ -41,3 +41,18 @@ export interface CreateShareResult {
   title: string;
   shareId?: string;
 }
+
+export interface DownloadUrlResult {
+  downloadUrl: string;
+  headers: Record<string, string>;
+  fileName?: string;
+  sizeBytes?: number;
+  md5?: string;
+}
+
+export interface UploadProgressInfo {
+  uploadedBytes: number;
+  totalBytes: number;
+  chunksDone: number;
+  chunksTotal: number;
+}

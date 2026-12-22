@@ -81,7 +81,7 @@ export const DRIVE_LIST: DriveMeta[] = [
     badgeText: 'text-orange-700',
     accentHex: '#EA580C',
     webUrl: 'https://drive.uc.cn/',
-    supportsRealFull: false,
+    supportsRealFull: true,
     cookieSteps: [
       '用电脑浏览器打开 UC 网盘网页版（drive.uc.cn）并扫码登录',
       '右键点「检查」→「网络（Network）」→ 刷新网页',

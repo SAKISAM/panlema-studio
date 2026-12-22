@@ -429,13 +429,30 @@ async function handleConfirmCrossTransfer(payload: { targetAccountId: string; ta
   if (!activeAccount.value) return;
   busyAction.value = 'cross';
   try {
+    const selectedSourceItems = files.value
+      .filter((f) => selectedFileIds.value.includes(f.id))
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        path: f.path,
+        isDir: f.isDir,
+        sizeBytes: f.sizeBytes,
+        mimeType: f.mimeType,
+      }));
     const res = await api.crossTransfer({
       sourceAccountId: activeAccount.value.id,
       targetAccountId: payload.targetAccountId,
       targetDirPath: payload.targetDirPath,
       fileIds: selectedFileIds.value,
+      sourceItems: selectedSourceItems,
     });
-    toast.success(res.message);
+    if (res.status === 'failed') {
+      toast.error(res.message);
+    } else if (res.status === 'partial') {
+      toast.warning(res.message);
+    } else {
+      toast.success(res.message);
+    }
     showCrossModal.value = false;
     selectedFileIds.value = [];
     await loadAccounts();

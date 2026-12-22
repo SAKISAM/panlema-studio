@@ -2,7 +2,7 @@ import { ref } from 'vue';
 
 export interface ToastItem {
   id: number;
-  type: 'success' | 'error' | 'info';
+  type: 'success' | 'warning' | 'error' | 'info';
   message: string;
 }
 
@@ -21,7 +21,8 @@ export function useToast() {
   return {
     toasts,
     success: (msg: string) => show(msg, 'success'),
-    error: (msg: string) => show(msg, 'error', 4200),
+    warning: (msg: string) => show(msg, 'warning', 4500),
+    error: (msg: string) => show(msg, 'error', 4800),
     info: (msg: string) => show(msg, 'info'),
   };
 }

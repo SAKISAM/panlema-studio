@@ -10,6 +10,7 @@ import type {
 } from '@shared/types';
 import { base64ToUint8, utf8ToUint8 } from './cryptoUtils';
 import { assertMobileVip, isMobileVipActivated } from './licenseService';
+import * as baiduClient from './baiduClient';
 import * as quarkClient from './quarkClient';
 import * as sandbox from './sandboxEngine';
 import { getMobileStore, persistMobileStore, saveMobileTask, writeMobileLog } from './storage';
@@ -195,9 +196,28 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         savedFiles = t.savedFiles;
         savedTopFids = t.savedTopFids.length > 0 ? t.savedTopFids : savedFiles.map((f) => f.id);
         resourceTitle = t.title || link.label;
+      } else if (account.driveType === 'baidu' && link.driveType === 'baidu') {
+        const ensured = await baiduClient.ensureBaiduFolderPath(account.cookie, account.id, targetDirPath);
+        const t = await baiduClient.transferBaiduShare(
+          account.cookie,
+          account.id,
+          link.url,
+          link.passcode,
+          ensured.path
+        );
+        savedFolderId = t.savedFolderId;
+        savedFolderPath = t.savedFolderPath;
+        savedFiles = t.savedFiles;
+        savedTopFids = t.savedTopFids.length > 0 ? t.savedTopFids : savedFiles.map((f) => f.id);
+        resourceTitle = t.title || link.label;
+      } else if (account.driveType !== link.driveType) {
+        throw new MobileFriendlyError(
+          `跨平台不匹配：当前选中了「${DRIVE_NAMES[account.driveType]}」真实账号（${account.name}），无法直接转存「${DRIVE_NAMES[link.driveType]}」链接；请切换为「${DRIVE_NAMES[link.driveType]}」真实账号`,
+          400
+        );
       } else {
         throw new MobileFriendlyError(
-          `当前真实账号为「${DRIVE_NAMES[account.driveType]}」，暂不支持直接云端秒传「${DRIVE_NAMES[link.driveType]}」链接；请绑定同网盘真实账号或使用体验沙盒`,
+          `暂不支持「${DRIVE_NAMES[account.driveType]}」真实账号云端自动转存，目前真实模式已打通夸克网盘与百度网盘`,
           400
         );
       }
@@ -208,6 +228,20 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
           if (top.isDir) {
             try {
               const nested = await quarkClient.listQuarkFilesRecursive(account.cookie, account.id, top.id, top.path, {
+                maxDepth: 3,
+                maxItems: 200,
+              });
+              allTransferred.push(...nested);
+            } catch {
+              // non-fatal
+            }
+          }
+        }
+      } else if (!isSandbox && account.driveType === 'baidu') {
+        for (const top of savedFiles) {
+          if (top.isDir) {
+            try {
+              const nested = await baiduClient.listBaiduFilesRecursive(account.cookie, account.id, top.path, {
                 maxDepth: 3,
                 maxItems: 200,
               });
@@ -231,6 +265,8 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
             sandbox.deleteSandboxFiles(account.id, adFiles.map((f) => f.id));
           } else if (account.driveType === 'quark') {
             await quarkClient.deleteQuarkFiles(account.cookie, adFiles.map((f) => f.id));
+          } else if (account.driveType === 'baidu') {
+            await baiduClient.deleteBaiduFiles(account.cookie, adFiles.map((f) => f.path));
           }
           adsRemovedCount = adFiles.length;
           removedAdNames.push(...adFiles.map((f) => f.name));
@@ -319,6 +355,9 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
               sandbox.renameSandboxFile(account.id, p.fileId, p.newName);
             } else if (account.driveType === 'quark') {
               await quarkClient.renameQuarkFile(account.cookie, p.fileId, p.newName);
+            } else if (account.driveType === 'baidu') {
+              const tf = allTransferred.find((f) => f.id === p.fileId);
+              if (tf?.path) await baiduClient.renameBaiduFile(account.cookie, tf.path, p.newName);
             }
             renamedCount++;
             if (renamedSamples.length < 5) renamedSamples.push({ before: p.originalName, after: p.newName });
@@ -346,6 +385,18 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         } else if (account.driveType === 'quark') {
           const fids = savedTopFids.length > 0 ? savedTopFids : savedFiles.map((f) => f.id);
           const sh = await quarkClient.createQuarkShare(
+            account.cookie,
+            fids,
+            resourceTitle,
+            newPasscode,
+            settings.defaultShareExpireDays
+          );
+          newShareUrl = sh.shareUrl;
+          newPasscode = sh.passcode;
+          remoteShareId = sh.shareId;
+        } else if (account.driveType === 'baidu') {
+          const fids = savedTopFids.length > 0 ? savedTopFids : savedFiles.map((f) => f.id);
+          const sh = await baiduClient.createBaiduShare(
             account.cookie,
             fids,
             resourceTitle,
