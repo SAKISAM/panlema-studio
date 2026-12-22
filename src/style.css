@@ -20,11 +20,23 @@
 }
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html,
   body {
     overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100vw;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  #app {
+    max-width: 100vw;
+    overflow-x: clip;
   }
 
   body {
@@ -35,6 +47,92 @@
 
   button:not(:disabled) {
     cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Unified responsive modal / sheet layout */
+  .panlema-modal-backdrop {
+    box-sizing: border-box;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+
+  .panlema-modal-panel {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-height: 88vh;
+    max-height: 88dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panlema-modal-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .panlema-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .panlema-modal-footer {
+    flex-shrink: 0;
+  }
+
+  .panlema-modal-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    border-radius: 9999px;
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  }
+
+  .panlema-modal-close-btn:active {
+    transform: scale(0.94);
+  }
+
+  /* Mobile navigation drawer */
+  .panlema-mobile-drawer-panel {
+    box-sizing: border-box;
+    width: min(76vw, 286px);
+    max-width: min(76vw, 286px);
+    height: 100%;
+    max-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    touch-action: pan-y;
+  }
+}
+
+@media (max-width: 768px) {
+  .panlema-modal-backdrop {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .panlema-modal-panel {
+    width: 100%;
+    min-width: 0;
+    max-width: calc(100vw - 24px);
+    max-height: 82vh;
+    max-height: 82dvh;
   }
 }
 

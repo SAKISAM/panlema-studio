@@ -15,21 +15,29 @@ const emit = defineEmits<{
 <template>
   <div
     v-if="task"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4"
+    data-testid="task-detail-modal"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-      <div class="px-6 py-5 border-b border-[#EAE6DF] flex items-center justify-between bg-[#FAF9F6]">
-        <div>
-          <h3 class="text-lg font-bold text-slate-900">{{ task.title }}</h3>
-          <p class="text-xs text-slate-500 mt-0.5">执行时间：{{ formatTimeAgo(task.createdAt) }}</p>
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-xl shadow-2xl border border-[#EAE6DF]">
+      <div class="panlema-modal-header px-4 sm:px-6 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6]">
+        <div class="min-w-0 flex-1">
+          <h3 class="text-base sm:text-lg font-bold text-slate-900 truncate">{{ task.title }}</h3>
+          <p class="text-xs text-slate-500 mt-0.5 truncate">执行时间：{{ formatTimeAgo(task.createdAt) }}</p>
         </div>
-        <button type="button" class="p-2 rounded-full hover:bg-slate-200/70 text-slate-500" @click="emit('close')">
-          <X class="w-5 h-5" />
+        <button
+          type="button"
+          data-testid="close-task-detail-modal-btn"
+          class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+          aria-label="关闭任务详情弹窗"
+          title="关闭"
+          @click="emit('close')"
+        >
+          <X class="w-5 h-5 stroke-[2.4]" />
         </button>
       </div>
 
-      <div class="p-6 space-y-4 max-h-[65vh] overflow-y-auto">
+      <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
         <div class="rounded-2xl bg-blue-50/70 border border-blue-100 p-4 text-sm text-blue-950 font-medium leading-relaxed">
           {{ task.summary }}
         </div>
@@ -51,10 +59,10 @@ const emit = defineEmits<{
         </div>
       </div>
 
-      <div class="px-6 py-4 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+      <div class="panlema-modal-footer px-4 sm:px-6 py-3.5 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
         <button
           type="button"
-          class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm"
+          class="min-h-[42px] px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm"
           @click="emit('close')"
         >
           看完了，关闭

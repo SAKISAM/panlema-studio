@@ -113,44 +113,44 @@ async function handleDeactivate() {
   <div
     v-if="visible"
     data-testid="rights-modal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-[#E2DAC9]">
-      <!-- Header -->
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-3xl shadow-2xl border border-[#E2DAC9]">
+      <!-- Sticky Header -->
       <div
-        class="px-6 py-5 text-white relative"
+        class="panlema-modal-header px-4 sm:px-6 py-4 sm:py-5 text-white"
         :class="
           isVip
             ? 'bg-gradient-to-r from-[#B45309] via-[#D97706] to-[#1E3A8A]'
             : 'bg-gradient-to-r from-[#1769F5] via-[#1254CC] to-[#1E3A8A]'
         "
       >
-        <button
-          type="button"
-          data-testid="close-rights-modal-btn"
-          class="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 transition"
-          aria-label="关闭弹窗"
-          @click="emit('close')"
-        >
-          <X class="w-4 h-4" />
-        </button>
-
-        <div class="flex items-center gap-3 pr-8">
-          <BrandMark size="md" badge />
-          <div>
-            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8B800]/25 border border-[#F8B800]/60 text-[#FEF3C7] text-[11px] font-extrabold mb-1">
-              <Crown class="w-3.5 h-3.5 text-[#F8B800]" />
-              {{ isVip ? '盘了嘛 VIP 升级版 · 已激活' : '盘了嘛 VIP 激活码解锁' }}
+        <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <BrandMark size="md" badge class="shrink-0" />
+          <div class="min-w-0 flex-1">
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8B800]/25 border border-[#F8B800]/60 text-[#FEF3C7] text-[11px] font-extrabold mb-1 max-w-full truncate">
+              <Crown class="w-3.5 h-3.5 text-[#F8B800] shrink-0" />
+              <span class="truncate">{{ isVip ? '盘了嘛 VIP 升级版 · 已激活' : '盘了嘛 VIP 激活码解锁' }}</span>
             </div>
-            <h2 class="text-xl sm:text-2xl font-extrabold tracking-tight">
+            <h2 class="text-base sm:text-2xl font-extrabold tracking-tight truncate">
               {{ isVip ? '盘了嘛 VIP 权益已全部解锁' : '输入 VIP 激活码解锁升级版功能' }}
             </h2>
           </div>
         </div>
+        <button
+          type="button"
+          data-testid="close-rights-modal-btn"
+          class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+          aria-label="关闭弹窗"
+          title="关闭弹窗"
+          @click="emit('close')"
+        >
+          <X class="w-5 h-5 stroke-[2.4]" />
+        </button>
       </div>
 
-      <div class="p-6 space-y-5">
+      <div class="panlema-modal-body p-4 sm:p-6 space-y-5">
         <!-- Triggered Feature Notice (when blocked on a specific VIP action) -->
         <div
           v-if="!isVip && featureName"
@@ -383,46 +383,71 @@ async function handleDeactivate() {
           </button>
         </div>
       </div>
+
+      <!-- Fixed Bottom Close Bar -->
+      <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#E2DAC9] bg-[#FCFBF7] flex items-center justify-end gap-2">
+        <button
+          type="button"
+          class="min-h-[42px] px-5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 font-bold text-xs sm:text-sm transition"
+          @click="emit('close')"
+        >
+          关闭
+        </button>
+      </div>
     </div>
 
     <!-- Click-to-Zoom WeCom QR Lightbox -->
     <div
       v-if="showQrLightbox"
       data-testid="teacher-wecom-qr-lightbox"
-      class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+      class="panlema-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs"
       @click.self="showQrLightbox = false"
     >
-      <div class="bg-white rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl border border-[#E2DAC9] relative">
-        <button
-          type="button"
-          data-testid="close-qr-lightbox-btn"
-          class="absolute top-3.5 right-3.5 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
-          aria-label="关闭大图预览"
-          @click="showQrLightbox = false"
-        >
-          <X class="w-4 h-4" />
-        </button>
-
-        <div class="space-y-1 pt-1">
-          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">
-            <MessageCircle class="w-3.5 h-3.5 text-[#07C160]" />
-            网盘指导老师企业微信
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-sm shadow-2xl border border-[#E2DAC9]">
+        <div class="panlema-modal-header px-4 sm:px-5 py-3.5 border-b border-[#EFE9DC] bg-[#FCFBF7]">
+          <div class="min-w-0 flex-1">
+            <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">
+              <MessageCircle class="w-3.5 h-3.5 text-[#07C160] shrink-0" />
+              <span class="truncate">网盘指导老师企业微信</span>
+            </div>
+            <h3 class="text-sm sm:text-base font-extrabold text-[#1F2437] truncate mt-0.5">微信扫一扫 · 获取 VIP 激活码</h3>
           </div>
-          <h3 class="text-base font-extrabold text-[#1F2437]">微信扫一扫 · 获取 VIP 激活码</h3>
+          <button
+            type="button"
+            data-testid="close-qr-lightbox-btn"
+            class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+            aria-label="关闭大图预览"
+            title="关闭大图预览"
+            @click="showQrLightbox = false"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
 
-        <div class="mx-auto w-64 h-64 rounded-2xl bg-white border-2 border-emerald-200 p-3 shadow-inner flex items-center justify-center">
-          <img
-            :src="TEACHER_QR_SRC"
-            data-testid="teacher-wecom-qr-lightbox-img"
-            alt="网盘指导老师企业微信二维码大图"
-            class="w-full h-full object-contain"
-          />
+        <div class="panlema-modal-body p-5 text-center space-y-4">
+          <div class="mx-auto w-56 h-56 max-w-full rounded-2xl bg-white border-2 border-emerald-200 p-3 shadow-inner flex items-center justify-center">
+            <img
+              :src="TEACHER_QR_SRC"
+              data-testid="teacher-wecom-qr-lightbox-img"
+              alt="网盘指导老师企业微信二维码大图"
+              class="w-full h-full object-contain"
+            />
+          </div>
+
+          <p class="text-xs text-slate-600 leading-relaxed">
+            打开手机微信扫一扫，添加网盘指导老师企业微信，备注<strong class="text-[#1769F5]">「盘了嘛VIP」</strong>即可领取激活码。
+          </p>
         </div>
 
-        <p class="text-xs text-slate-600 leading-relaxed">
-          打开手机微信扫一扫，添加网盘指导老师企业微信，备注<strong class="text-[#1769F5]">「盘了嘛VIP」</strong>即可领取激活码。
-        </p>
+        <div class="panlema-modal-footer px-5 py-3 border-t border-[#EFE9DC] bg-[#FCFBF7]">
+          <button
+            type="button"
+            class="w-full min-h-[42px] py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition"
+            @click="showQrLightbox = false"
+          >
+            关闭大图预览
+          </button>
+        </div>
       </div>
     </div>
   </div>

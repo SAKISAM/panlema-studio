@@ -401,44 +401,46 @@ async function handleCreateSandbox() {
   <div
     v-if="visible"
     data-testid="add-account-modal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 overflow-y-auto"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs"
     @click.self="handleClose"
   >
-    <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] my-auto overflow-hidden">
-      <!-- Header -->
-      <div class="px-6 py-5 border-b border-[#EAE6DF] flex items-center justify-between bg-[#FAF9F6]">
-        <div>
-          <h3 class="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-            绑定我的网盘
-            <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+      <!-- Sticky Header -->
+      <div class="panlema-modal-header px-4 sm:px-6 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6]">
+        <div class="min-w-0 flex-1">
+          <h3 class="text-base sm:text-xl font-extrabold text-slate-900 flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span>绑定我的网盘</span>
+            <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[11px] sm:text-xs font-bold shrink-0">
               {{ isAndroidApp ? '单机直登' : '零门槛扫码' }}
             </span>
           </h3>
-          <p class="text-xs text-slate-500 mt-0.5">
+          <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-2">
             {{ isAndroidApp ? '登录凭证只保存在你自己的手机本地存储中，绝不上传任何第三方服务器' : '登录凭证只保存在你自己的电脑本地数据库，绝不上传任何第三方服务器' }}
           </p>
         </div>
         <button
           type="button"
           data-testid="close-add-account-modal"
-          class="p-2 rounded-full hover:bg-slate-200/70 text-slate-500 transition"
+          class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+          aria-label="关闭绑定网盘弹窗"
+          title="关闭"
           @click="handleClose"
         >
-          <X class="w-5 h-5" />
+          <X class="w-5 h-5 stroke-[2.4]" />
         </button>
       </div>
 
       <!-- Mode Switcher Tabs -->
-      <div class="px-6 pt-3.5 bg-white">
+      <div class="px-4 sm:px-6 pt-3 pb-1 bg-white shrink-0">
         <div
-          class="grid gap-2 p-1.5 rounded-2xl bg-[#F4F2ED] border border-[#EAE6DF]"
+          class="grid gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#F4F2ED] border border-[#EAE6DF]"
           :class="isAndroidApp ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-[1.35fr_1fr]'"
         >
           <button
             v-if="isAndroidApp"
             type="button"
             data-testid="tab-webview-bind"
-            class="min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            class="min-h-[42px] py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition text-center leading-snug"
             :class="
               activeTab === 'webview'
                 ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-600/15'
@@ -453,7 +455,7 @@ async function handleCreateSandbox() {
           <button
             type="button"
             data-testid="tab-qr-bind"
-            class="min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            class="min-h-[42px] py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition text-center leading-snug"
             :class="
               activeTab === 'qr'
                 ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-600/15'
@@ -467,7 +469,7 @@ async function handleCreateSandbox() {
           <button
             type="button"
             data-testid="tab-cookie-bind"
-            class="min-h-[44px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+            class="min-h-[42px] py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition text-center leading-snug"
             :class="
               activeTab === 'cookie'
                 ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300/60'
@@ -481,8 +483,8 @@ async function handleCreateSandbox() {
         </div>
       </div>
 
-      <!-- Body -->
-      <div class="px-6 py-4 space-y-4 max-h-[82vh] overflow-y-auto">
+      <!-- Scrollable Body -->
+      <div class="panlema-modal-body px-4 sm:px-6 py-4 space-y-4">
         <!-- ══════════ TAB 0 (ANDROID DEFAULT): NATIVE OFFICIAL WEBVIEW LOGIN ══════════ -->
         <div v-if="activeTab === 'webview'" class="space-y-4" data-testid="webview-bind-panel">
           <div class="rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 p-4 space-y-1.5">
@@ -545,12 +547,12 @@ async function handleCreateSandbox() {
         <!-- ══════════ TAB 1: QR CODE SCAN BINDING (DEFAULT ON DESKTOP) ══════════ -->
         <div v-else-if="activeTab === 'qr'" class="space-y-3.5" data-testid="qr-bind-panel">
           <!-- Provider Switcher -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-2">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 data-testid="qr-provider-quark"
-                class="px-4 py-2.5 rounded-2xl border-2 text-sm font-extrabold flex items-center gap-2 transition"
+                class="px-3.5 py-2 rounded-2xl border-2 text-xs sm:text-sm font-extrabold flex items-center gap-1.5 transition"
                 :class="
                   qrProvider === 'quark'
                     ? 'border-indigo-600 bg-indigo-50 text-indigo-800 shadow-xs'
@@ -862,22 +864,26 @@ async function handleCreateSandbox() {
             保存真实网盘账号
           </button>
         </div>
+      </div>
 
-        <!-- Bottom Sandbox Shortcut -->
-        <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-[#EAE6DF]">
-          <span class="text-xs text-slate-500">
-            只想先演练全流程，暂时不绑真实网盘？
-          </span>
-          <button
-            type="button"
-            :disabled="saving"
-            class="inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs transition shrink-0"
-            @click="handleCreateSandbox"
-          >
-            <Sparkles class="w-3.5 h-3.5 text-amber-600" />
-            一键创建演示沙盒网盘
-          </button>
-        </div>
+      <!-- Fixed Bottom Footer: Sandbox Shortcut + Close -->
+      <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          :disabled="saving"
+          class="min-h-[40px] inline-flex items-center justify-center gap-1.5 py-2 px-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs transition shrink-0"
+          @click="handleCreateSandbox"
+        >
+          <Sparkles class="w-3.5 h-3.5 text-amber-600" />
+          一键创建演示沙盒
+        </button>
+        <button
+          type="button"
+          class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 font-bold text-xs transition shrink-0"
+          @click="handleClose"
+        >
+          关闭
+        </button>
       </div>
     </div>
   </div>

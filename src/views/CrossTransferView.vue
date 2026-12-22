@@ -635,16 +635,23 @@ onUnmounted(() => {
     </section>
 
     <!-- CrossTransferDetail Modal -->
-    <div v-if="detailJob" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="detailJob = null">
-      <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h3 class="font-extrabold text-base">跨盘搬运分片明细（CrossTransferDetail）</h3>
-            <p class="text-xs text-slate-300">{{ detailJob.sourceAccountName }} → {{ detailJob.targetAccountName }} ({{ detailJob.targetDirPath }})</p>
+    <div v-if="detailJob" data-testid="cross-transfer-detail-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="detailJob = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base truncate">跨盘搬运分片明细</h3>
+            <p class="text-xs text-slate-300 truncate mt-0.5">{{ detailJob.sourceAccountName }} → {{ detailJob.targetAccountName }} ({{ detailJob.targetDirPath }})</p>
           </div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="detailJob = null"><X class="w-5 h-5" /></button>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭跨盘搬运明细弹窗"
+            @click="detailJob = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-6 overflow-y-auto space-y-3">
+        <div class="panlema-modal-body p-4 sm:p-6 space-y-3">
           <div
             v-for="(item, idx) in detailJob.items"
             :key="`${item.fileId}-${idx}`"
@@ -692,13 +699,16 @@ onUnmounted(() => {
             <div class="flex justify-between gap-2 text-[11px]">
               <span class="text-slate-500 shrink-0">{{ formatBytes(item.sizeBytes) }}</span>
               <span
-                class="text-right"
+                class="text-right break-words min-w-0"
                 :class="item.status === 'failed' ? 'text-rose-700 font-semibold' : 'text-slate-500'"
               >
                 {{ item.message }}
               </span>
             </div>
           </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="detailJob = null">关闭</button>
         </div>
       </div>
     </div>

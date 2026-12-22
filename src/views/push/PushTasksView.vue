@@ -352,13 +352,23 @@ onMounted(() => {
     </div>
 
     <!-- Create Task Modal (with Account Presets) -->
-    <div v-if="showCreateModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="showCreateModal = false">
-      <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div class="font-extrabold text-base flex items-center gap-2"><Bot class="w-5 h-5 text-amber-300" /> 新建自动发帖任务</div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="showCreateModal = false"><X class="w-5 h-5" /></button>
+    <div v-if="showCreateModal" data-testid="push-create-task-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="showCreateModal = false">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="font-extrabold text-sm sm:text-base flex items-center gap-2 min-w-0 flex-1">
+            <Bot class="w-5 h-5 text-amber-300 shrink-0" />
+            <span class="truncate">新建自动发帖任务</span>
+          </div>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭新建任务弹窗"
+            @click="showCreateModal = false"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+        <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-bold text-slate-600 mb-1">任务名称</label>
@@ -414,26 +424,32 @@ onMounted(() => {
             <input v-model="newTask.autoPopulateCategory" type="checkbox" class="rounded text-blue-600" />
             创建后自动把该分类下已有分发资源装入本任务资源池
           </label>
-
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" class="px-4 py-2 rounded-xl border border-[#DFDBD2] text-xs font-bold" @click="showCreateModal = false">取消</button>
-            <button type="button" class="px-5 py-2 rounded-xl bg-blue-600 text-white text-xs font-extrabold" @click="handleCreateTask">创建任务</button>
-          </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3.5 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end gap-2">
+          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 text-xs font-bold" @click="showCreateModal = false">取消</button>
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold" @click="handleCreateTask">创建任务</button>
         </div>
       </div>
     </div>
 
     <!-- Task Resource Pool Drawer/Modal -->
-    <div v-if="activePoolTask" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="activePoolTask = null">
-      <div class="bg-white rounded-3xl max-w-3xl w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <div class="font-extrabold text-base">任务发帖资源池管理 · {{ activePoolTask.name }}</div>
-            <div class="text-xs text-slate-300">支持添加待发资源、取消排期与一键重新发布</div>
+    <div v-if="activePoolTask" data-testid="push-task-pool-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="activePoolTask = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-3xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <div class="font-extrabold text-sm sm:text-base truncate">任务发帖资源池管理 · {{ activePoolTask.name }}</div>
+            <div class="text-xs text-slate-300 truncate mt-0.5">支持添加待发资源、取消排期与一键重新发布</div>
           </div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="activePoolTask = null"><X class="w-5 h-5" /></button>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭资源池弹窗"
+            @click="activePoolTask = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <div class="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+        <div class="panlema-modal-body p-4 sm:p-5 space-y-4">
           <!-- Add from Push Resources -->
           <div class="rounded-2xl bg-blue-50/50 border border-blue-200 p-4 space-y-2.5">
             <div class="text-xs font-extrabold text-blue-900">从分发资源中心快速入池：</div>
@@ -482,6 +498,9 @@ onMounted(() => {
               </div>
             </div>
           </div>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="activePoolTask = null">关闭</button>
         </div>
       </div>
     </div>

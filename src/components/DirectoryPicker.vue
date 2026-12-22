@@ -201,19 +201,19 @@ watch(
     <Teleport to="body">
       <div
         v-if="showBrowser && account"
-        class="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+        class="panlema-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs"
         @click.self="showBrowser = false"
       >
         <div
-          class="bg-white rounded-3xl max-w-xl w-full max-h-[82vh] flex flex-col shadow-2xl border border-[#EAE6DF] overflow-hidden"
+          class="panlema-modal-panel bg-white rounded-3xl max-w-xl shadow-2xl border border-[#EAE6DF]"
           data-testid="dir-picker-modal"
         >
-          <!-- Header -->
-          <div class="px-5 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6] flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2">
+          <!-- Sticky Header -->
+          <div class="panlema-modal-header px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#EAE6DF] bg-[#FAF9F6]">
+            <div class="min-w-0 flex-1">
+              <h3 class="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2 min-w-0">
                 <FolderOpen class="w-4 h-4 text-blue-600 shrink-0" />
-                选择目标目录 · {{ account.name }}
+                <span class="truncate">选择目标目录 · {{ account.name }}</span>
               </h3>
               <p class="text-xs text-slate-500 truncate mt-0.5 font-mono">
                 当前位置：{{ currentCrumb.path }}
@@ -221,15 +221,18 @@ watch(
             </div>
             <button
               type="button"
-              class="p-1.5 rounded-full hover:bg-slate-200/70 text-slate-500"
+              data-testid="close-dir-picker-btn"
+              class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+              aria-label="关闭目录选择"
+              title="关闭目录选择"
               @click="showBrowser = false"
             >
-              <X class="w-5 h-5" />
+              <X class="w-5 h-5 stroke-[2.4]" />
             </button>
           </div>
 
           <!-- Breadcrumb & Toolbar -->
-          <div class="px-5 py-3 border-b border-[#EAE6DF] bg-white flex flex-wrap items-center justify-between gap-2">
+          <div class="px-4 sm:px-5 py-2.5 sm:py-3 border-b border-[#EAE6DF] bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div class="flex items-center gap-1 flex-wrap text-xs">
               <button
                 type="button"
@@ -281,21 +284,21 @@ watch(
           <!-- Inline Mkdir Form -->
           <div
             v-if="showMkdir"
-            class="px-5 py-3 bg-amber-50/60 border-b border-amber-200/70 flex items-center gap-2"
+            class="px-4 sm:px-5 py-3 bg-amber-50/60 border-b border-amber-200/70 flex items-center gap-2 shrink-0"
           >
             <input
               v-model="newFolderName"
               type="text"
               data-testid="dir-picker-mkdir-input"
               placeholder="输入新建文件夹名称..."
-              class="flex-1 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+              class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-amber-400/30"
               @keyup.enter="handleCreateFolder"
             />
             <button
               type="button"
               data-testid="dir-picker-mkdir-confirm"
               :disabled="creatingFolder || !newFolderName.trim()"
-              class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1"
+              class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1 shrink-0"
               @click="handleCreateFolder"
             >
               <Loader2 v-if="creatingFolder" class="w-3.5 h-3.5 animate-spin" />
@@ -304,7 +307,7 @@ watch(
           </div>
 
           <!-- Folder List -->
-          <div class="p-4 overflow-y-auto flex-1 space-y-1.5 min-h-[220px]">
+          <div class="panlema-modal-body p-3.5 sm:p-4 space-y-1.5 min-h-[160px]">
             <div v-if="loading" class="py-12 flex flex-col items-center justify-center text-slate-400 gap-2 text-xs">
               <Loader2 class="w-6 h-6 animate-spin text-blue-600" />
               正在加载云端目录...
@@ -362,12 +365,12 @@ watch(
           </div>
 
           <!-- Footer -->
-          <div class="px-5 py-3.5 border-t border-[#EAE6DF] bg-[#FAF9F6] flex items-center justify-between gap-2">
+          <div class="panlema-modal-footer px-4 sm:px-5 py-3 sm:py-3.5 border-t border-[#EAE6DF] bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span class="text-xs text-slate-500 font-mono truncate">{{ currentCrumb.path }}</span>
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
-                class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs"
+                class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 font-semibold text-xs"
                 @click="showBrowser = false"
               >
                 取消
@@ -375,7 +378,7 @@ watch(
               <button
                 type="button"
                 data-testid="dir-picker-confirm-btn"
-                class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                class="min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5"
                 @click="selectCurrentDir"
               >
                 <Check class="w-3.5 h-3.5" />

@@ -28,6 +28,7 @@ import {
   RefreshCw,
   PlusSquare,
   RotateCcw,
+  X,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -673,23 +674,37 @@ onMounted(() => {
     <!-- Long-Press Image Save Modal for Mobile -->
     <div
       v-if="showLongPressModal"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4"
+      data-testid="long-press-image-modal"
+      class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-xs"
       @click.self="showLongPressModal = false"
     >
-      <div class="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3 text-center shadow-2xl">
-        <div class="font-extrabold text-base text-slate-900">📱 长按下方高清图保存到手机相册</div>
-        <img :src="cardDataUrl" alt="推广配图原图" class="rounded-2xl max-h-[60vh] mx-auto shadow-md" />
-        <div class="grid grid-cols-2 gap-2 pt-1">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-sm shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 py-3.5 border-b border-[#EAE6DF] bg-[#FAF9F6]">
+          <div class="font-extrabold text-sm text-slate-900 truncate min-w-0 flex-1">📱 长按高清图保存到相册</div>
           <button
             type="button"
-            class="py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs"
+            data-testid="close-long-press-modal-btn"
+            class="panlema-modal-close-btn bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-700"
+            aria-label="关闭配图保存弹窗"
+            @click="showLongPressModal = false"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
+        </div>
+        <div class="panlema-modal-body p-4 text-center">
+          <img :src="cardDataUrl" alt="推广配图原图" class="rounded-2xl max-h-[55dvh] max-w-full mx-auto shadow-md object-contain" />
+        </div>
+        <div class="panlema-modal-footer px-4 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            class="min-h-[42px] py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs"
             @click="downloadCardImage('panlema-promo')"
           >
             直接下载 PNG
           </button>
           <button
             type="button"
-            class="py-2.5 rounded-xl bg-slate-100 text-slate-800 font-bold text-xs"
+            class="min-h-[42px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-800 font-bold text-xs"
             @click="showLongPressModal = false"
           >
             存好了，关闭

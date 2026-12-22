@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   ChevronRight,
   RefreshCw,
+  X,
 } from 'lucide-vue-next';
 
 const toast = useToast();
@@ -345,22 +346,34 @@ onMounted(async () => {
     </section>
 
     <!-- Double Safety Confirmation Modal -->
-    <div v-if="showSafetyConfirm" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="showSafetyConfirm = false">
-      <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-rose-200 space-y-4">
-        <div class="flex items-center gap-2.5 text-rose-700">
-          <ShieldAlert class="w-6 h-6 shrink-0" />
-          <h3 class="font-extrabold text-base">防误删二次确认</h3>
+    <div v-if="showSafetyConfirm" data-testid="ad-remove-confirm-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="showSafetyConfirm = false">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-md shadow-2xl border border-rose-200">
+        <div class="panlema-modal-header px-4 sm:px-6 py-4 border-b border-rose-100 bg-rose-50/60">
+          <div class="flex items-center gap-2.5 text-rose-700 min-w-0 flex-1">
+            <ShieldAlert class="w-6 h-6 shrink-0" />
+            <h3 class="font-extrabold text-base truncate">防误删二次确认</h3>
+          </div>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white hover:bg-rose-100 border border-rose-200 text-rose-700"
+            aria-label="关闭确认弹窗"
+            @click="showSafetyConfirm = false"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
-        <p class="text-sm text-slate-600 leading-relaxed">
-          确认从「<strong>{{ currentAccount?.name }}</strong>」永久清理这 <strong>{{ checkedIds.length }}</strong> 个命中的广告文件吗？
-        </p>
-        <div class="flex gap-3 pt-1">
-          <button type="button" class="flex-1 py-2.5 rounded-xl bg-slate-100 font-bold text-sm text-slate-700" @click="showSafetyConfirm = false">我再检查下</button>
+        <div class="panlema-modal-body p-4 sm:p-6">
+          <p class="text-sm text-slate-600 leading-relaxed">
+            确认从「<strong>{{ currentAccount?.name }}</strong>」永久清理这 <strong>{{ checkedIds.length }}</strong> 个命中的广告文件吗？
+          </p>
+        </div>
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3.5 border-t border-rose-100 bg-[#FAF9F6] flex gap-2.5">
+          <button type="button" class="flex-1 min-h-[42px] py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] font-bold text-sm text-slate-700" @click="showSafetyConfirm = false">取消</button>
           <button
             type="button"
             data-testid="ad-remove-confirm-delete-btn"
             :disabled="executing"
-            class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm inline-flex items-center justify-center gap-1.5"
+            class="flex-1 min-h-[42px] py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm inline-flex items-center justify-center gap-1.5"
             @click="handleConfirmDelete"
           >
             <Loader2 v-if="executing" class="w-4 h-4 animate-spin" />

@@ -72,32 +72,34 @@ onUnmounted(() => {
   <div
     v-if="props.visible"
     data-testid="pwa-install-modal"
-    class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 p-3 sm:p-4 backdrop-blur-xs"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-[#EAE6DF] overflow-hidden">
-      <!-- Header -->
-      <div class="px-5 py-4 bg-gradient-to-r from-[#1769F5] to-[#1254CC] text-white flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5">
-          <div class="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-md shadow-2xl border border-[#EAE6DF]">
+      <!-- Sticky Header -->
+      <div class="panlema-modal-header px-4 sm:px-5 py-3.5 sm:py-4 bg-gradient-to-r from-[#1769F5] to-[#1254CC] text-white">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
             <Smartphone class="w-5 h-5 text-amber-300" />
           </div>
-          <div>
-            <h3 class="font-extrabold text-base leading-tight">📲 添加到手机桌面</h3>
-            <p class="text-xs text-blue-100 mt-0.5">免下载安装包 · 1 秒变成桌面独立 App 图标</p>
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base leading-tight truncate">📲 添加到手机桌面</h3>
+            <p class="text-[11px] sm:text-xs text-blue-100 mt-0.5 truncate">免下载安装包 · 1 秒变成桌面独立 App 图标</p>
           </div>
         </div>
         <button
           type="button"
           data-testid="close-pwa-modal-btn"
-          class="p-1.5 rounded-full bg-white/15 hover:bg-white/25 transition"
+          class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+          aria-label="关闭添加到桌面弹窗"
+          title="关闭"
           @click="emit('close')"
         >
-          <X class="w-4 h-4" />
+          <X class="w-5 h-5 stroke-[2.4]" />
         </button>
       </div>
 
-      <div class="p-5 space-y-4">
+      <div class="panlema-modal-body p-4 sm:p-5 space-y-3.5">
         <div
           v-if="isStandalone || installed"
           class="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-center gap-3 text-emerald-800 text-sm font-bold"
@@ -174,12 +176,15 @@ onUnmounted(() => {
           </ol>
         </div>
 
+      </div>
+
+      <div class="panlema-modal-footer px-4 sm:px-5 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6]">
         <button
           type="button"
-          class="w-full py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition"
+          class="w-full min-h-[42px] py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm transition"
           @click="emit('close')"
         >
-          我知道了，先继续使用
+          我知道了，关闭
         </button>
       </div>
     </div>

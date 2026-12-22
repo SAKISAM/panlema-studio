@@ -64,50 +64,50 @@ function handleBackdropClick() {
   <div
     v-if="visible && updateInfo"
     data-testid="app-update-modal"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs"
     @click.self="handleBackdropClick"
   >
-    <div class="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-[#E2DAC9]">
-      <!-- Header -->
-      <div class="px-6 py-5 bg-gradient-to-r from-[#1769F5] via-[#1254CC] to-[#1E3A8A] text-white relative">
-        <button
-          v-if="!isForce && !isOtaBusy"
-          type="button"
-          data-testid="app-update-close-btn"
-          class="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 transition"
-          aria-label="关闭更新弹窗"
-          @click="emit('close')"
-        >
-          <X class="w-4 h-4" />
-        </button>
-
-        <div class="flex items-center gap-3 pr-8">
-          <BrandMark size="md" badge />
-          <div class="min-w-0">
-            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8B800]/25 border border-[#F8B800]/60 text-[#FEF3C7] text-[11px] font-extrabold mb-1">
-              <Sparkles class="w-3.5 h-3.5 text-[#F8B800]" />
-              {{ isForce ? '重要版本更新' : canOta ? '支持应用内秒级热更新' : '盘了嘛工作台 · 新版本可用' }}
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-lg shadow-2xl border border-[#E2DAC9]">
+      <!-- Sticky Header -->
+      <div class="panlema-modal-header px-4 sm:px-6 py-4 sm:py-5 bg-gradient-to-r from-[#1769F5] via-[#1254CC] to-[#1E3A8A] text-white">
+        <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <BrandMark size="md" badge class="shrink-0" />
+          <div class="min-w-0 flex-1">
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8B800]/25 border border-[#F8B800]/60 text-[#FEF3C7] text-[11px] font-extrabold mb-1 max-w-full truncate">
+              <Sparkles class="w-3.5 h-3.5 text-[#F8B800] shrink-0" />
+              <span class="truncate">{{ isForce ? '重要版本更新' : canOta ? '支持应用内秒级热更新' : '盘了嘛工作台 · 新版本可用' }}</span>
             </div>
-            <h2 class="text-xl font-extrabold tracking-tight truncate" data-testid="app-update-title">
+            <h2 class="text-lg sm:text-xl font-extrabold tracking-tight truncate" data-testid="app-update-title">
               发现新版本 v{{ updateInfo.latestVersion }}
             </h2>
-            <p v-if="updateInfo.releasedAt" class="text-[11px] text-blue-100 mt-0.5">
+            <p v-if="updateInfo.releasedAt" class="text-[11px] text-blue-100 mt-0.5 truncate">
               发布日期：{{ updateInfo.releasedAt }}
             </p>
           </div>
         </div>
+        <button
+          v-if="!isForce && !isOtaBusy"
+          type="button"
+          data-testid="app-update-close-btn"
+          class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+          aria-label="关闭更新弹窗"
+          title="关闭更新弹窗"
+          @click="emit('close')"
+        >
+          <X class="w-5 h-5 stroke-[2.4]" />
+        </button>
       </div>
 
-      <!-- Body -->
-      <div class="p-6 space-y-5">
+      <!-- Scrollable Body -->
+      <div class="panlema-modal-body p-4 sm:p-6 space-y-4 sm:space-y-5">
         <!-- Version Comparison Capsule -->
-        <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-extrabold">
+            <span class="px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-extrabold">
               当前版本 v{{ updateInfo.currentVersion }}
             </span>
             <ArrowRight class="w-4 h-4 text-slate-400 shrink-0" />
-            <span class="px-3 py-1 rounded-full bg-[#EEF4FF] border border-[#BFDBFE] text-[#1254CC] text-xs font-extrabold">
+            <span class="px-2.5 py-1 rounded-full bg-[#EEF4FF] border border-[#BFDBFE] text-[#1254CC] text-xs font-extrabold">
               最新版本 v{{ updateInfo.latestVersion }}
             </span>
           </div>
@@ -129,7 +129,7 @@ function handleBackdropClick() {
         <!-- Release Notes -->
         <div class="space-y-2.5">
           <div class="text-xs font-extrabold text-[#1F2437]">本次更新内容</div>
-          <ul class="rounded-2xl bg-[#F8FAFF] border border-[#DCE8FF] p-4 space-y-2">
+          <ul class="rounded-2xl bg-[#F8FAFF] border border-[#DCE8FF] p-3.5 sm:p-4 space-y-2">
             <li
               v-for="(note, idx) in displayNotes"
               :key="idx"
@@ -156,7 +156,7 @@ function handleBackdropClick() {
         >
           <div class="flex items-center justify-between gap-2 text-xs font-extrabold">
             <span
-              class="flex items-center gap-1.5"
+              class="flex items-center gap-1.5 min-w-0"
               :class="
                 otaStage === 'error'
                   ? 'text-rose-800'
@@ -165,12 +165,12 @@ function handleBackdropClick() {
                   : 'text-blue-900'
               "
             >
-              <Loader2 v-if="isOtaBusy" class="w-4 h-4 animate-spin text-blue-600" />
-              <CheckCircle2 v-else-if="otaStage === 'ready'" class="w-4 h-4 text-emerald-600" />
-              <ShieldAlert v-else class="w-4 h-4 text-rose-600" />
-              {{ otaState?.message || '正在处理应用内热更新...' }}
+              <Loader2 v-if="isOtaBusy" class="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+              <CheckCircle2 v-else-if="otaStage === 'ready'" class="w-4 h-4 text-emerald-600 shrink-0" />
+              <ShieldAlert v-else class="w-4 h-4 text-rose-600 shrink-0" />
+              <span class="truncate">{{ otaState?.message || '正在处理应用内热更新...' }}</span>
             </span>
-            <span v-if="otaStage !== 'error'" class="font-mono text-[11px] text-slate-600">
+            <span v-if="otaStage !== 'error'" class="font-mono text-[11px] text-slate-600 shrink-0">
               {{ otaState?.percent ?? 0 }}%
             </span>
           </div>
@@ -182,75 +182,75 @@ function handleBackdropClick() {
             />
           </div>
         </div>
+      </div>
 
-        <!-- Action Buttons -->
-        <div class="space-y-2.5 pt-1">
-          <!-- OTA Ready -> Relaunch -->
+      <!-- Fixed Action Footer -->
+      <div class="panlema-modal-footer px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[#E2DAC9] bg-[#FCFBF7] space-y-2">
+        <!-- OTA Ready -> Relaunch -->
+        <button
+          v-if="canOta && otaStage === 'ready'"
+          type="button"
+          data-testid="app-update-relaunch-btn"
+          class="w-full min-h-[44px] py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer"
+          @click="emit('relaunchOta')"
+        >
+          <RotateCw class="w-4 h-4 shrink-0" />
+          热更新已就绪，立即重启生效
+        </button>
+
+        <!-- OTA Eligible -> One-Click Hot Update -->
+        <button
+          v-else-if="canOta"
+          type="button"
+          data-testid="app-update-ota-btn"
+          :disabled="isOtaBusy"
+          class="w-full min-h-[44px] py-3 px-4 rounded-2xl bg-gradient-to-r from-[#1769F5] to-indigo-600 hover:from-[#1254CC] hover:to-indigo-700 disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#1769F5]/25 transition cursor-pointer"
+          @click="emit('applyOta')"
+        >
+          <Loader2 v-if="isOtaBusy" class="w-4 h-4 animate-spin shrink-0" />
+          <Zap v-else class="w-4 h-4 text-amber-300 shrink-0" />
+          <span>{{
+            isOtaBusy
+              ? '正在下载并校验热更新...'
+              : otaStage === 'error'
+              ? '重试应用内热更新'
+              : '一键应用内热更新（几秒生效，免重装）'
+          }}</span>
+        </button>
+
+        <!-- Standard Plan A Download Button (Fallback / Non-OTA / Android / Web / Old Shell) -->
+        <button
+          v-if="!canOta || otaStage === 'error'"
+          type="button"
+          data-testid="app-update-download-btn"
+          :class="
+            canOta
+              ? 'w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 border border-[#DFDBD2] text-slate-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer'
+              : 'w-full min-h-[44px] py-3 px-4 rounded-2xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#1769F5]/25 transition cursor-pointer'
+          "
+          @click="emit('download')"
+        >
+          <Download class="w-4 h-4 shrink-0" />
+          {{ canOta ? '前往下载完整安装包' : '立即去更新' }}
+        </button>
+
+        <div v-if="!isForce && !isOtaBusy" class="grid grid-cols-2 gap-2">
           <button
-            v-if="canOta && otaStage === 'ready'"
             type="button"
-            data-testid="app-update-relaunch-btn"
-            class="w-full py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer"
-            @click="emit('relaunchOta')"
+            data-testid="app-update-later-btn"
+            class="min-h-[42px] py-2.5 px-3 rounded-xl bg-white hover:bg-slate-100 border border-[#DFDBD2] text-slate-700 text-xs font-extrabold transition cursor-pointer"
+            @click="emit('close')"
           >
-            <RotateCw class="w-4 h-4" />
-            热更新已就绪，立即重启生效
+            稍后提醒
           </button>
-
-          <!-- OTA Eligible -> One-Click Hot Update -->
           <button
-            v-else-if="canOta"
             type="button"
-            data-testid="app-update-ota-btn"
-            :disabled="isOtaBusy"
-            class="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#1769F5] to-indigo-600 hover:from-[#1254CC] hover:to-indigo-700 disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#1769F5]/25 transition cursor-pointer"
-            @click="emit('applyOta')"
+            data-testid="app-update-skip-btn"
+            class="min-h-[42px] py-2.5 px-3 rounded-xl bg-white hover:bg-slate-50 border border-[#E2DAC9] text-slate-500 hover:text-slate-700 text-xs font-bold transition cursor-pointer"
+            @click="emit('skip')"
           >
-            <Loader2 v-if="isOtaBusy" class="w-4 h-4 animate-spin" />
-            <Zap v-else class="w-4 h-4 text-amber-300" />
-            {{
-              isOtaBusy
-                ? '正在下载并校验热更新...'
-                : otaStage === 'error'
-                ? '重试应用内热更新'
-                : '一键应用内热更新（几秒生效，免重装）'
-            }}
+            跳过此版本
           </button>
-
-          <!-- Standard Plan A Download Button (Fallback / Non-OTA / Android / Web / Old Shell) -->
-          <button
-            v-if="!canOta || otaStage === 'error'"
-            type="button"
-            data-testid="app-update-download-btn"
-            :class="
-              canOta
-                ? 'w-full py-2.5 px-4 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#DFDBD2] text-slate-700 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer'
-                : 'w-full py-3 px-5 rounded-2xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#1769F5]/25 transition cursor-pointer'
-            "
-            @click="emit('download')"
-          >
-            <Download class="w-4 h-4" />
-            {{ canOta ? '前往下载完整安装包' : '立即去更新' }}
-          </button>
-
-          <div v-if="!isForce && !isOtaBusy" class="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              data-testid="app-update-later-btn"
-              class="py-2.5 px-4 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#DFDBD2] text-slate-700 text-xs font-extrabold transition cursor-pointer"
-              @click="emit('close')"
-            >
-              稍后提醒
-            </button>
-            <button
-              type="button"
-              data-testid="app-update-skip-btn"
-              class="py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-[#E2DAC9] text-slate-500 hover:text-slate-700 text-xs font-bold transition cursor-pointer"
-              @click="emit('skip')"
-            >
-              跳过此版本
-            </button>
-          </div>
         </div>
       </div>
     </div>

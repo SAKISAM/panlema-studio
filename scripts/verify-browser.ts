@@ -430,16 +430,34 @@ async function main() {
     await mobilePage.screenshot({ path: path.join(SCREENSHOT_DIR, '34-mobile-express.png'), fullPage: true });
     console.log('  📸 34-mobile-express.png — 手机端 2 步极速发社媒（Canvas 配图 + 2 步大按钮）');
 
-    // Open 📋 全部功能 drawer to verify all 11 sections are preserved on mobile
+    // Open 📋 全部功能 drawer to verify all 11 sections are preserved on mobile + drawer width <= 78% + × in viewport
     await mobilePage.click('[data-testid="mobile-tab-all"]');
-    await mobilePage.waitForSelector('[data-testid="mobile-all-drawer"]');
-    await page.waitForTimeout(250);
+    await mobilePage.waitForSelector('[data-testid="mobile-all-drawer-panel"]');
+    await mobilePage.waitForTimeout(260);
     const drawerText = (await mobilePage.textContent('[data-testid="mobile-all-drawer"]')) || '';
     assert.ok(drawerText.includes('10. 多平台分发') && drawerText.includes('11. 专业设置中心'), 'Mobile drawer must preserve all 11 sections');
+    const drawerMetrics = await mobilePage.evaluate(() => {
+      const panel = document.querySelector('[data-testid="mobile-all-drawer-panel"]')?.getBoundingClientRect();
+      const closeBtn = document.querySelector('[data-testid="close-mobile-drawer-btn"]')?.getBoundingClientRect();
+      return { panel, closeBtn, vw: window.innerWidth, vh: window.innerHeight };
+    });
+    assert.ok(drawerMetrics.panel && drawerMetrics.panel.width <= drawerMetrics.vw * 0.78, `Mobile drawer too wide: ${JSON.stringify(drawerMetrics)}`);
+    assert.ok(
+      drawerMetrics.closeBtn &&
+        drawerMetrics.closeBtn.left >= 0 &&
+        drawerMetrics.closeBtn.right <= drawerMetrics.vw - 4 &&
+        drawerMetrics.closeBtn.top >= 0 &&
+        drawerMetrics.closeBtn.bottom <= drawerMetrics.vh &&
+        drawerMetrics.closeBtn.width >= 44 &&
+        drawerMetrics.closeBtn.height >= 44,
+      `Mobile drawer × button out of viewport or too small: ${JSON.stringify(drawerMetrics)}`
+    );
     await mobilePage.screenshot({ path: path.join(SCREENSHOT_DIR, '35-mobile-nav-drawer.png') });
-    console.log('  📸 35-mobile-nav-drawer.png — 手机端完整 11 大板块抽屉（零精简）');
+    await mobilePage.click('[data-testid="close-mobile-drawer-btn"]');
+    await mobilePage.waitForSelector('[data-testid="mobile-all-drawer"]', { state: 'detached' });
+    console.log('  📸 35-mobile-nav-drawer.png — 手机端完整 11 大板块抽屉（宽度<=78%、44×44关闭键视口内）');
 
-    // 13b. Android Native Mode Viewport (390x844) Verification: 5-Tab Nav, Official WebView Login Tab, 0 Horizontal Overflow
+    // 13b. Android Native Mode Viewport (360x800 & 390x844) Verification: 5-Tab Nav, Official WebView Login Tab, × In Viewport, 0 Horizontal Overflow
     const androidPage = await browser.newPage({
       viewport: { width: 390, height: 844 },
       locale: 'zh-CN',
@@ -468,7 +486,7 @@ async function main() {
     assert.ok(overflowHome <= 1, `Android home 390x844 horizontal overflow detected: ${overflowHome}px`);
     await androidPage.screenshot({ path: path.join(SCREENSHOT_DIR, '41-android-transfer-home.png') });
 
-    // Switch to 总览 (Drives) and open AddAccountModal -> verify WebView login tab is first!
+    // Switch to 总览 (Drives) and open AddAccountModal -> verify WebView login tab is first + × inside viewport!
     await androidPage.click('[data-testid="mobile-tab-overview"]');
     await androidPage.waitForSelector('[data-testid="add-account-btn"]');
     await androidPage.click('[data-testid="add-account-btn"]');
@@ -477,8 +495,33 @@ async function main() {
     await androidPage.waitForTimeout(200);
     const overflowModal = await androidPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflowModal <= 1, `Android bind modal 390x844 horizontal overflow detected: ${overflowModal}px`);
+    const bindCloseRect = await androidPage.locator('[data-testid="close-add-account-modal"]').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, vw: window.innerWidth, vh: window.innerHeight };
+    });
+    assert.ok(
+      bindCloseRect.left >= 0 && bindCloseRect.right <= bindCloseRect.vw - 4 && bindCloseRect.top >= 0 && bindCloseRect.bottom <= bindCloseRect.vh && bindCloseRect.width >= 44 && bindCloseRect.height >= 44,
+      `Android AddAccountModal × out of viewport: ${JSON.stringify(bindCloseRect)}`
+    );
     await androidPage.screenshot({ path: path.join(SCREENSHOT_DIR, '42-android-webview-bind.png') });
     await androidPage.click('[data-testid="close-add-account-modal"]');
+
+    // Also verify compact 360x800 Android viewport (drawer + RightsModal × bounds)
+    await androidPage.setViewportSize({ width: 360, height: 800 });
+    await androidPage.waitForTimeout(150);
+    await androidPage.click('[data-testid="top-rights-mode-btn"]');
+    await androidPage.waitForSelector('[data-testid="rights-modal"]');
+    const rightsCloseRect = await androidPage.locator('[data-testid="close-rights-modal-btn"]').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, vw: window.innerWidth, vh: window.innerHeight };
+    });
+    assert.ok(
+      rightsCloseRect.left >= 0 && rightsCloseRect.right <= rightsCloseRect.vw - 4 && rightsCloseRect.top >= 0 && rightsCloseRect.bottom <= rightsCloseRect.vh && rightsCloseRect.width >= 44 && rightsCloseRect.height >= 44,
+      `Android 360x800 RightsModal × out of viewport: ${JSON.stringify(rightsCloseRect)}`
+    );
+    await androidPage.click('[data-testid="close-rights-modal-btn"]');
+    await androidPage.waitForSelector('[data-testid="rights-modal"]', { state: 'detached' });
+    await androidPage.setViewportSize({ width: 390, height: 844 });
 
     // Switch to 搜盘 & 极速发文 and verify zero overflow
     await androidPage.click('[data-testid="mobile-tab-search"]');
@@ -487,7 +530,7 @@ async function main() {
     const overflowSearch = await androidPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflowSearch <= 1, `Android search 390x844 horizontal overflow detected: ${overflowSearch}px`);
     await androidPage.screenshot({ path: path.join(SCREENSHOT_DIR, '43-android-search.png') });
-    console.log('  📸 41/42/43 — 安卓独立模式 390x844（5-Tab底栏 / 官方网页一键登录首显 / 0横向溢出）');
+    console.log('  📸 41/42/43 — 安卓独立模式 360x800 & 390x844（5-Tab底栏 / 弹窗×视口内 / 0横向溢出）');
 
     // 14. Chrome / Edge MV3 Extension SidePanel Direct UI Verification
     const extHtmlPath = path.resolve(process.cwd(), 'extension', 'dist', 'sidepanel.html');

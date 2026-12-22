@@ -258,23 +258,33 @@ onMounted(() => {
     </div>
 
     <!-- MonitorDetail Modal -->
-    <div v-if="detailMonitor" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" @click.self="detailMonitor = null">
-      <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[86vh] flex flex-col shadow-2xl border border-[#EAE6DF] overflow-hidden">
-        <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div>
-            <h3 class="font-extrabold text-base">监控趋势与告警详情（MonitorDetail）</h3>
-            <p class="text-xs text-slate-300">{{ detailMonitor.title }}</p>
+    <div v-if="detailMonitor" data-testid="monitor-detail-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="detailMonitor = null">
+      <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
+        <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base truncate">监控趋势与告警详情</h3>
+            <p class="text-xs text-slate-300 truncate mt-0.5">{{ detailMonitor.title }}</p>
           </div>
-          <button type="button" class="p-1.5 rounded-full bg-white/15" @click="detailMonitor = null"><X class="w-5 h-5" /></button>
+          <button
+            type="button"
+            class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+            aria-label="关闭监控详情弹窗"
+            @click="detailMonitor = null"
+          >
+            <X class="w-5 h-5 stroke-[2.4]" />
+          </button>
         </div>
 
-        <div class="p-6 overflow-y-auto space-y-5">
+        <div class="panlema-modal-body p-4 sm:p-6 space-y-5">
           <!-- Bar Trend Visualizer -->
           <div class="space-y-2">
             <div class="text-xs font-extrabold text-slate-700">历史转存量与浏览量变化</div>
-            <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
-              <div v-for="(pt, idx) in detailMonitor.history" :key="idx" class="flex items-center gap-3 text-xs">
-                <span class="w-24 text-slate-400 shrink-0">{{ formatTimeAgo(pt.timestamp) }}</span>
+            <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3.5 sm:p-4 space-y-2.5">
+              <div v-for="(pt, idx) in detailMonitor.history" :key="idx" class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 text-xs">
+                <div class="flex items-center justify-between sm:contents">
+                  <span class="sm:w-24 text-slate-400 shrink-0">{{ formatTimeAgo(pt.timestamp) }}</span>
+                  <span class="sm:hidden font-bold text-slate-700">浏览 {{ pt.views }} / 转存 {{ pt.saves }}</span>
+                </div>
                 <div class="flex-1 h-2.5 rounded-full bg-slate-200 overflow-hidden">
                   <div
                     class="h-full rounded-full"
@@ -282,7 +292,7 @@ onMounted(() => {
                     :style="{ width: `${Math.min(100, Math.max(8, Math.round((pt.saves / Math.max(1, detailMonitor.latestSaves)) * 100)))}%` }"
                   />
                 </div>
-                <span class="w-36 text-right font-bold text-slate-700 shrink-0">浏览 {{ pt.views }} / 转存 {{ pt.saves }}</span>
+                <span class="hidden sm:inline w-36 text-right font-bold text-slate-700 shrink-0">浏览 {{ pt.views }} / 转存 {{ pt.saves }}</span>
               </div>
             </div>
           </div>
@@ -302,6 +312,10 @@ onMounted(() => {
               </div>
             </div>
           </div>
+        </div>
+
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+          <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="detailMonitor = null">关闭</button>
         </div>
       </div>
     </div>

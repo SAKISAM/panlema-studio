@@ -76,24 +76,32 @@ async function runScrape() {
 <template>
   <div
     v-if="visible"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+    data-testid="batch-scrape-modal"
+    class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="bg-white rounded-3xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-[#EAE6DF] overflow-hidden">
-      <div class="px-6 py-4 bg-gradient-to-r from-indigo-600 to-purple-600 text-white flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <Film class="w-5 h-5 text-amber-300" />
-          <div>
-            <h3 class="font-extrabold text-base">批量影视刮削（TMDB / 内置元数据库）</h3>
-            <p class="text-xs text-indigo-100">自动识别影视名、年份、季集、评分与封面海报，一键写入资源库</p>
+    <div class="panlema-modal-panel bg-white rounded-3xl max-w-3xl shadow-2xl border border-[#EAE6DF]">
+      <div class="panlema-modal-header px-4 sm:px-6 py-4 bg-gradient-to-r from-indigo-600 to-purple-600 text-white">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <Film class="w-5 h-5 text-amber-300 shrink-0" />
+          <div class="min-w-0 flex-1">
+            <h3 class="font-extrabold text-sm sm:text-base truncate">批量影视刮削（TMDB / 内置元数据库）</h3>
+            <p class="text-[11px] sm:text-xs text-indigo-100 truncate">自动识别影视名、年份、季集、评分与封面海报，一键写入资源库</p>
           </div>
         </div>
-        <button type="button" class="p-1.5 rounded-full bg-white/15 hover:bg-white/25" @click="emit('close')">
-          <X class="w-5 h-5" />
+        <button
+          type="button"
+          data-testid="close-batch-scrape-modal-btn"
+          class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
+          aria-label="关闭批量刮削弹窗"
+          title="关闭"
+          @click="emit('close')"
+        >
+          <X class="w-5 h-5 stroke-[2.4]" />
         </button>
       </div>
 
-      <div class="p-6 overflow-y-auto space-y-4">
+      <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
         <div class="space-y-2">
           <label class="block text-xs font-bold text-slate-700">待刮削的影片 / 剧集列表（每行一条）</label>
           <textarea
@@ -165,6 +173,16 @@ async function runScrape() {
             </div>
           </div>
         </div>
+      </div>
+
+      <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+        <button
+          type="button"
+          class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 font-bold text-xs sm:text-sm"
+          @click="emit('close')"
+        >
+          关闭
+        </button>
       </div>
     </div>
   </div>
