@@ -31,6 +31,20 @@ import {
 import { getMobileStore, resetMobileStore } from '../src/mobile-engine/storage.js';
 import { handleMobileApiRequest } from '../src/mobile-engine/router.js';
 import * as mobileSandbox from '../src/mobile-engine/sandboxEngine.js';
+import {
+  APP_VERSION,
+  DEFAULT_APP_UPDATE_URL,
+  DEFAULT_FALLBACK_DOWNLOAD_URL,
+  SKIPPED_VERSION_STORAGE_KEY,
+  UPDATE_CONNECT_ERROR_MESSAGE,
+  checkAppUpdate,
+  compareSemver,
+  detectClientPlatform,
+  getAppUpdateUrl,
+  pickDownloadUrl,
+  setSkippedVersion,
+  type StorageLike,
+} from '../src/utils/appUpdater.js';
 
 initDatabase();
 
@@ -880,7 +894,233 @@ async function runUnitTests() {
       assert.ok(mobFailRes.data.replacements[0].message.includes('跨平台不匹配'));
     });
 
-    console.log(`\n🎉 全部 ${passed} 项 Tier B 单元测试 100% PASS！\n`);
+    // ── 7. App Updater: unified version, compareSemver, detectClientPlatform, pickDownloadUrl ──
+    await test('统一版本号 + compareSemver + detectClientPlatform + 平台下载链接精准匹配', async () => {
+      const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
+        version: string;
+      };
+      assert.equal(pkg.version, '1.0.1');
+      assert.equal(APP_VERSION, pkg.version);
+
+      const healthRes = await callLocalApi('/api/health');
+      assert.equal(healthRes.status, 200);
+      assert.equal(healthRes.data.version, pkg.version);
+
+      // compareSemver edge cases
+      assert.equal(compareSemver('1.0.1', '1.0.0'), 1);
+      assert.equal(compareSemver('1.10.0', '1.2.0'), 1);
+      assert.equal(compareSemver('2.0.0', '1.99.99'), 1);
+      assert.equal(compareSemver('v1.0.1', '1.0.1'), 0);
+      assert.equal(compareSemver('1.2', '1.2.0'), 0);
+      assert.equal(compareSemver('1.0.0', '1.0.1'), -1);
+      assert.equal(compareSemver('1.2.0', '1.10.0'), -1);
+      assert.equal(compareSemver('1.0.1', '1.0.1-beta.1'), 1);
+      assert.equal(compareSemver('1.0.1-beta.2', '1.0.1-beta.1'), 1);
+      assert.equal(compareSemver('1.0.1-rc.1', '1.0.1-beta.9'), 1);
+
+      // detectClientPlatform across Mac / Win / Android / Web
+      assert.equal(detectClientPlatform({ isDesktop: true, desktopPlatform: 'darwin' }), 'mac');
+      assert.equal(detectClientPlatform({ isDesktop: true, desktopPlatform: 'win32' }), 'win');
+      assert.equal(
+        detectClientPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Electron/36.9.5' }),
+        'mac'
+      );
+      assert.equal(
+        detectClientPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/36.9.5' }),
+        'win'
+      );
+      assert.equal(detectClientPlatform({ isAndroidNative: true }), 'android');
+      setForceAndroidNative(true);
+      assert.equal(detectClientPlatform(), 'android');
+      setForceAndroidNative(false);
+      assert.equal(
+        detectClientPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0' }),
+        'web'
+      );
+
+      // pickDownloadUrl matching + fallback + safety guard
+      const downloads = {
+        mac: 'https://panlama.com/dl/Panlema-Studio-1.1.0-mac.dmg',
+        win: 'https://panlama.com/dl/Panlema-Studio-1.1.0-win.exe',
+        android: 'https://panlama.com/dl/Panlema-Studio-1.1.0-android.apk',
+        fallback: 'https://panlama.com/download-hub',
+      };
+      assert.equal(pickDownloadUrl(downloads, 'mac'), downloads.mac);
+      assert.equal(pickDownloadUrl(downloads, 'win'), downloads.win);
+      assert.equal(pickDownloadUrl(downloads, 'android'), downloads.android);
+      assert.equal(pickDownloadUrl(downloads, 'web'), downloads.fallback);
+      assert.equal(pickDownloadUrl({}, 'mac'), DEFAULT_FALLBACK_DOWNLOAD_URL);
+      assert.equal(pickDownloadUrl({ mac: 'javascript:alert(1)' }, 'mac'), DEFAULT_FALLBACK_DOWNLOAD_URL);
+
+      // VITE_APP_UPDATE_URL env override
+      assert.equal(getAppUpdateUrl(), DEFAULT_APP_UPDATE_URL);
+      process.env.VITE_APP_UPDATE_URL = 'https://staging.panlama.com/custom-version.json';
+      try {
+        assert.equal(getAppUpdateUrl(), 'https://staging.panlama.com/custom-version.json');
+      } finally {
+        delete process.env.VITE_APP_UPDATE_URL;
+      }
+    });
+
+    // ── 8. App Updater: checkAppUpdate full matrix ──
+    await test('checkAppUpdate 全场景（有更新 / 无更新 / 跳过此版本 / 手动忽略跳过 / 强制更新 / 网络超时静默失败）', async () => {
+      const memStore = new Map<string, string>();
+      const mockStorage: StorageLike = {
+        getItem: (k) => (memStore.has(k) ? memStore.get(k)! : null),
+        setItem: (k, v) => {
+          memStore.set(k, v);
+        },
+        removeItem: (k) => {
+          memStore.delete(k);
+        },
+      };
+
+      let seenCacheMode: RequestCache | undefined;
+      let seenUrl = '';
+      const makeMockFetch = (manifest: Record<string, unknown>): typeof fetch =>
+        (async (input: RequestInfo | URL, init?: RequestInit) => {
+          seenUrl = String(input);
+          seenCacheMode = init?.cache;
+          return makeJsonResponse(manifest);
+        }) as typeof fetch;
+
+      // 1) Normal update available
+      const normalManifest = {
+        latest: '1.2.0',
+        releasedAt: '2026-12-22',
+        notes: ['新增跨网盘流式搬运', '修复百度提取码保留问题'],
+        downloads: {
+          mac: 'https://panlama.com/dl/mac-1.2.0.dmg',
+          win: 'https://panlama.com/dl/win-1.2.0.exe',
+          android: 'https://panlama.com/dl/android-1.2.0.apk',
+          fallback: 'https://panlama.com/tools',
+        },
+      };
+      const hasUpd = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'mac',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(seenUrl, DEFAULT_APP_UPDATE_URL);
+      assert.equal(seenCacheMode, 'no-store');
+      assert.equal(hasUpd.hasUpdate, true);
+      assert.equal(hasUpd.forceUpdate, false);
+      assert.equal(hasUpd.suppressedBySkip, false);
+      assert.equal(hasUpd.latestVersion, '1.2.0');
+      assert.equal(hasUpd.downloadUrl, 'https://panlama.com/dl/mac-1.2.0.dmg');
+      assert.deepEqual(hasUpd.notes, normalManifest.notes);
+
+      // 2) Already up-to-date (no update)
+      const noUpd = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.2.0',
+        platform: 'win',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(noUpd.hasUpdate, false);
+      assert.equal(noUpd.error, undefined);
+      assert.equal(noUpd.friendlyMessage, '当前已是最新版本 v1.2.0');
+
+      // 3) Skipped version suppresses silent check
+      setSkippedVersion('1.2.0', mockStorage);
+      assert.equal(memStore.get(SKIPPED_VERSION_STORAGE_KEY), '1.2.0');
+      const silentSkipped = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'mac',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(silentSkipped.hasUpdate, false);
+      assert.equal(silentSkipped.suppressedBySkip, true);
+      assert.equal(silentSkipped.latestVersion, '1.2.0');
+
+      // 4) Manual check ignores skipped version and still surfaces update modal
+      const manualOverridesSkip = await checkAppUpdate({
+        manual: true,
+        currentVersion: '1.0.1',
+        platform: 'android',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch(normalManifest),
+      });
+      assert.equal(manualOverridesSkip.hasUpdate, true);
+      assert.equal(manualOverridesSkip.suppressedBySkip, false);
+      assert.equal(manualOverridesSkip.downloadUrl, 'https://panlama.com/dl/android-1.2.0.apk');
+
+      // 5) Force update (explicit forceUpdate: true) bypasses skipped version even on silent check
+      const forceExplicit = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'win',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch({ ...normalManifest, forceUpdate: true }),
+      });
+      assert.equal(forceExplicit.hasUpdate, true);
+      assert.equal(forceExplicit.forceUpdate, true);
+      assert.equal(forceExplicit.suppressedBySkip, false);
+      assert.equal(forceExplicit.downloadUrl, 'https://panlama.com/dl/win-1.2.0.exe');
+
+      // 6) Force update via minVersion > currentVersion
+      const forceByMin = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        platform: 'web',
+        storage: mockStorage,
+        fetchImpl: makeMockFetch({ ...normalManifest, minVersion: '1.1.0' }),
+      });
+      assert.equal(forceByMin.hasUpdate, true);
+      assert.equal(forceByMin.forceUpdate, true);
+      assert.equal(forceByMin.downloadUrl, 'https://panlama.com/tools');
+
+      // 7) Network timeout: silent check swallows error quietly; manual check returns friendly message
+      const hangingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          });
+        })) as typeof fetch;
+
+      const silentTimeout = await checkAppUpdate({
+        manual: false,
+        timeoutMs: 220,
+        currentVersion: '1.0.1',
+        storage: mockStorage,
+        fetchImpl: hangingFetch,
+      });
+      assert.equal(silentTimeout.hasUpdate, false);
+      assert.equal(silentTimeout.error, 'timeout');
+      assert.equal(silentTimeout.friendlyMessage, undefined);
+
+      const manualTimeout = await checkAppUpdate({
+        manual: true,
+        timeoutMs: 220,
+        currentVersion: '1.0.1',
+        storage: mockStorage,
+        fetchImpl: hangingFetch,
+      });
+      assert.equal(manualTimeout.hasUpdate, false);
+      assert.equal(manualTimeout.error, 'timeout');
+      assert.equal(manualTimeout.friendlyMessage, UPDATE_CONNECT_ERROR_MESSAGE);
+
+      // 8) Network rejection (offline / DNS failure)
+      const failingFetch = (async () => {
+        throw new Error('ECONNREFUSED');
+      }) as typeof fetch;
+      const silentNetErr = await checkAppUpdate({
+        manual: false,
+        currentVersion: '1.0.1',
+        storage: mockStorage,
+        fetchImpl: failingFetch,
+      });
+      assert.equal(silentNetErr.hasUpdate, false);
+      assert.ok(silentNetErr.error);
+      assert.equal(silentNetErr.friendlyMessage, undefined);
+    });
+
+    console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();
   }

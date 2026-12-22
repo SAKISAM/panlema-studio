@@ -49,14 +49,17 @@ import {
   Rocket,
   LayoutGrid,
   Crown,
+  Loader2,
 } from 'lucide-vue-next';
 
 import BrandMark from '@/components/BrandMark.vue';
 import RightsModal from '@/components/RightsModal.vue';
+import AppUpdateModal from '@/components/AppUpdateModal.vue';
 import { App as CapacitorApp } from '@capacitor/app';
 import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import { useAppUpdater } from '@/composables/useAppUpdater';
 
 import TransferView from '@/views/TransferView.vue';
 import GuideView from '@/views/GuideView.vue';
@@ -142,6 +145,18 @@ const {
   refreshWorkspaceMode,
   toggleShowDemoSandbox,
 } = useWorkspaceMode();
+const {
+  currentVersion,
+  checkingUpdate,
+  showUpdateModal,
+  updateInfo,
+  hasAvailableUpdate,
+  checkForUpdatesSilent,
+  checkForUpdatesManual,
+  closeUpdateModal,
+  skipCurrentUpdate,
+  openCurrentUpdateDownload,
+} = useAppUpdater();
 
 const isAndroidApp = computed(() => isAndroidNative());
 const activeAccountSummary = computed(() => {
@@ -394,12 +409,17 @@ onMounted(async () => {
   syncRouteFromUrl();
   window.addEventListener('hashchange', syncRouteFromUrl);
   void refreshUnreadBadge();
+  void checkForUpdatesSilent();
   await Promise.all([refreshWorkspaceMode(), refreshLicense()]);
   if (isAndroidNative()) {
     try {
       backButtonHandle = await CapacitorApp.addListener('backButton', ({ canGoBack }) => {
         if (mobileDrawerOpen.value) {
           mobileDrawerOpen.value = false;
+          return;
+        }
+        if (showUpdateModal.value && !updateInfo.value?.forceUpdate) {
+          closeUpdateModal();
           return;
         }
         if (showVipModal.value) {
@@ -529,6 +549,57 @@ onUnmounted(() => {
           </div>
         </div>
       </nav>
+
+      <!-- Sidebar Footer Version & Check Update -->
+      <div
+        data-testid="sidebar-version-footer"
+        class="border-t border-[#EFE9DC] px-3 py-2.5 bg-[#FCFBF7]"
+      >
+        <div v-if="!sidebarCollapsed" class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span
+              data-testid="sidebar-app-version"
+              class="px-2 py-0.5 rounded-lg bg-[#EEF4FF] border border-[#BFDBFE] text-[#1254CC] text-[11px] font-extrabold font-mono"
+            >
+              v{{ currentVersion }}
+            </span>
+            <span
+              v-if="hasAvailableUpdate"
+              class="w-2 h-2 rounded-full bg-rose-500 shrink-0"
+              title="发现新版本"
+            />
+          </div>
+          <button
+            type="button"
+            data-testid="sidebar-check-update-btn"
+            :disabled="checkingUpdate"
+            class="px-2.5 py-1 rounded-lg bg-white hover:bg-[#EEF4FF] border border-[#DFDBD2] hover:border-[#BFDBFE] text-slate-700 hover:text-[#1254CC] disabled:opacity-60 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+            @click="checkForUpdatesManual"
+          >
+            <Loader2 v-if="checkingUpdate" class="w-3 h-3 animate-spin" />
+            <RefreshCw v-else class="w-3 h-3" />
+            <span>{{ checkingUpdate ? '检查中...' : '检查更新' }}</span>
+          </button>
+        </div>
+        <div v-else class="flex flex-col items-center gap-1.5">
+          <span class="text-[10px] font-mono font-extrabold text-slate-500">v{{ currentVersion }}</span>
+          <button
+            type="button"
+            data-testid="sidebar-check-update-btn"
+            :disabled="checkingUpdate"
+            class="relative p-1.5 rounded-lg bg-white hover:bg-[#EEF4FF] border border-[#DFDBD2] text-slate-600 hover:text-[#1254CC] disabled:opacity-60 transition cursor-pointer"
+            :title="`检查更新（当前 v${currentVersion}）`"
+            @click="checkForUpdatesManual"
+          >
+            <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw v-else class="w-3.5 h-3.5" />
+            <span
+              v-if="hasAvailableUpdate"
+              class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500"
+            />
+          </button>
+        </div>
+      </div>
     </aside>
 
     <!-- Main Area Wrapper -->
@@ -850,6 +921,25 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+        <div class="border-t border-[#EFE9DC] px-4 py-3 bg-[#FCFBF7] flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+            <span>当前版本</span>
+            <span class="px-2 py-0.5 rounded-lg bg-[#EEF4FF] border border-[#BFDBFE] text-[#1254CC] font-mono font-extrabold">
+              v{{ currentVersion }}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="drawer-check-update-btn"
+            :disabled="checkingUpdate"
+            class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#EEF4FF] border border-[#DFDBD2] text-slate-700 hover:text-[#1254CC] disabled:opacity-60 text-xs font-extrabold inline-flex items-center gap-1.5 transition"
+            @click="checkForUpdatesManual"
+          >
+            <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw v-else class="w-3.5 h-3.5" />
+            <span>{{ checkingUpdate ? '检查中...' : '检查更新' }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -871,6 +961,15 @@ onUnmounted(() => {
       :visible="showVipModal"
       :feature-name="vipModalFeature"
       @close="closeVipModal"
+    />
+
+    <!-- In-App Update Notification Modal -->
+    <AppUpdateModal
+      :visible="showUpdateModal"
+      :update-info="updateInfo"
+      @close="closeUpdateModal"
+      @skip="skipCurrentUpdate"
+      @download="openCurrentUpdateDownload"
     />
 
     <!-- Global Toast Notifications -->

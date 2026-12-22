@@ -5,6 +5,7 @@ import type { ExtensionDownloadInfo, NavPageKey } from '@shared/types';
 import { CONTENT_PLATFORM_GROUPS, CONTENT_PLATFORMS } from '@shared/syncPlatforms';
 import { api } from '@/api/client';
 import { isAndroidNative } from '@/mobile-engine/nativeBridge';
+import { APP_VERSION } from '@/utils/appUpdater';
 import { useToast } from '@/composables/useToast';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import BrandMark from '@/components/BrandMark.vue';
@@ -163,13 +164,13 @@ onMounted(async () => {
                 <span class="font-extrabold text-sm text-[#1F2437]">🪟 Windows 安装包</span>
                 <span class="px-2 py-0.5 rounded-full bg-[#EEF4FF] text-[#1254CC] text-[10px] font-bold">x64 NSIS</span>
               </div>
-              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-1.0.0-Windows-Setup.exe</div>
+              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-{{ APP_VERSION }}-Windows-Setup.exe</div>
               <p class="text-xs text-slate-500 leading-relaxed">支持 Windows 10 / 11，自定义安装目录、自动创建桌面快捷方式与系统托盘图标。</p>
             </div>
             <button
               type="button"
               class="w-full py-2.5 px-3 rounded-xl bg-[#1769F5] hover:bg-[#1254CC] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
-              @click="copyText('git tag v1.0.0 && git push origin v1.0.0', 'GitHub Actions 一键出包命令')"
+              @click="copyText(`git tag v${APP_VERSION} && git push origin v${APP_VERSION}`, 'GitHub Actions 一键出包命令')"
             >
               <Download class="w-3.5 h-3.5" />
               复制 CI 自动构建指令
@@ -183,7 +184,7 @@ onMounted(async () => {
                 <span class="font-extrabold text-sm text-[#1F2437]">🍎 macOS 安装包</span>
                 <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">arm64 / x64</span>
               </div>
-              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-1.0.0-macOS-arm64.dmg</div>
+              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-{{ APP_VERSION }}-macOS-arm64.dmg</div>
               <p class="text-xs text-slate-500 leading-relaxed">原生支持 M1/M2/M3/M4 芯片与 Intel Mac，拖拽至 Applications 即可双击运行。</p>
             </div>
             <button
@@ -203,7 +204,7 @@ onMounted(async () => {
                 <span class="font-extrabold text-sm text-emerald-950">🤖 安卓独立版 APK</span>
                 <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">真机直装</span>
               </div>
-              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-1.0.0-Android.apk</div>
+              <div class="text-xs font-mono text-slate-600 break-all">Panlema-Studio-{{ APP_VERSION }}-Android.apk</div>
               <p class="text-xs text-slate-600 leading-relaxed">
                 100% 手机端独立运行，无需电脑后台！内置官方网页一键登录夸克/百度、本地转链洗广告、直接存图到相册并拉起系统分享。
               </p>

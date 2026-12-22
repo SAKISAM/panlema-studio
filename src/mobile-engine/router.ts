@@ -15,6 +15,7 @@ import {
 } from './licenseService';
 import { checkMobileRealShareLink } from './linkCheckClient';
 import { nativeHttpRequest } from './nativeBridge';
+import { APP_VERSION } from '../utils/appUpdater';
 import { resolveMobilePromoItems, runMobilePipeline } from './pipelineEngine';
 import { handleMobilePushRoute, type MobileRouteResponse } from './pushRouter';
 import { cancelMobileQrSession, createMobileQrSession, getMobileQrStatus } from './qrLoginClient';
@@ -93,7 +94,7 @@ export async function handleMobileApiRequest(
         app: '盘了嘛工作台',
         brand: 'Panlema Studio',
         runtime: 'android-local',
-        version: '1.0.0',
+        version: APP_VERSION,
         accounts: store.accounts.length,
         shares: store.shares.length,
         timestamp: now,

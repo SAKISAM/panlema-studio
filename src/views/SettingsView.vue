@@ -18,10 +18,13 @@ import {
   Upload,
   Star,
   Image as ImageIcon,
+  RefreshCw,
+  Loader2,
 } from 'lucide-vue-next';
 import { formatBytes } from '@/constants/drives';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
+import { useAppUpdater } from '@/composables/useAppUpdater';
 import { isVipRequiredError } from '@/api/vipError';
 
 const emit = defineEmits<{
@@ -31,6 +34,7 @@ const emit = defineEmits<{
 
 const { licenseStatus, isVip, requireVipAction } = useLicense();
 const { refreshWorkspaceMode } = useWorkspaceMode();
+const { currentVersion, checkingUpdate, checkForUpdatesManual } = useAppUpdater();
 
 type SettingTab =
   | 'transfer'
@@ -250,16 +254,37 @@ onMounted(() => {
         <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">专业设置中心（12 项完整配置）</h1>
         <p class="text-sm text-slate-500 mt-1">完整保留盘了嘛工作台全部专业配置能力，零精简；同时为小白保留默认最优推荐值。</p>
       </div>
-      <button
-        type="button"
-        data-testid="save-settings-btn"
-        :disabled="saving"
-        class="px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-lg shadow-blue-600/20 shrink-0"
-        @click="saveAllSettings"
-      >
-        <Save class="w-4 h-4" />
-        {{ saving ? '保存中...' : '保存全部设置' }}
-      </button>
+      <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9]">
+          <span
+            data-testid="settings-app-version"
+            class="text-xs font-extrabold font-mono text-[#1254CC]"
+          >
+            当前版本 v{{ currentVersion }}
+          </span>
+          <button
+            type="button"
+            data-testid="settings-check-update-btn"
+            :disabled="checkingUpdate"
+            class="px-3 py-1 rounded-xl bg-[#EEF4FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1254CC] disabled:opacity-60 text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
+            @click="checkForUpdatesManual"
+          >
+            <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw v-else class="w-3.5 h-3.5" />
+            <span>{{ checkingUpdate ? '检查中...' : '检查更新' }}</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          data-testid="save-settings-btn"
+          :disabled="saving"
+          class="px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-lg shadow-blue-600/20 shrink-0"
+          @click="saveAllSettings"
+        >
+          <Save class="w-4 h-4" />
+          {{ saving ? '保存中...' : '保存全部设置' }}
+        </button>
+      </div>
     </div>
 
     <div v-if="settings" class="grid grid-cols-1 lg:grid-cols-12 gap-5" data-testid="settings-panel">
@@ -724,9 +749,24 @@ onMounted(() => {
             </p>
           </div>
 
-          <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-4 space-y-1.5 text-xs text-slate-600">
-            <div class="font-extrabold text-slate-900 flex items-center gap-1.5"><Info class="w-4 h-4 text-[#1769F5]" /> 关于盘了嘛工作台（Panlema Studio）</div>
-            <div>版本：<strong>Panlema Studio v1.0.0（全 11 板块开源桌面版）</strong> · MIT Open-Core 开源协议</div>
+          <div class="rounded-2xl bg-[#FCFBF7] border border-[#E2DAC9] p-4 space-y-2 text-xs text-slate-600">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Info class="w-4 h-4 text-[#1769F5]" /> 关于盘了嘛工作台（Panlema Studio）
+              </div>
+              <button
+                type="button"
+                data-testid="settings-about-check-update-btn"
+                :disabled="checkingUpdate"
+                class="px-3.5 py-1.5 rounded-xl bg-[#EEF4FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1254CC] disabled:opacity-60 text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+                @click="checkForUpdatesManual"
+              >
+                <Loader2 v-if="checkingUpdate" class="w-3.5 h-3.5 animate-spin" />
+                <RefreshCw v-else class="w-3.5 h-3.5" />
+                <span>{{ checkingUpdate ? '正在检查...' : '检查更新' }}</span>
+              </button>
+            </div>
+            <div>版本：<strong>Panlema Studio v{{ currentVersion }}（全 11 板块开源桌面版）</strong> · MIT Open-Core 开源协议</div>
             <div>已完整覆盖 11 大功能板块、10 类网盘适配、22 个主流内容平台一键同步（覆盖 20+ 图文/社媒/知识/技术平台）、真实夸克/百度扫码登录、独立清理/植入/改名工作台、盘了嘛助手浏览器插件、交互式新人指引与开放 API。</div>
           </div>
         </div>

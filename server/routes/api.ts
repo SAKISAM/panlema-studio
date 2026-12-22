@@ -49,6 +49,7 @@ import { aiAndSystemRouter } from './aiAndSystem.js';
 import { pushRouter } from './pushRoutes.js';
 import { pushQqAndBulkRouter } from './pushQqAndBulkRoutes.js';
 import { clientRoutesRouter } from './clientRoutes.js';
+import { APP_VERSION } from '../utils/appVersion.js';
 
 export const apiRouter = Router();
 
@@ -65,7 +66,7 @@ apiRouter.get('/health', (_req, res) => {
     ok: true,
     app: '盘了嘛工作台',
     brand: 'Panlema Studio',
-    version: '1.0.0',
+    version: APP_VERSION,
     accounts,
     shares,
     timestamp: new Date().toISOString(),
