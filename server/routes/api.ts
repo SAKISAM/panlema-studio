@@ -781,13 +781,21 @@ apiRouter.post(
 
 apiRouter.post(
   '/cross-transfer',
+  requireVip('跨网盘搬运'),
   wrap(async (req, res) => {
-    const sourceAccountId = String(req.body?.sourceAccountId || '');
-    const targetAccountId = String(req.body?.targetAccountId || '');
-    const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源/跨盘搬运').trim();
-    const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds : [];
+    const sourceAccountId = String(req.body?.sourceAccountId || '').trim();
+    const targetAccountId = String(req.body?.targetAccountId || '').trim();
+    const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
+    const fileIds: string[] = Array.isArray(req.body?.fileIds) ? req.body.fileIds.filter(Boolean) : [];
     const sourceItems = Array.isArray(req.body?.sourceItems) ? req.body.sourceItems : undefined;
-    const concurrency = Number(req.body?.concurrency || 3);
+    const concurrency = Math.min(8, Math.max(1, Number(req.body?.concurrency || 3)));
+
+    if (!sourceAccountId || !targetAccountId) {
+      throw new FriendlyError('请选择有效的来源网盘和目标网盘', 400);
+    }
+    if (fileIds.length === 0 && (!sourceItems || sourceItems.length === 0)) {
+      throw new FriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
+    }
 
     const { job, message } = await startCrossTransferJob({
       sourceAccountId,
@@ -796,11 +804,12 @@ apiRouter.post(
       fileIds,
       sourceItems,
       concurrency,
-      waitForCompletion: true,
+      waitForCompletion: false,
     });
 
     const failedCount = job.items.filter((i) => i.status === 'failed').length;
     res.json({
+      jobId: job.id,
       copiedCount: job.completedFiles,
       failedCount,
       status: job.status,

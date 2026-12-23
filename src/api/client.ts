@@ -361,6 +361,7 @@ export const api = {
     concurrency?: number;
   }) {
     return request<{
+      jobId?: string;
       copiedCount: number;
       failedCount?: number;
       status?: CrossTransferJob['status'];

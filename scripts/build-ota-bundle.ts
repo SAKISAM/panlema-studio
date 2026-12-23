@@ -57,7 +57,7 @@ function collectFilesRecursive(
 function main() {
   const cli = parseArgs(process.argv.slice(2));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  const version = String(cli.version || pkg.version || '1.0.1').trim().replace(/^[vV]/, '');
+  const version = String(cli.version || pkg.version || '1.0.2').trim().replace(/^[vV]/, '');
   const minShellVersion = String(cli['min-shell'] || cli.minShell || '1.0.1').trim().replace(/^[vV]/, '');
   const baseUrl = String(cli['base-url'] || cli.baseUrl || 'https://panlama.com/ota').replace(/\/+$/, '');
 

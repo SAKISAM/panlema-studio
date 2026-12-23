@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { DriveAccount, DriveFileItem, OriginalDirBookmark, RenamePreviewItem } from '@shared/types';
+import type { DriveAccount, DriveFileItem, NavPageKey, OriginalDirBookmark, RenamePreviewItem } from '@shared/types';
 import { api } from '@/api/client';
+import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
+import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import AddAccountModal from '@/components/AddAccountModal.vue';
 import RenamePreviewModal from '@/components/RenamePreviewModal.vue';
-import CrossTransferModal from '@/components/CrossTransferModal.vue';
+import CrossTransferModal, { type SubmittedCrossTransferInfo } from '@/components/CrossTransferModal.vue';
 import {
   Plus,
   HardDrive,
@@ -39,7 +41,12 @@ import {
   Edit3,
 } from 'lucide-vue-next';
 
+const emit = defineEmits<{
+  (e: 'navigate', page: NavPageKey): void;
+}>();
+
 const toast = useToast();
+const { requireVipAction } = useLicense();
 const {
   visibleAccounts,
   allAccounts,
@@ -98,6 +105,7 @@ const busyAction = ref('');
 const showRenameModal = ref(false);
 const renamePreviewItems = ref<RenamePreviewItem[]>([]);
 const showCrossModal = ref(false);
+const submittedCrossJob = ref<SubmittedCrossTransferInfo | null>(null);
 
 const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
 
@@ -438,11 +446,23 @@ function handleOpenCrossTransfer() {
   if (selectedFileIds.value.length === 0) {
     selectedFileIds.value = files.value.slice(0, 3).map((f) => f.id);
   }
+  submittedCrossJob.value = null;
   showCrossModal.value = true;
+}
+
+function handleCloseCrossModal() {
+  showCrossModal.value = false;
+  submittedCrossJob.value = null;
+}
+
+function handleGoCrossTransferCenter() {
+  handleCloseCrossModal();
+  emit('navigate', 'cross_transfer');
 }
 
 async function handleConfirmCrossTransfer(payload: { targetAccountId: string; targetDirPath: string }) {
   if (!activeAccount.value) return;
+  if (!requireVipAction('跨网盘搬运')) return;
   busyAction.value = 'cross';
   try {
     const selectedSourceItems = files.value
@@ -462,18 +482,27 @@ async function handleConfirmCrossTransfer(payload: { targetAccountId: string; ta
       fileIds: selectedFileIds.value,
       sourceItems: selectedSourceItems,
     });
+    submittedCrossJob.value = {
+      jobId: res.jobId || res.job?.id || '',
+      status: res.status || res.job?.status || 'running',
+      targetDirPath: res.targetFolderPath || payload.targetDirPath,
+      message: res.message || '任务已加入跨盘搬运队列',
+    };
     if (res.status === 'failed') {
       toast.error(res.message);
     } else if (res.status === 'partial') {
       toast.warning(res.message);
+    } else if (res.status === 'running') {
+      toast.success('任务已加入跨盘搬运队列，可前往「跨网盘搬运中心」查看实时进度');
     } else {
       toast.success(res.message);
     }
-    showCrossModal.value = false;
     selectedFileIds.value = [];
     await loadAccounts();
   } catch (err: any) {
-    toast.error(err.message);
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message);
+    }
   } finally {
     busyAction.value = '';
   }
@@ -943,6 +972,6 @@ onMounted(() => {
 
     <AddAccountModal :visible="showAddModal" @close="showAddModal = false" @created="loadAccounts" />
     <RenamePreviewModal :visible="showRenameModal" :items="renamePreviewItems" :loading="busyAction === 'rename-apply'" @close="showRenameModal = false" @confirm="handleConfirmRename" />
-    <CrossTransferModal :visible="showCrossModal" :source-account="activeAccount" :all-accounts="accounts" :selected-count="selectedFileIds.length" :loading="busyAction === 'cross'" @close="showCrossModal = false" @confirm="handleConfirmCrossTransfer" />
+    <CrossTransferModal :visible="showCrossModal" :source-account="activeAccount" :all-accounts="accounts" :selected-count="selectedFileIds.length" :loading="busyAction === 'cross'" :submitted-job="submittedCrossJob" @close="handleCloseCrossModal" @confirm="handleConfirmCrossTransfer" @go-center="handleGoCrossTransferCenter" />
   </div>
 </template>

@@ -63,7 +63,7 @@ const stages: Array<{
       { label: '⚡ 一键转链（四合一主页）', desc: '粘贴杂乱文案 → 自动清广告/插推广/改名/出新链', page: 'transfer' },
       { label: '📝 文本原位转链', desc: '保持原推广文案排版，原地把别人链接换成自己的', page: 'text_convert' },
       { label: '📥 批量转存与路径模板', desc: '按日期/分类自动建目录批量转存并查历史明细', page: 'transfer_batch' },
-      { label: '🔄 跨网盘搬运', desc: '夸克搬百度、阿里搬迅雷，支持并发分片与断点续传', page: 'cross_transfer' },
+      { label: '🔄 跨网盘搬运', desc: '支持夸克/UC/百度互传、本机流式分片中转与分片自动重试', page: 'cross_transfer' },
       { label: '🔍 全网盘搜', desc: '按关键词/网盘/分类搜全网资源，一键测活并转存', page: 'search' },
     ],
   },

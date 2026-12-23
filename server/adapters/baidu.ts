@@ -10,11 +10,38 @@ import {
   type UploadProgressInfo,
   type VerifyAccountResult,
 } from './types.js';
+import {
+  getChunkUploadTimeoutMs,
+  isRetryableHttpStatus,
+  withChunkRetry,
+} from './chunkRetry.js';
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const BAIDU_DLINK_UA = 'pan.baidu.com';
 const BAIDU_APP_ID = '250528';
-const BAIDU_PCS_BLOCK_SIZE = 4 * 1024 * 1024; // 4 MB standard Baidu PCS slice
+const MIB = 1024 * 1024;
+const GIB = 1024 * 1024 * 1024;
+const BAIDU_PCS_BLOCK_SIZE_4M = 4 * MIB;
+const BAIDU_PCS_BLOCK_SIZE_16M = 16 * MIB;
+const BAIDU_PCS_BLOCK_SIZE_32M = 32 * MIB;
+
+/**
+ * Dynamically pick Baidu PCS block size to bypass the 1024-slice * 4MB = 4GB cap:
+ * - <= 4GB: 4MB
+ * - > 4GB and <= 16GB: 16MB
+ * - > 16GB: 32MB
+ */
+export function selectBaiduBlockSize(totalSizeBytes: number): number {
+  const size = Math.max(0, Number(totalSizeBytes || 0));
+  if (size > 16 * GIB) {
+    return BAIDU_PCS_BLOCK_SIZE_32M;
+  }
+  if (size > 4 * GIB) {
+    return BAIDU_PCS_BLOCK_SIZE_16M;
+  }
+  return BAIDU_PCS_BLOCK_SIZE_4M;
+}
 
 function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
@@ -159,8 +186,10 @@ function mapBaiduError(errno: number | undefined, fallback: string, rawMsg?: str
     case 31066:
     case 31362:
       return '百度网盘 PCS 节点鉴权/签名校验未通过（Cookie 缺少完整登录态或触发风控），请更新完整 Cookie 后重试';
+    case 31360:
+      return '百度网盘下载链接已过期或触发网页端风控拦截（错误码 31360），请刷新账号 Cookie 后重试；超大文件也可先通过百度网盘客户端下载后再上传';
     case 31326:
-      return '百度网盘下载接口触发防盗链/客户端签名限制，请检查账号状态或稍后重试';
+      return '百度网盘下载接口触发防盗链或客户端签名限制（错误码 31326），请刷新账号 Cookie 或稍后重试';
     default:
       if (rawMsg && /[\u4e00-\u9fa5]/.test(rawMsg) && rawMsg.length <= 80) {
         return `百度网盘返回：${rawMsg}`;
@@ -1072,6 +1101,124 @@ export async function getDownloadUrl(
   );
 }
 
+function isBaiduTrustedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === 'baidu.com' ||
+    lower.endsWith('.baidu.com') ||
+    lower === 'baidupcs.com' ||
+    lower.endsWith('.baidupcs.com')
+  );
+}
+
+/**
+ * Follow Baidu dlink cross-origin 302 redirects (e.g. d.pcs.baidu.com -> *.baidupcs.com)
+ * while preserving Cookie + pan.baidu.com User-Agent across trusted Baidu hosts.
+ */
+export async function fetchBaiduDownloadStream(
+  downloadUrl: string,
+  cookie: string,
+  signal?: AbortSignal,
+  maxRedirects = 8
+): Promise<Response> {
+  let currentUrl = downloadUrl;
+  let currentCookie = cookie.trim();
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (signal?.aborted) {
+      throw new FriendlyError('下载已暂停或取消', 499);
+    }
+
+    const parsed = new URL(currentUrl);
+    const headers: Record<string, string> = {
+      'User-Agent': BAIDU_DLINK_UA,
+      Referer: 'https://pan.baidu.com/disk/main',
+      Accept: '*/*',
+    };
+    if (currentCookie && isBaiduTrustedHost(parsed.hostname)) {
+      headers.Cookie = currentCookie;
+    }
+
+    const res = await fetch(currentUrl, {
+      method: 'GET',
+      headers,
+      redirect: 'manual',
+      signal,
+    });
+
+    const setCookies: string[] =
+      typeof (res.headers as any).getSetCookie === 'function'
+        ? (res.headers as any).getSetCookie()
+        : res.headers.get('set-cookie')
+        ? [res.headers.get('set-cookie')!]
+        : [];
+    if (setCookies.length > 0 && isBaiduTrustedHost(parsed.hostname)) {
+      currentCookie = mergeCookieHeader(currentCookie, setCookies);
+    }
+
+    const isRedirect =
+      res.status === 301 ||
+      res.status === 302 ||
+      res.status === 303 ||
+      res.status === 307 ||
+      res.status === 308;
+
+    if (isRedirect) {
+      const location = res.headers.get('location');
+      res.body?.cancel().catch(() => {});
+      if (!location) {
+        throw new FriendlyError('百度网盘下载重定向缺少目标地址，请稍后重试', 502);
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    if (!res.ok) {
+      const rawBody = await res.text().catch(() => '');
+      const errJson = parseJsonSafe(rawBody);
+      const errCode = Number(errJson?.error_code ?? errJson?.errno);
+      if (errCode === 31360) {
+        throw new FriendlyError(mapBaiduError(31360, '百度网盘下载触发风控限制'), 403);
+      }
+      if (errCode === 31326 || errCode === 31362 || errCode === 31066) {
+        throw new FriendlyError(mapBaiduError(errCode, '百度网盘下载鉴权未通过'), 403);
+      }
+      if (res.status === 403) {
+        throw new FriendlyError(
+          '百度网盘网页端下载触发防盗链或风控限制（HTTP 403），请重新刷新包含 BDUSS 与 STOKEN 的完整 Cookie 后重试；超大文件也可通过百度网盘客户端下载后再上传',
+          403
+        );
+      }
+      throw new FriendlyError(
+        `从「百度网盘」下载文件失败（HTTP ${res.status}，请检查网络或刷新账号 Cookie 后重试）`,
+        502
+      );
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const rawText = await res.text().catch(() => '');
+      const errJson = parseJsonSafe(rawText);
+      const errCode = Number(errJson?.error_code ?? errJson?.errno);
+      if (Number.isFinite(errCode) && errCode !== 0) {
+        throw new FriendlyError(
+          mapBaiduError(
+            errCode,
+            `百度网盘下载受限（错误码 ${errCode}）`,
+            errJson?.error_msg || errJson?.show_msg
+          ),
+          403
+        );
+      }
+      return new Response(rawText, { status: res.status, headers: res.headers });
+    }
+
+    return res;
+  }
+
+  throw new FriendlyError('百度网盘下载链接重定向次数过多，请稍后重试', 502);
+}
+
 async function readChunkRange(filePath: string, start: number, length: number): Promise<Buffer> {
   const handle = await fs.promises.open(filePath, 'r');
   try {
@@ -1117,13 +1264,14 @@ export async function uploadFile(
   }
 
   const bdstoken = await getBdstoken(cookie, opts.signal);
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / BAIDU_PCS_BLOCK_SIZE));
+  const blockSize = selectBaiduBlockSize(totalSize);
+  const chunksTotal = Math.max(1, Math.ceil(totalSize / blockSize));
   const blockMd5List: string[] = [];
 
-  // Compute MD5 per 4MB block
+  // Compute MD5 per dynamically sized PCS block (4MB / 16MB / 32MB)
   for (let i = 0; i < chunksTotal; i++) {
-    const start = i * BAIDU_PCS_BLOCK_SIZE;
-    const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
+    const start = i * blockSize;
+    const len = Math.min(blockSize, totalSize - start);
     const chunk = rawBuffer
       ? rawBuffer.subarray(start, start + len)
       : await readChunkRange(filePath, start, len);
@@ -1183,39 +1331,56 @@ export async function uploadFile(
       if (opts.signal?.aborted) {
         throw new FriendlyError('百度网盘上传已取消或暂停', 499);
       }
-      const start = partSeq * BAIDU_PCS_BLOCK_SIZE;
-      const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
+      const start = partSeq * blockSize;
+      const len = Math.min(blockSize, totalSize - start);
       const chunk = rawBuffer
         ? rawBuffer.subarray(start, start + len)
         : await readChunkRange(filePath, start, len);
-
-      const formData = new FormData();
-      formData.append('file', new Blob([new Uint8Array(chunk)], { type: mimeType }), fileName);
+      const chunkTimeoutMs = getChunkUploadTimeoutMs(chunk.length);
 
       const partUrl = `https://c3.pcs.baidu.com/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
-      const partRes = await fetchBodyWithTimeout(
-        partUrl,
-        {
-          method: 'POST',
-          headers: buildBaiduHeaders(cookie),
-          body: formData,
-          signal: opts.signal,
-        },
-        30000
-      );
+      const partMd5 = await withChunkRetry(
+        async () => {
+          const formData = new FormData();
+          formData.append('file', new Blob([new Uint8Array(chunk)], { type: mimeType }), fileName);
 
-      const partData = parseJsonSafe(partRes.text);
-      if (!partRes.ok || !partData?.md5) {
-        throw new FriendlyError(
-          mapBaiduError(
-            partData?.error_code ?? partData?.errno,
-            `上传「${fileName}」分片 #${partSeq + 1} 到百度 PCS 失败 (HTTP ${partRes.status})`,
-            partData?.error_msg
-          ),
-          502
-        );
-      }
-      uploadedBlockMd5s[partSeq] = String(partData.md5);
+          const partRes = await fetchBodyWithTimeout(
+            partUrl,
+            {
+              method: 'POST',
+              headers: buildBaiduHeaders(cookie),
+              body: formData,
+              signal: opts.signal,
+            },
+            chunkTimeoutMs
+          );
+
+          const partData = parseJsonSafe(partRes.text);
+          if (!partRes.ok || !partData?.md5) {
+            const errCode = partData?.error_code ?? partData?.errno;
+            const errStatus = !partRes.ok
+              ? isRetryableHttpStatus(partRes.status)
+                ? partRes.status
+                : partRes.status >= 400 && partRes.status < 500
+                ? partRes.status
+                : 502
+              : errCode !== undefined
+              ? 400
+              : 502;
+            throw new FriendlyError(
+              mapBaiduError(
+                errCode,
+                `上传「${fileName}」分片 #${partSeq + 1} 到百度 PCS 失败 (HTTP ${partRes.status})`,
+                partData?.error_msg
+              ),
+              errStatus
+            );
+          }
+          return String(partData.md5);
+        },
+        { signal: opts.signal }
+      );
+      uploadedBlockMd5s[partSeq] = partMd5;
       uploadedBytes = Math.min(totalSize, uploadedBytes + chunk.length);
       doneCount++;
       opts.onProgress?.({

@@ -10,6 +10,12 @@ import {
   type UploadProgressInfo,
   type VerifyAccountResult,
 } from './types.js';
+import {
+  fetchWithTimeout,
+  getChunkUploadTimeoutMs,
+  isRetryableHttpStatus,
+  withChunkRetry,
+} from './chunkRetry.js';
 
 const QUARK_BASE = 'https://drive-pc.quark.cn/1/clouddrive';
 const DEFAULT_UA =
@@ -658,33 +664,56 @@ export async function uploadBuffer(
     let partNumber = 1;
     while (offset < buf.length) {
       const chunk = buf.subarray(offset, Math.min(buf.length, offset + partSize));
-      const gmtDate = new Date().toUTCString();
-      const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+      const chunkTimeoutMs = getChunkUploadTimeoutMs(chunk.length);
+      const etag = await withChunkRetry(async () => {
+        const gmtDate = new Date().toUTCString();
+        const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
 
-      const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
-        method: 'POST',
-        headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
-      });
-      if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
-        throw new FriendlyError(`获取夸克分片 #${partNumber} 上传授权签名失败`, 400);
-      }
+        const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+          method: 'POST',
+          headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
+        });
+        if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
+          throw new FriendlyError(
+            `获取夸克分片 #${partNumber} 上传授权签名失败`,
+            isRetryableHttpStatus(authRes.status) ? authRes.status : 400
+          );
+        }
 
-      const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
-      const putRes = await fetch(putUrl, {
-        method: 'PUT',
-        headers: {
-          Authorization: String(authRes.data.data.auth_key),
-          'Content-Type': mimeType,
-          'x-oss-date': gmtDate,
-          'x-oss-user-agent': OSS_UA,
-        },
-        body: new Uint8Array(chunk),
+        const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+        const putRes = await fetchWithTimeout(
+          putUrl,
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: String(authRes.data.data.auth_key),
+              'Content-Type': mimeType,
+              'x-oss-date': gmtDate,
+              'x-oss-user-agent': OSS_UA,
+            },
+            body: new Uint8Array(chunk),
+          },
+          chunkTimeoutMs,
+          '夸克上传已取消或暂停',
+          `上传「${fileName}」分片 #${partNumber} 超时`
+        );
+        const partEtag = putRes.headers.get('etag');
+        if (!putRes.ok || !partEtag) {
+          const errStatus = !putRes.ok
+            ? isRetryableHttpStatus(putRes.status)
+              ? putRes.status
+              : putRes.status >= 400 && putRes.status < 500
+              ? putRes.status
+              : 502
+            : 502;
+          throw new FriendlyError(
+            `上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`,
+            errStatus
+          );
+        }
+        return partEtag;
       });
-      const etag = putRes.headers.get('etag');
-      if (!putRes.ok || !etag) {
-        throw new FriendlyError(`上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`, 502);
-      }
       uploadedParts.push({ partNumber, etag });
       offset += chunk.length;
       partNumber++;
@@ -697,34 +726,48 @@ export async function uploadBuffer(
     const xmlBody = `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>${partsXml}</CompleteMultipartUpload>`;
     const md5Xml = crypto.createHash('md5').update(xmlBody).digest('base64');
     const callbackB64 = Buffer.from(JSON.stringify(callback)).toString('base64');
-    const gmtDate2 = new Date().toUTCString();
-    const commitMeta = `POST\n${md5Xml}\napplication/xml\n${gmtDate2}\nx-oss-callback:${callbackB64}\nx-oss-date:${gmtDate2}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?uploadId=${upload_id}`;
+    await withChunkRetry(async () => {
+      const gmtDate2 = new Date().toUTCString();
+      const commitMeta = `POST\n${md5Xml}\napplication/xml\n${gmtDate2}\nx-oss-callback:${callbackB64}\nx-oss-date:${gmtDate2}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?uploadId=${upload_id}`;
 
-    const commitAuthRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
-      method: 'POST',
-      headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ auth_info, auth_meta: commitMeta, task_id: taskId }),
-    });
-    if (commitAuthRes.data?.code !== 0 || !commitAuthRes.data?.data?.auth_key) {
-      throw new FriendlyError('获取夸克上传合并签名失败', 400);
-    }
+      const commitAuthRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+        method: 'POST',
+        headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ auth_info, auth_meta: commitMeta, task_id: taskId }),
+      });
+      if (commitAuthRes.data?.code !== 0 || !commitAuthRes.data?.data?.auth_key) {
+        throw new FriendlyError(
+          '获取夸克上传合并签名失败',
+          isRetryableHttpStatus(commitAuthRes.status) ? commitAuthRes.status : 400
+        );
+      }
 
-    const commitUrl = `https://${bucket}.${ossHost}/${obj_key}?uploadId=${upload_id}`;
-    const commitRes = await fetch(commitUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: String(commitAuthRes.data.data.auth_key),
-        'Content-MD5': md5Xml,
-        'Content-Type': 'application/xml',
-        'x-oss-callback': callbackB64,
-        'x-oss-date': gmtDate2,
-        'x-oss-user-agent': OSS_UA,
-      },
-      body: xmlBody,
+      const commitUrl = `https://${bucket}.${ossHost}/${obj_key}?uploadId=${upload_id}`;
+      const commitRes = await fetchWithTimeout(
+        commitUrl,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: String(commitAuthRes.data.data.auth_key),
+            'Content-MD5': md5Xml,
+            'Content-Type': 'application/xml',
+            'x-oss-callback': callbackB64,
+            'x-oss-date': gmtDate2,
+            'x-oss-user-agent': OSS_UA,
+          },
+          body: xmlBody,
+        },
+        30_000,
+        '夸克上传已取消或暂停',
+        '夸克分片合并请求超时'
+      );
+      if (!commitRes.ok) {
+        throw new FriendlyError(
+          `夸克分片合并失败 (HTTP ${commitRes.status})`,
+          isRetryableHttpStatus(commitRes.status) ? commitRes.status : 502
+        );
+      }
     });
-    if (!commitRes.ok) {
-      throw new FriendlyError(`夸克分片合并失败 (HTTP ${commitRes.status})`, 502);
-    }
   }
 
   // 4. Finish upload
@@ -929,36 +972,62 @@ export async function uploadFile(
       const chunk = rawBuffer
         ? rawBuffer.subarray(offset, offset + chunkLen)
         : await readChunkRange(filePath, offset, chunkLen);
+      const chunkTimeoutMs = getChunkUploadTimeoutMs(chunk.length);
 
-      const gmtDate = new Date().toUTCString();
-      const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+      const etag = await withChunkRetry(
+        async () => {
+          const gmtDate = new Date().toUTCString();
+          const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
 
-      const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
-        method: 'POST',
-        headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
-        signal: opts.signal,
-      });
-      if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
-        throw new FriendlyError(`获取夸克分片 #${partNumber} 上传授权签名失败`, 400);
-      }
+          const authRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+            method: 'POST',
+            headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
+            signal: opts.signal,
+          });
+          if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
+            throw new FriendlyError(
+              `获取夸克分片 #${partNumber} 上传授权签名失败`,
+              isRetryableHttpStatus(authRes.status) ? authRes.status : 400
+            );
+          }
 
-      const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
-      const putRes = await fetch(putUrl, {
-        method: 'PUT',
-        headers: {
-          Authorization: String(authRes.data.data.auth_key),
-          'Content-Type': mimeType,
-          'x-oss-date': gmtDate,
-          'x-oss-user-agent': OSS_UA,
+          const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+          const putRes = await fetchWithTimeout(
+            putUrl,
+            {
+              method: 'PUT',
+              headers: {
+                Authorization: String(authRes.data.data.auth_key),
+                'Content-Type': mimeType,
+                'x-oss-date': gmtDate,
+                'x-oss-user-agent': OSS_UA,
+              },
+              body: new Uint8Array(chunk),
+              signal: opts.signal,
+            },
+            chunkTimeoutMs,
+            '夸克上传已取消或暂停',
+            `上传「${fileName}」分片 #${partNumber} 超时`
+          );
+          const partEtag = putRes.headers.get('etag');
+          if (!putRes.ok || !partEtag) {
+            const errStatus = !putRes.ok
+              ? isRetryableHttpStatus(putRes.status)
+                ? putRes.status
+                : putRes.status >= 400 && putRes.status < 500
+                ? putRes.status
+                : 502
+              : 502;
+            throw new FriendlyError(
+              `上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`,
+              errStatus
+            );
+          }
+          return partEtag;
         },
-        body: new Uint8Array(chunk),
-        signal: opts.signal,
-      });
-      const etag = putRes.headers.get('etag');
-      if (!putRes.ok || !etag) {
-        throw new FriendlyError(`上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`, 502);
-      }
+        { signal: opts.signal }
+      );
       uploadedParts.push({ partNumber, etag });
       offset += chunk.length;
       opts.onProgress?.({
@@ -976,36 +1045,53 @@ export async function uploadFile(
     const xmlBody = `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>${partsXml}</CompleteMultipartUpload>`;
     const md5Xml = crypto.createHash('md5').update(xmlBody).digest('base64');
     const callbackB64 = Buffer.from(JSON.stringify(callback || {})).toString('base64');
-    const gmtDate2 = new Date().toUTCString();
-    const commitMeta = `POST\n${md5Xml}\napplication/xml\n${gmtDate2}\nx-oss-callback:${callbackB64}\nx-oss-date:${gmtDate2}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?uploadId=${upload_id}`;
+    await withChunkRetry(
+      async () => {
+        const gmtDate2 = new Date().toUTCString();
+        const commitMeta = `POST\n${md5Xml}\napplication/xml\n${gmtDate2}\nx-oss-callback:${callbackB64}\nx-oss-date:${gmtDate2}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?uploadId=${upload_id}`;
 
-    const commitAuthRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
-      method: 'POST',
-      headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ auth_info, auth_meta: commitMeta, task_id: taskId }),
-      signal: opts.signal,
-    });
-    if (commitAuthRes.data?.code !== 0 || !commitAuthRes.data?.data?.auth_key) {
-      throw new FriendlyError('获取夸克上传合并签名失败', 400);
-    }
+        const commitAuthRes = await fetchJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+          method: 'POST',
+          headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ auth_info, auth_meta: commitMeta, task_id: taskId }),
+          signal: opts.signal,
+        });
+        if (commitAuthRes.data?.code !== 0 || !commitAuthRes.data?.data?.auth_key) {
+          throw new FriendlyError(
+            '获取夸克上传合并签名失败',
+            isRetryableHttpStatus(commitAuthRes.status) ? commitAuthRes.status : 400
+          );
+        }
 
-    const commitUrl = `https://${bucket}.${ossHost}/${obj_key}?uploadId=${upload_id}`;
-    const commitRes = await fetch(commitUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: String(commitAuthRes.data.data.auth_key),
-        'Content-MD5': md5Xml,
-        'Content-Type': 'application/xml',
-        'x-oss-callback': callbackB64,
-        'x-oss-date': gmtDate2,
-        'x-oss-user-agent': OSS_UA,
+        const commitUrl = `https://${bucket}.${ossHost}/${obj_key}?uploadId=${upload_id}`;
+        const commitRes = await fetchWithTimeout(
+          commitUrl,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: String(commitAuthRes.data.data.auth_key),
+              'Content-MD5': md5Xml,
+              'Content-Type': 'application/xml',
+              'x-oss-callback': callbackB64,
+              'x-oss-date': gmtDate2,
+              'x-oss-user-agent': OSS_UA,
+            },
+            body: xmlBody,
+            signal: opts.signal,
+          },
+          30_000,
+          '夸克上传已取消或暂停',
+          '夸克分片合并请求超时'
+        );
+        if (!commitRes.ok) {
+          throw new FriendlyError(
+            `夸克分片合并失败 (HTTP ${commitRes.status})`,
+            isRetryableHttpStatus(commitRes.status) ? commitRes.status : 502
+          );
+        }
       },
-      body: xmlBody,
-      signal: opts.signal,
-    });
-    if (!commitRes.ok) {
-      throw new FriendlyError(`夸克分片合并失败 (HTTP ${commitRes.status})`, 502);
-    }
+      { signal: opts.signal }
+    );
   } else {
     opts.onProgress?.({
       uploadedBytes: totalSize,

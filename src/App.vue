@@ -825,7 +825,7 @@ onUnmounted(() => {
             @navigate="navigate"
             @open-pwa-install="showPwaInstall = true"
           />
-          <DrivesView v-else-if="activePage === 'drives'" />
+          <DrivesView v-else-if="activePage === 'drives'" @navigate="navigate" />
           <UploadView v-else-if="activePage === 'upload'" />
           <TransferBatchView v-else-if="activePage === 'transfer_batch'" />
           <TextConvertView
