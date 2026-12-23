@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type {
   DriveAccount,
   DriveType,
@@ -10,7 +10,12 @@ import type {
 import { DRIVE_LIST, DRIVE_MAP, formatBytes } from '@/constants/drives';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
-import { isAndroidNative, nativeOpenLoginWebView } from '@/mobile-engine/nativeBridge';
+import {
+  isAndroidNative,
+  nativeCheckInstalledAuthApps,
+  nativeOpenAppForAuth,
+  nativeOpenLoginWebView,
+} from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
@@ -27,6 +32,8 @@ import {
   Smartphone,
   Clock,
   Globe,
+  Zap,
+  Download,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -51,6 +58,15 @@ const webviewProvider = ref<QrProvider>('quark');
 const webviewAlias = ref('');
 const webviewLoggingIn = ref(false);
 const webviewError = ref('');
+const appJumpLoading = ref(false);
+const appJumpProvider = ref<QrProvider>('quark');
+const appJumpWaitingConfirm = ref(false);
+const appJumpStatusMessage = ref('');
+const installedApps = ref<{ quark: boolean; baiduNetdisk: boolean; baiduApp: boolean }>({
+  quark: false,
+  baiduNetdisk: false,
+  baiduApp: false,
+});
 
 // ── QR Scan Login State ──────────────────────────────────────────────────────
 const qrProvider = ref<QrProvider>('quark');
@@ -149,7 +165,7 @@ async function startQrLogin() {
 
   try {
     const session = await api.createQrLogin(qrProvider.value, qrAlias.value.trim() || undefined);
-    if (nonce !== requestNonce || !props.visible || activeTab.value !== 'qr') {
+    if (nonce !== requestNonce || !props.visible || (activeTab.value !== 'qr' && !appJumpWaitingConfirm.value)) {
       void api.cancelQrLogin(session.sessionId).catch(() => {});
       return;
     }
@@ -208,6 +224,7 @@ async function pollOnce(sessionId: string, nonce: number) {
 
     if (res.status === 'confirmed') {
       stopQrTimers(false);
+      appJumpWaitingConfirm.value = false;
       boundAccount.value = res.account || null;
       toast.success(
         `🎉 绑定成功！已自动连接「${res.account?.name || qrProviderConfig.value.name}」`
@@ -231,6 +248,23 @@ async function pollOnce(sessionId: string, nonce: number) {
   }
 }
 
+async function handleQrTabDirectJump() {
+  if (!qrSession.value) return;
+  const r = await nativeOpenAppForAuth({
+    provider: qrProvider.value,
+    qrUrl: qrSession.value.qrText,
+    qrDataUrl: qrSession.value.qrDataUrl,
+    mode: 'auto',
+  });
+  if (r.launched) {
+    toast.info(r.message);
+    return;
+  }
+  if (r.message) toast.info(r.message);
+  switchTab('webview');
+  await handleNativeWebViewLogin(qrProvider.value);
+}
+
 function selectQrProvider(provider: QrProvider) {
   if (qrProvider.value === provider && qrSession.value && qrStatus.value === 'waiting') {
     return;
@@ -252,9 +286,42 @@ function switchTab(tab: BindTab) {
 
 function handleClose() {
   requestNonce++;
+  appJumpWaitingConfirm.value = false;
+  appJumpStatusMessage.value = '';
   stopQrTimers(true);
   emit('close');
 }
+
+function handleAppForegroundResume() {
+  if (!props.visible) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (qrSession.value && (qrStatus.value === 'waiting' || qrStatus.value === 'scanned')) {
+    const sid = qrSession.value.sessionId;
+    const currentNonce = requestNonce;
+    void pollOnce(sid, currentNonce);
+    setTimeout(() => {
+      if (props.visible && qrSession.value?.sessionId === sid && qrStatus.value !== 'confirmed') {
+        void pollOnce(sid, currentNonce);
+      }
+    }, 900);
+  }
+}
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleAppForegroundResume);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleAppForegroundResume);
+  }
+  if (isAndroidNative()) {
+    void nativeCheckInstalledAuthApps()
+      .then((res) => {
+        installedApps.value = res;
+      })
+      .catch(() => {});
+  }
+});
 
 watch(
   () => props.visible,
@@ -267,9 +334,18 @@ watch(
       qrAlias.value = '';
       webviewAlias.value = '';
       webviewError.value = '';
+      appJumpWaitingConfirm.value = false;
+      appJumpStatusMessage.value = '';
       testResult.value = null;
       cookieText.value = '';
       accountName.value = '';
+      if (isAndroidNative()) {
+        void nativeCheckInstalledAuthApps()
+          .then((res) => {
+            installedApps.value = res;
+          })
+          .catch(() => {});
+      }
       if (activeTab.value === 'qr') {
         void startQrLogin();
       }
@@ -290,7 +366,10 @@ async function handleNativeWebViewLogin(provider: QrProvider) {
   try {
     const res = await nativeOpenLoginWebView({
       provider,
-      url: provider === 'baidu' ? 'https://pan.baidu.com/' : 'https://pan.quark.cn/',
+      url:
+        provider === 'baidu'
+          ? 'https://wappass.baidu.com/passport/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain'
+          : 'https://pan.quark.cn/',
       targetCookieKeys: provider === 'baidu' ? ['BDUSS', 'STOKEN'] : ['__pus', '__puus', '__kps'],
     });
     if (res.cancelled) {
@@ -319,6 +398,79 @@ async function handleNativeWebViewLogin(provider: QrProvider) {
   }
 }
 
+async function handleOneTapAppJump(provider: QrProvider, mode: 'auto' | 'scan_gallery' = 'auto') {
+  if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
+    return;
+  }
+  stopQrTimers(true);
+  const nonce = ++requestNonce;
+  appJumpProvider.value = provider;
+  qrProvider.value = provider;
+  qrAlias.value = webviewAlias.value.trim() || qrAlias.value.trim();
+  appJumpLoading.value = true;
+  webviewError.value = '';
+  appJumpStatusMessage.value = '';
+
+  try {
+    const session = await api.createQrLogin(provider, qrAlias.value || undefined);
+    if (nonce !== requestNonce || !props.visible) {
+      void api.cancelQrLogin(session.sessionId).catch(() => {});
+      return;
+    }
+
+    qrSession.value = session;
+    qrStatus.value = 'waiting';
+    const expMs = new Date(session.expiresAt).getTime();
+    qrRemainingSeconds.value = Math.max(1, Math.ceil((expMs - Date.now()) / 1000));
+
+    const jumpRes = await nativeOpenAppForAuth({
+      provider,
+      qrUrl: session.qrText,
+      qrDataUrl: session.qrDataUrl,
+      mode,
+    });
+
+    if (jumpRes.launched) {
+      appJumpWaitingConfirm.value = true;
+      appJumpStatusMessage.value = jumpRes.message;
+      qrMessage.value = jumpRes.message;
+      toast.info(jumpRes.message);
+
+      countdownTimer = setInterval(() => {
+        if (qrRemainingSeconds.value > 0 && (qrStatus.value === 'waiting' || qrStatus.value === 'scanned')) {
+          qrRemainingSeconds.value--;
+        }
+        if (qrRemainingSeconds.value <= 0 && (qrStatus.value === 'waiting' || qrStatus.value === 'scanned')) {
+          qrStatus.value = 'expired';
+          appJumpWaitingConfirm.value = false;
+          stopQrTimers(false);
+        }
+      }, 1000);
+
+      pollTimer = setInterval(() => {
+        void pollOnce(session.sessionId, nonce);
+      }, 1800);
+      return;
+    }
+
+    // Fallback: cancel unused QR session and open official SSO WebView (with native app-scheme passthrough!)
+    void api.cancelQrLogin(session.sessionId).catch(() => {});
+    qrSession.value = null;
+    if (jumpRes.message) {
+      toast.info(jumpRes.message);
+    }
+    appJumpLoading.value = false;
+    await handleNativeWebViewLogin(provider);
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) {
+      webviewError.value = err?.message || '拉起网盘 App 授权失败，请尝试下方网页登录';
+      toast.error(webviewError.value);
+    }
+  } finally {
+    appJumpLoading.value = false;
+  }
+}
+
 watch(selectedDrive, () => {
   testResult.value = null;
 });
@@ -326,6 +478,12 @@ watch(selectedDrive, () => {
 onBeforeUnmount(() => {
   requestNonce++;
   stopQrTimers(true);
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleAppForegroundResume);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', handleAppForegroundResume);
+  }
 });
 
 // ── Manual Cookie Actions ────────────────────────────────────────────────────
@@ -449,7 +607,7 @@ async function handleCreateSandbox() {
             @click="switchTab('webview')"
           >
             <Globe class="w-4 h-4 shrink-0" />
-            <span>官方网页一键登录（推荐）</span>
+            <span>⚡ 拉起 App / 一键直登（推荐）</span>
           </button>
 
           <button
@@ -485,15 +643,15 @@ async function handleCreateSandbox() {
 
       <!-- Scrollable Body -->
       <div class="panlema-modal-body px-4 sm:px-6 py-4 space-y-4">
-        <!-- ══════════ TAB 0 (ANDROID DEFAULT): NATIVE OFFICIAL WEBVIEW LOGIN ══════════ -->
+        <!-- ══════════ TAB 0 (ANDROID DEFAULT): ONE-TAP APP JUMP + NATIVE WEBVIEW LOGIN ══════════ -->
         <div v-if="activeTab === 'webview'" class="space-y-4" data-testid="webview-bind-panel">
           <div class="rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 p-4 space-y-1.5">
             <div class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-              <Globe class="w-4 h-4 text-[#1769F5]" />
-              单台安卓手机 10 秒直接登录（无需第二台手机扫码）
+              <Zap class="w-4 h-4 text-[#1769F5]" />
+              一键拉起本机夸克 / 百度 App 免密授权（3 秒绑好）
             </div>
             <p class="text-xs text-slate-600 leading-relaxed">
-              点击下方按钮后，会在本 App 内直接打开夸克/百度官方登录页面；输入手机号验证码登录成功后，点右上角「完成授权」即可自动保存并校验网盘空间，凭证仅存在你自己的手机里！
+              点击下方按钮将直接唤起你手机上已登录的夸克或百度系 App，点一下「确认登录」切回本软件即自动绑定完成，无需输密码、无需第二台手机！
             </p>
           </div>
 
@@ -509,30 +667,97 @@ async function handleCreateSandbox() {
             />
           </div>
 
+          <!-- Primary 1-Tap Native App Jump Buttons -->
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
-              data-testid="android-webview-quark-btn"
-              :disabled="webviewLoggingIn"
-              class="min-h-[52px] py-3.5 px-4 rounded-2xl bg-[#1769F5] hover:bg-[#1254CC] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md shadow-[#1769F5]/25 transition"
-              @click="handleNativeWebViewLogin('quark')"
+              data-testid="android-jump-quark-btn"
+              :disabled="appJumpLoading || webviewLoggingIn"
+              class="min-h-[54px] py-3.5 px-4 rounded-2xl bg-[#1769F5] hover:bg-[#1254CC] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md shadow-[#1769F5]/25 transition"
+              @click="handleOneTapAppJump('quark', 'auto')"
             >
-              <Loader2 v-if="webviewLoggingIn && webviewProvider === 'quark'" class="w-4 h-4 animate-spin" />
-              <Globe v-else class="w-4 h-4" />
-              登录夸克网盘（主力推荐）
+              <Loader2 v-if="appJumpLoading && appJumpProvider === 'quark'" class="w-4 h-4 animate-spin" />
+              <Zap v-else class="w-4 h-4" />
+              <span>⚡ 一键拉起夸克 App 授权</span>
             </button>
 
             <button
               type="button"
-              data-testid="android-webview-baidu-btn"
-              :disabled="webviewLoggingIn"
-              class="min-h-[52px] py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition"
-              @click="handleNativeWebViewLogin('baidu')"
+              data-testid="android-jump-baidu-btn"
+              :disabled="appJumpLoading || webviewLoggingIn"
+              class="min-h-[54px] py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition"
+              @click="handleOneTapAppJump('baidu', 'auto')"
             >
-              <Loader2 v-if="webviewLoggingIn && webviewProvider === 'baidu'" class="w-4 h-4 animate-spin" />
-              <Globe v-else class="w-4 h-4" />
-              登录百度网盘
+              <Loader2 v-if="appJumpLoading && appJumpProvider === 'baidu'" class="w-4 h-4 animate-spin" />
+              <Zap v-else class="w-4 h-4" />
+              <span>⚡ 一键拉起百度授权</span>
             </button>
+          </div>
+
+          <!-- Waiting for External App Confirmation Card -->
+          <div
+            v-if="appJumpWaitingConfirm && qrSession"
+            data-testid="android-jump-waiting-card"
+            class="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2.5"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs sm:text-sm font-extrabold text-amber-950 flex items-center gap-2">
+                <Loader2 class="w-4 h-4 animate-spin text-amber-600 shrink-0" />
+                <span>{{ qrMessage || appJumpStatusMessage }}</span>
+              </div>
+              <span class="text-[11px] font-mono font-bold text-amber-800 shrink-0">
+                {{ formattedCountdown }}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-1 transition"
+                @click="qrSession && pollOnce(qrSession.sessionId, requestNonce)"
+              >
+                <RefreshCw class="w-3.5 h-3.5" />
+                我已点确认，立即检测
+              </button>
+              <button
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold transition"
+                @click="handleOneTapAppJump(appJumpProvider, 'scan_gallery')"
+              >
+                存码到相册并用扫一扫确认
+              </button>
+            </div>
+          </div>
+
+          <!-- Secondary Built-in WebView Login Fallback -->
+          <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3.5 space-y-2.5">
+            <div class="text-xs font-bold text-slate-600">
+              备选方式：没装客户端或想换其他账号？可在应用内直接网页登录
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="android-webview-quark-btn"
+                :disabled="webviewLoggingIn || appJumpLoading"
+                class="py-2.5 px-3 rounded-xl bg-white hover:bg-blue-50 border border-[#DFDBD2] text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                @click="handleNativeWebViewLogin('quark')"
+              >
+                <Loader2 v-if="webviewLoggingIn && webviewProvider === 'quark'" class="w-3.5 h-3.5 animate-spin text-blue-600" />
+                <Globe v-else class="w-3.5 h-3.5 text-blue-600" />
+                <span>夸克网页验证码登录</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="android-webview-baidu-btn"
+                :disabled="webviewLoggingIn || appJumpLoading"
+                class="py-2.5 px-3 rounded-xl bg-white hover:bg-blue-50 border border-[#DFDBD2] text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                @click="handleNativeWebViewLogin('baidu')"
+              >
+                <Loader2 v-if="webviewLoggingIn && webviewProvider === 'baidu'" class="w-3.5 h-3.5 animate-spin text-slate-700" />
+                <Globe v-else class="w-3.5 h-3.5 text-slate-700" />
+                <span>百度网页/唤端登录</span>
+              </button>
+            </div>
           </div>
 
           <div
@@ -726,6 +951,33 @@ async function handleCreateSandbox() {
                 <RefreshCw class="w-3.5 h-3.5" />
                 扫不出来？点这里换一张新二维码
               </button>
+
+              <!-- Android single-phone shortcut right under QR code -->
+              <div v-if="isAndroidApp && qrSession && qrStatus !== 'confirmed'" class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-xs transition"
+                  @click="handleQrTabDirectJump"
+                >
+                  <Zap class="w-3.5 h-3.5" />
+                  直接拉起{{ qrProvider === 'quark' ? '夸克' : '百度' }}确认
+                </button>
+                <button
+                  type="button"
+                  class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-[#DFDBD2] text-slate-700 text-xs font-bold inline-flex items-center gap-1 transition"
+                  @click="
+                    nativeOpenAppForAuth({
+                      provider: qrProvider,
+                      qrUrl: qrSession.qrText,
+                      qrDataUrl: qrSession.qrDataUrl,
+                      mode: 'scan_gallery',
+                    }).then((r) => toast.info(r.message))
+                  "
+                >
+                  <Download class="w-3.5 h-3.5" />
+                  存码到相册并打开扫一扫
+                </button>
+              </div>
             </div>
           </div>
 

@@ -57,9 +57,34 @@ export interface NativeShareContentResult {
   copiedToClipboard: boolean;
 }
 
+export interface NativeInstalledAuthApps {
+  quark: boolean;
+  baiduNetdisk: boolean;
+  baiduApp: boolean;
+}
+
+export interface NativeOpenAppForAuthOptions {
+  provider: 'quark' | 'baidu';
+  qrUrl: string;
+  mode?: 'auto' | 'scan_gallery';
+  qrDataUrl?: string;
+}
+
+export interface NativeOpenAppForAuthResult {
+  launched: boolean;
+  installed?: boolean;
+  hasBaiduNetdiskOnly?: boolean;
+  savedToGallery?: boolean;
+  mode: 'direct_confirm' | 'scan_gallery' | 'use_webview_sso' | 'not_installed';
+  appName: string;
+  message: string;
+}
+
 export interface PanlemaNativePluginInterface {
   httpRequest(options: NativeHttpRequestOptions): Promise<NativeHttpResponse>;
   openLoginWebView(options: NativeLoginWebViewOptions): Promise<NativeLoginWebViewResult>;
+  openAppForAuth?(options: NativeOpenAppForAuthOptions): Promise<NativeOpenAppForAuthResult>;
+  checkInstalledAuthApps?(): Promise<NativeInstalledAuthApps>;
   saveImageToGallery(options: NativeSaveImageOptions): Promise<NativeSaveImageResult>;
   shareContent(options: NativeShareContentOptions): Promise<NativeShareContentResult>;
 }
@@ -165,4 +190,38 @@ export async function nativeShareContent(
   options: NativeShareContentOptions
 ): Promise<NativeShareContentResult> {
   return getPanlemaNative().shareContent(options);
+}
+
+export async function nativeCheckInstalledAuthApps(): Promise<NativeInstalledAuthApps> {
+  if (mockPlugin || (typeof window !== 'undefined' && (window as any).__PANLEMA_NATIVE_MOCK__)) {
+    const plugin = getPanlemaNative();
+    if (typeof plugin.checkInstalledAuthApps === 'function') {
+      return plugin.checkInstalledAuthApps();
+    }
+  }
+  if (Capacitor.isNativePlatform() && typeof CapacitorPanlemaNative.checkInstalledAuthApps === 'function') {
+    return CapacitorPanlemaNative.checkInstalledAuthApps();
+  }
+  return { quark: false, baiduNetdisk: false, baiduApp: false };
+}
+
+export async function nativeOpenAppForAuth(
+  options: NativeOpenAppForAuthOptions
+): Promise<NativeOpenAppForAuthResult> {
+  if (mockPlugin || (typeof window !== 'undefined' && (window as any).__PANLEMA_NATIVE_MOCK__)) {
+    const plugin = getPanlemaNative();
+    if (typeof plugin.openAppForAuth === 'function') {
+      return plugin.openAppForAuth(options);
+    }
+  }
+  if (Capacitor.isNativePlatform() && typeof CapacitorPanlemaNative.openAppForAuth === 'function') {
+    return CapacitorPanlemaNative.openAppForAuth(options);
+  }
+  return {
+    launched: false,
+    installed: false,
+    mode: 'not_installed',
+    appName: options.provider === 'quark' ? '夸克 App' : '百度网盘 App',
+    message: '当前环境不支持原生唤起，请使用网页登录或扫码',
+  };
 }

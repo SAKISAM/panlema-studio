@@ -8,6 +8,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -15,6 +16,8 @@ import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.TypedValue;
@@ -209,7 +212,7 @@ public class PanlemaNativePlugin extends Plugin {
         final String rawProvider = call.getString("provider", "quark");
         final String provider = (rawProvider != null ? rawProvider : "quark").toLowerCase(Locale.US);
         final String defaultUrl = "baidu".equals(provider)
-                ? "https://pan.baidu.com/"
+                ? "https://wappass.baidu.com/passport/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain"
                 : "https://pan.quark.cn/";
         final String rawUrl = call.getString("url", defaultUrl);
         final String targetUrl = (rawUrl != null && !rawUrl.trim().isEmpty()) ? rawUrl.trim() : defaultUrl;
@@ -246,6 +249,8 @@ public class PanlemaNativePlugin extends Plugin {
 
         activity.runOnUiThread(() -> {
             final AtomicBoolean resolved = new AtomicBoolean(false);
+            final AtomicBoolean triggeredBaiduSsoHop = new AtomicBoolean(false);
+            final Handler uiHandler = new Handler(Looper.getMainLooper());
             final Dialog dialog = new Dialog(activity, android.R.style.Theme_Light_NoTitleBar);
 
             LinearLayout root = new LinearLayout(activity);
@@ -335,15 +340,63 @@ public class PanlemaNativePlugin extends Plugin {
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
 
+            final Runnable destroyWebView = () -> {
+                uiHandler.removeCallbacksAndMessages(null);
+                try {
+                    webView.stopLoading();
+                    webView.loadUrl("about:blank");
+                    webView.destroy();
+                } catch (Exception ignored) {
+                }
+            };
+
             final Runnable checkCookieStatus = () -> {
-                Map<String, String> merged = collectProviderCookies(provider, webView.getUrl());
+                if (resolved.get()) return;
+                cookieManager.flush();
+                String currentUrl = webView.getUrl();
+                Map<String, String> merged = collectProviderCookies(provider, currentUrl);
                 boolean matched = hasTargetCookie(merged, targetKeys);
+                boolean complete = hasCompleteProviderAuth(provider, merged);
+
+                if ("baidu".equals(provider)
+                        && hasNonEmpty(merged, "BDUSS")
+                        && !hasNonEmpty(merged, "STOKEN")
+                        && triggeredBaiduSsoHop.compareAndSet(false, true)) {
+                    statusView.setText("✅ 已识别百度账号，正在同步网盘授权...");
+                    statusView.setTextColor(Color.parseColor("#FEF08A"));
+                    webView.loadUrl("https://pan.baidu.com/disk/main");
+                    return;
+                }
+
                 if (matched) {
-                    statusView.setText("✅ 已检测到登录状态，点右上角「完成授权」立即保存");
+                    statusView.setText("✅ 已检测到登录状态，正在自动完成绑定...");
                     statusView.setTextColor(Color.parseColor("#BBF7D0"));
                     saveBtn.setText("保存授权 ✓");
                     saveBtn.setTextColor(Color.WHITE);
                     saveBtn.setBackground(makeRoundedBg(Color.parseColor("#16A34A"), dp(activity, 10)));
+                }
+
+                if (complete && resolved.compareAndSet(false, true)) {
+                    String cookieStr = serializeCookieMap(merged);
+                    JSObject ret = new JSObject();
+                    ret.put("success", !cookieStr.isEmpty());
+                    ret.put("matched", true);
+                    ret.put("cookie", cookieStr);
+                    ret.put("provider", provider);
+                    call.resolve(ret);
+                    dialog.dismiss();
+                    destroyWebView.run();
+                }
+            };
+
+            final Runnable periodicCookiePoll = new Runnable() {
+                @Override
+                public void run() {
+                    if (resolved.get() || !dialog.isShowing()) return;
+                    checkCookieStatus.run();
+                    if (!resolved.get()) {
+                        uiHandler.postDelayed(this, 1200);
+                    }
                 }
             };
 
@@ -363,14 +416,30 @@ public class PanlemaNativePlugin extends Plugin {
                     if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
                         return false;
                     }
-                    // Block custom app scheme hijacks (e.g. quark:// or baidunetdisk://) so login stays inside WebView
+                    // Allow official App-jump SSO schemes triggered from login pages or user tap
+                    if (uri != null && isAllowedAuthScheme(scheme)) {
+                        String pageUrl = view.getUrl();
+                        boolean userTap = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && request.hasGesture();
+                        if (userTap || isAuthLoginPage(pageUrl)) {
+                            try {
+                                Intent extIntent;
+                                if ("intent".equalsIgnoreCase(scheme)) {
+                                    extIntent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                                } else {
+                                    extIntent = new Intent(Intent.ACTION_VIEW, uri);
+                                }
+                                extIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                activity.startActivity(extIntent);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
                     return true;
                 }
 
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
-                    cookieManager.flush();
                     checkCookieStatus.run();
                 }
             });
@@ -386,15 +455,6 @@ public class PanlemaNativePlugin extends Plugin {
                         ViewGroup.LayoutParams.MATCH_PARENT
                 );
             }
-
-            final Runnable destroyWebView = () -> {
-                try {
-                    webView.stopLoading();
-                    webView.loadUrl("about:blank");
-                    webView.destroy();
-                } catch (Exception ignored) {
-                }
-            };
 
             saveBtn.setOnClickListener(v -> {
                 cookieManager.flush();
@@ -450,6 +510,177 @@ public class PanlemaNativePlugin extends Plugin {
 
             dialog.show();
             webView.loadUrl(targetUrl);
+            uiHandler.postDelayed(periodicCookiePoll, 1200);
+        });
+    }
+
+    /**
+     * Checks whether Quark App, Baidu Netdisk App, or Baidu App are installed on this Android phone.
+     */
+    @PluginMethod
+    public void checkInstalledAuthApps(PluginCall call) {
+        Context ctx = getContext();
+        PackageManager pm = ctx != null ? ctx.getPackageManager() : null;
+        boolean hasQuark = isPackageInstalled(pm, "com.quark.browser") || isPackageInstalled(pm, "com.ucmobile");
+        boolean hasBaiduNetdisk = isPackageInstalled(pm, "com.baidu.netdisk");
+        boolean hasBaiduApp = isPackageInstalled(pm, "com.baidu.searchbox") || isPackageInstalled(pm, "com.baidu.searchbox.lite");
+
+        JSObject ret = new JSObject();
+        ret.put("quark", hasQuark);
+        ret.put("baiduNetdisk", hasBaiduNetdisk);
+        ret.put("baiduApp", hasBaiduApp);
+        call.resolve(ret);
+    }
+
+    /**
+     * One-tap wake up installed Quark App or Baidu App / Baidu Netdisk App to complete passwordless login.
+     */
+    @PluginMethod
+    public void openAppForAuth(PluginCall call) {
+        final String rawProvider = call.getString("provider", "quark");
+        final String provider = (rawProvider != null ? rawProvider : "quark").toLowerCase(Locale.US);
+        final String qrUrl = call.getString("qrUrl", "");
+        final String rawMode = call.getString("mode", "auto");
+        final String mode = (rawMode != null ? rawMode : "auto").toLowerCase(Locale.US);
+        final String qrDataUrl = call.getString("qrDataUrl", "");
+
+        if (qrUrl == null || qrUrl.trim().isEmpty()) {
+            call.reject("Missing qrUrl parameter");
+            return;
+        }
+
+        final Activity activity = getActivity();
+        final Context context = getContext();
+        if (activity == null || context == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+
+        executor.execute(() -> {
+            boolean savedToGallery = false;
+            if ("scan_gallery".equals(mode) && qrDataUrl != null && !qrDataUrl.trim().isEmpty()) {
+                try {
+                    String prefix = "baidu".equals(provider) ? "baidu_login_qr_" : "quark_login_qr_";
+                    saveImageBytesToGallery(
+                            context,
+                            Base64.decode(stripDataUrlPrefix(qrDataUrl), Base64.DEFAULT),
+                            prefix + System.currentTimeMillis() + ".png",
+                            "image/png"
+                    );
+                    savedToGallery = true;
+                } catch (Exception ignored) {
+                }
+            }
+
+            final boolean finalSavedToGallery = savedToGallery;
+            final PackageManager pm = context.getPackageManager();
+
+            activity.runOnUiThread(() -> {
+                JSObject ret = new JSObject();
+
+                if ("quark".equals(provider)) {
+                    boolean hasQuark = isPackageInstalled(pm, "com.quark.browser");
+                    boolean hasUc = isPackageInstalled(pm, "com.ucmobile");
+
+                    if ("scan_gallery".equals(mode) && (hasQuark || hasUc)) {
+                        String pkg = hasQuark ? "com.quark.browser" : "com.ucmobile";
+                        if (tryStartLaunchPackage(activity, pm, pkg)) {
+                            ret.put("launched", true);
+                            ret.put("installed", true);
+                            ret.put("savedToGallery", finalSavedToGallery);
+                            ret.put("mode", "scan_gallery");
+                            ret.put("appName", "夸克 App");
+                            ret.put("message", "已存二维码到相册第 1 张并拉起夸克 App，点搜索框右侧「扫一扫 → 相册」确认后返回即可！");
+                            call.resolve(ret);
+                            return;
+                        }
+                    }
+
+                    // Direct 1-tap jump: Quark IS a browser (com.quark.browser) and opens su.quark.cn in its logged-in session!
+                    if (hasQuark && tryStartViewUri(activity, Uri.parse(qrUrl.trim()), "com.quark.browser")) {
+                        ret.put("launched", true);
+                        ret.put("installed", true);
+                        ret.put("mode", "direct_confirm");
+                        ret.put("appName", "夸克 App");
+                        ret.put("message", "已拉起夸克 App 授权页，点击「确认登录」后切回盘了嘛即可自动绑好！");
+                        call.resolve(ret);
+                        return;
+                    }
+
+                    if (tryStartViewUri(activity, Uri.parse("quark://openurl?url=" + Uri.encode(qrUrl.trim())), null)) {
+                        ret.put("launched", true);
+                        ret.put("installed", true);
+                        ret.put("mode", "direct_confirm");
+                        ret.put("appName", "夸克 App");
+                        ret.put("message", "已拉起夸克 App 授权页，点击「确认登录」后切回盘了嘛即可自动绑好！");
+                        call.resolve(ret);
+                        return;
+                    }
+
+                    ret.put("launched", false);
+                    ret.put("installed", false);
+                    ret.put("mode", "not_installed");
+                    ret.put("appName", "夸克 App");
+                    ret.put("message", "未检测到本机安装夸克 App，正在打开应用内网页登录");
+                    call.resolve(ret);
+                    return;
+                }
+
+                // Baidu provider
+                boolean hasBaiduApp = isPackageInstalled(pm, "com.baidu.searchbox")
+                        || isPackageInstalled(pm, "com.baidu.searchbox.lite");
+                boolean hasBaiduNetdisk = isPackageInstalled(pm, "com.baidu.netdisk");
+
+                if ("scan_gallery".equals(mode)) {
+                    boolean opened = tryStartViewUri(activity, Uri.parse("bdnetdisk://"), null)
+                            || tryStartLaunchPackage(activity, pm, "com.baidu.netdisk")
+                            || tryStartViewUri(activity, Uri.parse("baiduboxapp://"), null)
+                            || tryStartLaunchPackage(activity, pm, "com.baidu.searchbox");
+                    ret.put("launched", opened);
+                    ret.put("installed", hasBaiduNetdisk || hasBaiduApp);
+                    ret.put("savedToGallery", finalSavedToGallery);
+                    ret.put("mode", opened ? "scan_gallery" : "not_installed");
+                    ret.put("appName", "百度网盘 App");
+                    ret.put("message", opened
+                            ? "二维码已存到相册第 1 张并拉起百度网盘，点右上角「扫一扫 → 相册」确认后返回即可！"
+                            : "二维码已存到相册，未检测到本机安装百度网盘 App");
+                    call.resolve(ret);
+                    return;
+                }
+
+                // Priority 1: If Baidu App is installed, baiduboxapp:// easybrowse opens wappass qrlogin directly in logged-in session!
+                if (hasBaiduApp) {
+                    Uri boxUri = Uri.parse("baiduboxapp://v1/easybrowse/open?url=" + Uri.encode(qrUrl.trim()) + "&upgrade=1");
+                    if (tryStartViewUri(activity, boxUri, null)) {
+                        ret.put("launched", true);
+                        ret.put("installed", true);
+                        ret.put("mode", "direct_confirm");
+                        ret.put("appName", "百度 App");
+                        ret.put("message", "已拉起百度 App 授权页，点击「确认登录」后切回盘了嘛即可自动绑好！");
+                        call.resolve(ret);
+                        return;
+                    }
+                }
+
+                // Priority 2: Baidu Netdisk App installed -> use upgraded official wappass SSO WebView with bdnetdisk:// deep-link passthrough
+                if (hasBaiduNetdisk) {
+                    ret.put("launched", false);
+                    ret.put("installed", true);
+                    ret.put("hasBaiduNetdiskOnly", true);
+                    ret.put("mode", "use_webview_sso");
+                    ret.put("appName", "百度网盘 App");
+                    ret.put("message", "检测到本机已安装百度网盘 App，点击登录页下方的「百度网盘登录」即可一键拉起授权");
+                    call.resolve(ret);
+                    return;
+                }
+
+                ret.put("launched", false);
+                ret.put("installed", false);
+                ret.put("mode", "not_installed");
+                ret.put("appName", "百度网盘 App");
+                ret.put("message", "未检测到本机安装百度网盘或百度 App，正在打开官方网页登录");
+                call.resolve(ret);
+            });
         });
     }
 
@@ -477,60 +708,8 @@ public class PanlemaNativePlugin extends Plugin {
                 }
 
                 Context context = getContext();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues values = new ContentValues();
-                    values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
-                    values.put(MediaStore.Images.Media.MIME_TYPE, mimeType);
-                    values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Panlema");
-                    values.put(MediaStore.Images.Media.IS_PENDING, 1);
-
-                    ContentResolver resolver = context.getContentResolver();
-                    Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-                    if (uri == null) {
-                        call.reject("Failed to create MediaStore entry");
-                        return;
-                    }
-                    try (OutputStream out = resolver.openOutputStream(uri)) {
-                        if (out == null) {
-                            call.reject("Failed to open output stream");
-                            return;
-                        }
-                        out.write(imageBytes);
-                        out.flush();
-                    }
-                    values.clear();
-                    values.put(MediaStore.Images.Media.IS_PENDING, 0);
-                    resolver.update(uri, values, null, null);
-
-                    JSObject ret = new JSObject();
-                    ret.put("saved", true);
-                    ret.put("uri", uri.toString());
-                    ret.put("path", "Pictures/Panlema/" + safeName);
-                    call.resolve(ret);
-                } else {
-                    File picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
-                    File targetDir = new File(picturesDir, "Panlema");
-                    if (!targetDir.exists() && !targetDir.mkdirs()) {
-                        targetDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-                    }
-                    File outFile = new File(targetDir, safeName);
-                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                        fos.write(imageBytes);
-                        fos.flush();
-                    }
-                    MediaScannerConnection.scanFile(
-                            context,
-                            new String[]{outFile.getAbsolutePath()},
-                            new String[]{mimeType},
-                            null
-                    );
-
-                    JSObject ret = new JSObject();
-                    ret.put("saved", true);
-                    ret.put("uri", Uri.fromFile(outFile).toString());
-                    ret.put("path", outFile.getAbsolutePath());
-                    call.resolve(ret);
-                }
+                JSObject ret = saveImageBytesToGallery(context, imageBytes, safeName, mimeType);
+                call.resolve(ret);
             } catch (Exception e) {
                 call.reject("Failed to save image to gallery: " + e.getMessage(), e);
             }
@@ -706,6 +885,136 @@ public class PanlemaNativePlugin extends Plugin {
             }
         }
         return false;
+    }
+
+    private static boolean hasNonEmpty(Map<String, String> cookies, String key) {
+        String val = cookies.get(key);
+        return val != null && !val.trim().isEmpty();
+    }
+
+    private static boolean hasCompleteProviderAuth(String provider, Map<String, String> cookies) {
+        if ("baidu".equals(provider)) {
+            return hasNonEmpty(cookies, "BDUSS") && hasNonEmpty(cookies, "STOKEN");
+        }
+        return hasNonEmpty(cookies, "__pus") && (hasNonEmpty(cookies, "__puus") || hasNonEmpty(cookies, "__kps"));
+    }
+
+    private static boolean isAllowedAuthScheme(String scheme) {
+        if (scheme == null) return false;
+        String s = scheme.toLowerCase(Locale.US);
+        return "intent".equals(s)
+                || "bdnetdisk".equals(s)
+                || "baidunetdisk".equals(s)
+                || "baiduboxapp".equals(s)
+                || "quark".equals(s)
+                || "ucweb".equals(s);
+    }
+
+    private static boolean isAuthLoginPage(String pageUrl) {
+        if (pageUrl == null) return true;
+        String u = pageUrl.toLowerCase(Locale.US);
+        return u.contains("wappass.baidu.com")
+                || u.contains("passport.baidu.com")
+                || u.contains("uop.quark.cn")
+                || u.contains("b.quark.cn")
+                || u.contains("su.quark.cn");
+    }
+
+    private static boolean isPackageInstalled(PackageManager pm, String pkg) {
+        if (pm == null || pkg == null || pkg.isEmpty()) return false;
+        try {
+            pm.getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean tryStartViewUri(Activity activity, Uri uri, String targetPackage) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            if (targetPackage != null && !targetPackage.isEmpty()) {
+                intent.setPackage(targetPackage);
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean tryStartLaunchPackage(Activity activity, PackageManager pm, String pkg) {
+        try {
+            if (pm == null) return false;
+            Intent launch = pm.getLaunchIntentForPackage(pkg);
+            if (launch == null) return false;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(launch);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static JSObject saveImageBytesToGallery(
+            Context context,
+            byte[] imageBytes,
+            String safeName,
+            String mimeType
+    ) throws IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+            values.put(MediaStore.Images.Media.MIME_TYPE, mimeType);
+            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Panlema");
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+            ContentResolver resolver = context.getContentResolver();
+            Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                throw new IOException("Failed to create MediaStore entry");
+            }
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) {
+                    throw new IOException("Failed to open output stream");
+                }
+                out.write(imageBytes);
+                out.flush();
+            }
+            values.clear();
+            values.put(MediaStore.Images.Media.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
+
+            JSObject ret = new JSObject();
+            ret.put("saved", true);
+            ret.put("uri", uri.toString());
+            ret.put("path", "Pictures/Panlema/" + safeName);
+            return ret;
+        }
+
+        File picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+        File targetDir = new File(picturesDir, "Panlema");
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            targetDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+        }
+        File outFile = new File(targetDir, safeName);
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(imageBytes);
+            fos.flush();
+        }
+        MediaScannerConnection.scanFile(
+                context,
+                new String[]{outFile.getAbsolutePath()},
+                new String[]{mimeType},
+                null
+        );
+
+        JSObject ret = new JSObject();
+        ret.put("saved", true);
+        ret.put("uri", Uri.fromFile(outFile).toString());
+        ret.put("path", outFile.getAbsolutePath());
+        return ret;
     }
 
     private static String serializeCookieMap(Map<String, String> cookies) {

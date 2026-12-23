@@ -1,0 +1,117 @@
+name: Build Android Test APK
+
+on:
+  push:
+    branches:
+      - 'feat/android-*'
+      - 'test/android-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-test:
+    name: Build Signed Android Test APK (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Typecheck & build web bundle + sync Capacitor Android project
+        run: |
+          npm run typecheck
+          npm run build
+          npx cap sync android
+
+      - name: Compile Android Release APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Zipalign, sign APK & verify Gates A and B
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -f "$UNSIGNED_APK"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$(ls -d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)"
+
+          KEYSTORE_PATH="/tmp/panlema-release.jks"
+          trap 'rm -f "$KEYSTORE_PATH" /tmp/app-release-aligned.apk' EXIT
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            KS_PASS="${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
+          else
+            KS_PASS="panlema-studio-release-2026"
+            KEY_ALIAS="panlema"
+            KEY_PASS="$KS_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Panlema Studio, OU=Mobile, O=Panlema, L=Hangzhou, ST=Zhejiang, C=CN"
+          fi
+
+          mkdir -p release
+          ALIGNED_APK="/tmp/app-release-aligned.apk"
+          FINAL_APK="release/Panlema-Studio-1.0.4-test-Android.apk"
+
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:${KS_PASS}" \
+            --key-pass "pass:${KEY_PASS}" \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$FINAL_APK"
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK")"
+          echo "$BADGING" | head -n 20
+          echo "$BADGING" | grep -q "package: name='cn.panlema.studio'"
+          ls -lh "$FINAL_APK"
+
+      - name: Upload Android Test APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: panlema-studio-android-test
+          path: release/Panlema-Studio-1.0.4-test-Android.apk
+          if-no-files-found: error
