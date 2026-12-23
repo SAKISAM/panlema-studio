@@ -7,7 +7,7 @@ import path from 'node:path';
 const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')) as {
   version?: string;
 };
-const appVersion = String(pkg.version || '1.0.1');
+const appVersion = String(pkg.version || '1.0.2');
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],

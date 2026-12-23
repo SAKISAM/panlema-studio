@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { isAndroidNative, nativeHttpRequest } from '../mobile-engine/nativeBridge';
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.0.1';
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.0.2';
 
 export const DEFAULT_APP_UPDATE_URL = 'https://panlama.com/app-version.json';
 export const DEFAULT_FALLBACK_DOWNLOAD_URL = 'https://panlama.com/tools';

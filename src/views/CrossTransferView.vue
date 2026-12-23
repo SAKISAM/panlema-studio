@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { CrossTransferJob, CrossTransferSourceItem, DriveFileItem } from '@shared/types';
+import type { CrossTransferJob, CrossTransferSourceItem, DriveAccount, DriveFileItem } from '@shared/types';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
+import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
@@ -21,12 +22,25 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Clock,
   Loader2,
   ChevronRight,
   ArrowLeft,
   RefreshCw,
 } from 'lucide-vue-next';
+
+const REAL_CROSS_DRIVES = new Set(['quark', 'uc', 'baidu']);
+const isAndroidApp = computed(() => isAndroidNative());
+
+function isAccountCrossSupported(acc: DriveAccount): boolean {
+  return acc.mode === 'sandbox' || REAL_CROSS_DRIVES.has(acc.driveType);
+}
+
+function accountCrossSupportLabel(acc: DriveAccount): string {
+  if (acc.mode === 'sandbox') return '体验沙盒';
+  return REAL_CROSS_DRIVES.has(acc.driveType) ? '真实 · 支持跨盘' : '真实 · 暂不支持跨盘';
+}
 
 const toast = useToast();
 const { requireVipAction } = useLicense();
@@ -56,6 +70,20 @@ const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length -
 const sourceAccount = computed(() => accounts.value.find((a) => a.id === sourceAccountId.value) || null);
 const targetAccount = computed(() => accounts.value.find((a) => a.id === targetAccountId.value) || null);
 const selectedIdSet = computed(() => new Set(selectedItems.value.map((i) => i.id)));
+const isAndroidRealBlocked = computed(
+  () =>
+    isAndroidApp.value &&
+    (sourceAccount.value?.mode === 'real' || targetAccount.value?.mode === 'real')
+);
+const unsupportedRealDriveReason = computed(() => {
+  if (sourceAccount.value && !isAccountCrossSupported(sourceAccount.value)) {
+    return `来源账号「${sourceAccount.value.name}」暂不支持真实跨盘流式搬运（当前已支持夸克/UC/百度互传）`;
+  }
+  if (targetAccount.value && !isAccountCrossSupported(targetAccount.value)) {
+    return `目标账号「${targetAccount.value.name}」暂不支持真实跨盘流式搬运（当前已支持夸克/UC/百度互传）`;
+  }
+  return '';
+});
 
 function syncAccountSelections() {
   const list = accounts.value;
@@ -308,11 +336,31 @@ onUnmounted(() => {
 
     <div>
       <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">跨网盘搬运中心（CrossTransfer）</h1>
-      <p class="text-sm text-slate-500 mt-1">源网盘任意子目录 → 目标不同网盘目录，本机流式分片中转、递归子目录保留层级、支持暂停/恢复/重试与逐项明细。</p>
+      <p class="text-sm text-slate-500 mt-1">支持夸克/UC/百度互传、本机流式分片中转、分片自动重试、递归子目录保留层级与实时进度追踪。</p>
+    </div>
+
+    <!-- Android Native Pre-Check Top Banner -->
+    <div
+      v-if="isAndroidApp"
+      data-testid="android-cross-transfer-banner"
+      class="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs sm:text-sm text-amber-900 flex items-start gap-3 shadow-xs"
+    >
+      <AlertTriangle class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+      <div class="space-y-1">
+        <div class="font-extrabold">Android 端暂不支持大文件跨盘中转</div>
+        <p class="leading-relaxed">
+          Android 端暂不支持大文件跨盘中转，请在电脑桌面端（macOS / Windows）使用跨网盘搬运（已支持夸克/UC/百度互传）。
+        </p>
+      </div>
     </div>
 
     <!-- Creator Panel -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-blue-50/70 border border-blue-200/80 px-3.5 py-2 text-xs text-blue-900">
+        <span class="font-bold">真实跨盘搬运支持状态：已支持 夸克网盘 / UC 网盘 / 百度网盘 互传</span>
+        <span class="text-[11px] text-blue-700">其他网盘暂仅支持链接提取与测活</span>
+      </div>
+
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
         <div class="md:col-span-3">
           <label class="block text-xs font-bold text-slate-600 mb-1">来源网盘账号</label>
@@ -322,7 +370,7 @@ onUnmounted(() => {
             class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold"
           >
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
-              {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
+              {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ accountCrossSupportLabel(acc) }}）
             </option>
           </select>
         </div>
@@ -335,7 +383,7 @@ onUnmounted(() => {
             class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold"
           >
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id" :disabled="acc.id === sourceAccountId">
-              {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
+              {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ accountCrossSupportLabel(acc) }}）
             </option>
           </select>
         </div>
@@ -541,17 +589,31 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div
+        v-if="unsupportedRealDriveReason && !isAndroidRealBlocked"
+        class="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2"
+      >
+        <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+        <span>{{ unsupportedRealDriveReason }}</span>
+      </div>
+
       <div class="flex justify-end">
         <button
           type="button"
           data-testid="create-cross-job-btn"
-          :disabled="creating"
+          :disabled="creating || isAndroidRealBlocked || Boolean(unsupportedRealDriveReason)"
           class="px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-md shadow-blue-600/20"
           @click="handleCreateJob"
         >
           <Loader2 v-if="creating" class="w-4 h-4 animate-spin" />
           <ArrowLeftRight v-else class="w-4 h-4" />
-          {{ creating ? '正在初始化跨盘搬运...' : `启动跨网盘搬运任务${selectedItems.length > 0 ? `（${selectedItems.length} 项）` : ''}` }}
+          {{
+            isAndroidRealBlocked
+              ? '请在电脑桌面端使用跨盘搬运'
+              : creating
+              ? '正在初始化跨盘搬运...'
+              : `启动跨网盘搬运任务${selectedItems.length > 0 ? `（${selectedItems.length} 项）` : ''}`
+          }}
         </button>
       </div>
     </section>

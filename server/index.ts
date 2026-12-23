@@ -6,11 +6,16 @@ import express from 'express';
 import cors from 'cors';
 import { initDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
+import { cleanupOrphanTempPartFiles } from './services/crossTransferEngine.js';
 
 // Prevent Node 20/24 Happy Eyeballs 250ms premature ETIMEDOUT on IPv4-only networks connecting to dual-stack CDNs
 net.setDefaultAutoSelectFamilyAttemptTimeout?.(3000);
 
 initDatabase();
+const cleanedOrphans = cleanupOrphanTempPartFiles();
+if (cleanedOrphans.removed > 0) {
+  console.log(`[Panlema Studio] 启动自检：已清理 ${cleanedOrphans.removed} 个上次异常退出的临时中转残留 .part 文件`);
+}
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 

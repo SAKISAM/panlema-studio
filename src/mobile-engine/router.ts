@@ -45,6 +45,9 @@ import {
   SPEED_PROFILES,
 } from './utils';
 
+const ANDROID_CROSS_TRANSFER_UNSUPPORTED_MSG =
+  'Android 端暂不支持大文件跨盘中转，请在电脑桌面端使用跨网盘搬运（已支持夸克/UC/百度互传）';
+
 function ok(data: any, status = 200): MobileRouteResponse {
   return { status, ok: true, data };
 }
@@ -817,6 +820,7 @@ export async function handleMobileApiRequest(
     }
 
     if (method === 'POST' && path === '/api/cross-transfer') {
+      assertMobileVip('跨网盘搬运');
       const src = findAccount(String(body?.sourceAccountId || ''));
       const dst = findAccount(String(body?.targetAccountId || ''));
       const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
@@ -824,10 +828,7 @@ export async function handleMobileApiRequest(
       if (src.id === dst.id) throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
       if (fileIds.length === 0) throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
       if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-        throw new MobileFriendlyError(
-          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘中转（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端跨网盘搬运中心执行真实跨盘搬运，或在体验沙盒账号间测试`,
-          400
-        );
+        throw new MobileFriendlyError(ANDROID_CROSS_TRANSFER_UNSUPPORTED_MSG, 400);
       }
       const res = sandbox.sandboxCopyCrossDrive({
         sourceAccountId: src.id,
@@ -837,6 +838,8 @@ export async function handleMobileApiRequest(
       });
       const summary = `已将 ${res.copiedFiles.length} 个文件${res.copiedDirs.length > 0 ? `（含 ${res.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${res.targetFolderPath}`;
       return ok({
+        jobId: genId('ctj'),
+        status: 'success',
         copiedCount: res.copiedFiles.length,
         targetFolderPath: res.targetFolderPath,
         message: summary,
@@ -861,10 +864,7 @@ export async function handleMobileApiRequest(
         throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
       }
       if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-        throw new MobileFriendlyError(
-          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘流式搬运（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端（macOS/Windows）执行真实跨盘搬运，或在体验沙盒账号间测试`,
-          400
-        );
+        throw new MobileFriendlyError(ANDROID_CROSS_TRANSFER_UNSUPPORTED_MSG, 400);
       }
 
       const copied = sandbox.sandboxCopyCrossDrive({
@@ -935,7 +935,7 @@ export async function handleMobileApiRequest(
         const src = store.accounts.find((a) => a.id === job.sourceAccountId);
         const dst = store.accounts.find((a) => a.id === job.targetAccountId);
         if (src?.mode !== 'sandbox' || dst?.mode !== 'sandbox') {
-          throw new MobileFriendlyError('移动端不支持恢复/重试真实网盘跨盘流式搬运，请使用桌面端', 400);
+          throw new MobileFriendlyError(ANDROID_CROSS_TRANSFER_UNSUPPORTED_MSG, 400);
         }
         job.status = 'success';
         job.summary = `沙盒任务已${action === 'retry' ? '重试校验' : '恢复完成'}`;
