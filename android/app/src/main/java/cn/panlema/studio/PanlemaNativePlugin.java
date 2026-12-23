@@ -521,7 +521,11 @@ public class PanlemaNativePlugin extends Plugin {
     public void checkInstalledAuthApps(PluginCall call) {
         Context ctx = getContext();
         PackageManager pm = ctx != null ? ctx.getPackageManager() : null;
-        boolean hasQuark = isPackageInstalled(pm, "com.quark.browser") || isPackageInstalled(pm, "com.ucmobile");
+        boolean hasQuark = isPackageInstalled(pm, "com.quark.browser")
+                || isPackageInstalled(pm, "com.quark.clouddrive")
+                || isPackageInstalled(pm, "com.quark.ohosbrowser")
+                || isPackageInstalled(pm, "com.UCMobile")
+                || isPackageInstalled(pm, "com.ucmobile");
         boolean hasBaiduNetdisk = isPackageInstalled(pm, "com.baidu.netdisk");
         boolean hasBaiduApp = isPackageInstalled(pm, "com.baidu.searchbox") || isPackageInstalled(pm, "com.baidu.searchbox.lite");
 
@@ -579,12 +583,16 @@ public class PanlemaNativePlugin extends Plugin {
                 JSObject ret = new JSObject();
 
                 if ("quark".equals(provider)) {
-                    boolean hasQuark = isPackageInstalled(pm, "com.quark.browser");
-                    boolean hasUc = isPackageInstalled(pm, "com.ucmobile");
+                    boolean hasQuarkBrowser = isPackageInstalled(pm, "com.quark.browser")
+                            || isPackageInstalled(pm, "com.quark.ohosbrowser");
+                    boolean hasQuarkCloudDrive = isPackageInstalled(pm, "com.quark.clouddrive");
+                    boolean hasUc = isPackageInstalled(pm, "com.UCMobile") || isPackageInstalled(pm, "com.ucmobile");
 
-                    if ("scan_gallery".equals(mode) && (hasQuark || hasUc)) {
-                        String pkg = hasQuark ? "com.quark.browser" : "com.ucmobile";
-                        if (tryStartLaunchPackage(activity, pm, pkg)) {
+                    if ("scan_gallery".equals(mode) && (hasQuarkBrowser || hasQuarkCloudDrive || hasUc)) {
+                        String pkg = hasQuarkBrowser
+                                ? "com.quark.browser"
+                                : (hasQuarkCloudDrive ? "com.quark.clouddrive" : "com.UCMobile");
+                        if (tryStartLaunchPackage(activity, pm, pkg) || tryStartLaunchPackage(activity, pm, "com.ucmobile")) {
                             ret.put("launched", true);
                             ret.put("installed", true);
                             ret.put("savedToGallery", finalSavedToGallery);
@@ -596,23 +604,54 @@ public class PanlemaNativePlugin extends Plugin {
                         }
                     }
 
-                    // Direct 1-tap jump: Quark IS a browser (com.quark.browser) and opens su.quark.cn in its logged-in session!
-                    if (hasQuark && tryStartViewUri(activity, Uri.parse(qrUrl.trim()), "com.quark.browser")) {
-                        ret.put("launched", true);
-                        ret.put("installed", true);
-                        ret.put("mode", "direct_confirm");
-                        ret.put("appName", "夸克 App");
-                        ret.put("message", "已拉起夸克 App 授权页，点击「确认登录」后切回盘了嘛即可自动绑好！");
-                        call.resolve(ret);
-                        return;
+                    // Official Quark signed deep-link schemes (qklink:// for com.quark.browser, qkcloudlink:// for com.quark.clouddrive)
+                    // Raw https:// ACTION_VIEW intents only wake Quark to its home screen without opening the Broccoli auth page.
+                    String confirmUrl = buildQuarkConfirmPageUrl(qrUrl.trim());
+                    String encConfirm = Uri.encode(confirmUrl);
+                    String encChannel = Uri.encode("kkcloud@product_pcclient_qrcode");
+
+                    Uri qkLinkUri = Uri.parse(
+                            "qklink://www.uc.cn/b20b84fd735a8dd3f7541129bacc4e9a?src_pkg=kuake&src_ch="
+                                    + encChannel + "&action=open_url&url=" + encConfirm + "&disable_ad_show=1"
+                    );
+                    Uri ucLinkQuarkUri = Uri.parse(
+                            "uclink://www.uc.cn/b20b84fd735a8dd3f7541129bacc4e9a?src_pkg=kuake&src_ch="
+                                    + encChannel + "&action=open_url&url=" + encConfirm + "&disable_ad_show=1"
+                    );
+                    Uri qkCloudLinkUri = Uri.parse(
+                            "qkcloudlink://www.uc.cn/d28241335bda4522a538cc12052f89dd?src_ch="
+                                    + encChannel + "&action=open_url&url=" + encConfirm + "&disable_ad_show=1"
+                    );
+
+                    boolean launchedQuark = false;
+                    String launchedName = "夸克 App";
+
+                    if (hasQuarkBrowser) {
+                        launchedQuark = tryStartViewUri(activity, qkLinkUri, "com.quark.browser")
+                                || tryStartViewUri(activity, qkLinkUri, null)
+                                || tryStartViewUri(activity, ucLinkQuarkUri, "com.quark.browser")
+                                || tryStartViewUri(activity, ucLinkQuarkUri, null);
+                    }
+                    if (!launchedQuark && hasQuarkCloudDrive) {
+                        launchedQuark = tryStartViewUri(activity, qkCloudLinkUri, "com.quark.clouddrive")
+                                || tryStartViewUri(activity, qkCloudLinkUri, null);
+                        if (launchedQuark) {
+                            launchedName = "夸克网盘 App";
+                        }
+                    }
+                    if (!launchedQuark) {
+                        // Even if PackageManager visibility was restricted on a custom ROM, try dispatching the schemes directly
+                        launchedQuark = tryStartViewUri(activity, qkLinkUri, null)
+                                || tryStartViewUri(activity, qkCloudLinkUri, null)
+                                || tryStartViewUri(activity, ucLinkQuarkUri, null);
                     }
 
-                    if (tryStartViewUri(activity, Uri.parse("quark://openurl?url=" + Uri.encode(qrUrl.trim())), null)) {
+                    if (launchedQuark) {
                         ret.put("launched", true);
                         ret.put("installed", true);
                         ret.put("mode", "direct_confirm");
-                        ret.put("appName", "夸克 App");
-                        ret.put("message", "已拉起夸克 App 授权页，点击「确认登录」后切回盘了嘛即可自动绑好！");
+                        ret.put("appName", launchedName);
+                        ret.put("message", "已拉起" + launchedName + "登录确认页，点击「确认登录」后切回盘了嘛即可自动绑好！");
                         call.resolve(ret);
                         return;
                     }
@@ -903,11 +942,33 @@ public class PanlemaNativePlugin extends Plugin {
         if (scheme == null) return false;
         String s = scheme.toLowerCase(Locale.US);
         return "intent".equals(s)
+                || "qklink".equals(s)
+                || "qkcloudlink".equals(s)
+                || "uclink".equals(s)
                 || "bdnetdisk".equals(s)
                 || "baidunetdisk".equals(s)
                 || "baiduboxapp".equals(s)
                 || "quark".equals(s)
                 || "ucweb".equals(s);
+    }
+
+    private static String buildQuarkConfirmPageUrl(String rawQrUrl) {
+        try {
+            Uri parsed = Uri.parse(rawQrUrl);
+            String token = parsed.getQueryParameter("token");
+            String clientId = parsed.getQueryParameter("client_id");
+            if (token != null && !token.trim().isEmpty()) {
+                String cid = (clientId != null && !clientId.trim().isEmpty()) ? clientId.trim() : "532";
+                return "https://b.quark.cn/apps/DuJrlezmS/routes/EATJRLSvv"
+                        + "?uc_param_str=dsdnfrpfbivesscpgimibtbmnijblauputogpintnwktprchmt"
+                        + "&token=" + Uri.encode(token.trim())
+                        + "&client_id=" + Uri.encode(cid)
+                        + "&ssb=weblogin"
+                        + "&uc_biz_str=" + Uri.encode("S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0");
+            }
+        } catch (Exception ignored) {
+        }
+        return rawQrUrl;
     }
 
     private static boolean isAuthLoginPage(String pageUrl) {
@@ -933,6 +994,7 @@ public class PanlemaNativePlugin extends Plugin {
     private static boolean tryStartViewUri(Activity activity, Uri uri, String targetPackage) {
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
             if (targetPackage != null && !targetPackage.isEmpty()) {
                 intent.setPackage(targetPackage);
             }

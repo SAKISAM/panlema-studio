@@ -89,7 +89,7 @@ jobs:
 
           mkdir -p release
           ALIGNED_APK="/tmp/app-release-aligned.apk"
-          FINAL_APK="release/Panlema-Studio-1.0.4-test-Android.apk"
+          FINAL_APK="release/Panlema-Studio-1.0.5-test-Android.apk"
 
           "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" sign \
@@ -113,5 +113,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: panlema-studio-android-test
-          path: release/Panlema-Studio-1.0.4-test-Android.apk
+          path: release/Panlema-Studio-*-test-Android.apk
           if-no-files-found: error
