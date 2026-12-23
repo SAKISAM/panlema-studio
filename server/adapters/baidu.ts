@@ -1179,6 +1179,26 @@ export async function uploadFile(
     let uploadedBytes = 0;
     let doneCount = 0;
 
+    let pcsHost = 'https://c3.pcs.baidu.com';
+    try {
+      const locRes = await fetchBodyWithTimeout(
+        `https://d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload&appid=${BAIDU_APP_ID}&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&upload_version=2.0`,
+        { method: 'GET', headers: buildBaiduHeaders(cookie), signal: opts.signal },
+        6000
+      );
+      const locData = parseJsonSafe(locRes.text);
+      const httpsServer = Array.isArray(locData?.servers)
+        ? locData.servers
+            .map((s: any) => String(s?.server || '').trim().replace(/\/+$/, ''))
+            .find((s: string) => s.startsWith('https://'))
+        : '';
+      if (httpsServer) {
+        pcsHost = httpsServer;
+      }
+    } catch {
+      // Non-fatal fallback to default c3.pcs.baidu.com
+    }
+
     for (const partSeq of blockIndices) {
       if (opts.signal?.aborted) {
         throw new FriendlyError('百度网盘上传已取消或暂停', 499);
@@ -1192,7 +1212,7 @@ export async function uploadFile(
       const formData = new FormData();
       formData.append('file', new Blob([new Uint8Array(chunk)], { type: mimeType }), fileName);
 
-      const partUrl = `https://c3.pcs.baidu.com/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
+      const partUrl = `${pcsHost}/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
       const partRes = await fetchBodyWithTimeout(
         partUrl,
         {

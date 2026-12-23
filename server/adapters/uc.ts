@@ -330,26 +330,139 @@ export async function ensureFolderPath(
   return { fid: currentFid, path: currentPath || '/' };
 }
 
+const UC_PC_DOWNLOAD_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch';
+
+function extractUcSetCookieLines(headers?: Headers): string[] {
+  if (!headers) return [];
+  if (typeof (headers as any).getSetCookie === 'function') {
+    const list = (headers as any).getSetCookie();
+    if (Array.isArray(list) && list.length > 0) return list;
+  }
+  const raw = headers.get('set-cookie');
+  return raw ? raw.split(/,(?=\s*[A-Za-z0-9_-]+=)/) : [];
+}
+
+function mergeUcCookieWithSetCookies(
+  baseCookie: string,
+  setCookieLines: string[]
+): { cookie: string; changed: boolean } {
+  const jar = new Map<string, string>();
+  for (const seg of (baseCookie || '').split(';')) {
+    const idx = seg.indexOf('=');
+    if (idx > 0) {
+      const k = seg.slice(0, idx).trim();
+      const v = seg.slice(idx + 1).trim();
+      if (k) jar.set(k, v);
+    }
+  }
+  let changed = false;
+  for (const line of setCookieLines) {
+    const firstPair = String(line || '').split(';', 1)[0] || '';
+    const idx = firstPair.indexOf('=');
+    if (idx > 0) {
+      const k = firstPair.slice(0, idx).trim();
+      const v = firstPair.slice(idx + 1).trim();
+      if (k && v && jar.get(k) !== v) {
+        jar.set(k, v);
+        changed = true;
+      }
+    }
+  }
+  const merged = Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+  return { cookie: merged || baseCookie.trim(), changed };
+}
+
+async function refreshUcDownloadCookie(
+  cookie: string,
+  signal?: AbortSignal
+): Promise<{ cookie: string; changed: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const cfgRes = await fetch(`${UC_BASE}/config?${UC_QUERY}`, {
+      method: 'GET',
+      headers: buildHeaders(cookie, { 'User-Agent': UC_PC_DOWNLOAD_UA }),
+      signal: controller.signal,
+    });
+    const setCookies = extractUcSetCookieLines(cfgRes.headers);
+    await cfgRes.text().catch(() => '');
+    if (setCookies.length > 0) {
+      return mergeUcCookieWithSetCookies(cookie, setCookies);
+    }
+  } catch {
+    // Non-fatal fallback
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  return { cookie: cookie.trim(), changed: false };
+}
+
 export async function getDownloadUrl(
   cookie: string,
   fid: string,
   signal?: AbortSignal
 ): Promise<DownloadUrlResult> {
-  const res = await fetchJson(`${UC_BASE}/file/download?${UC_QUERY}`, {
-    method: 'POST',
-    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ fids: [fid] }),
-    signal,
-  });
+  const refreshed = await refreshUcDownloadCookie(cookie, signal);
+  let activeCookie = refreshed.cookie;
+  let cookieChanged = refreshed.changed;
 
-  if (res.status === 401 || res.data?.code !== 0) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  let status = 0;
+  let data: any = null;
+  try {
+    const rawRes = await fetch(`${UC_BASE}/file/download?${UC_QUERY}`, {
+      method: 'POST',
+      headers: buildHeaders(activeCookie, {
+        'Content-Type': 'application/json',
+        'User-Agent': UC_PC_DOWNLOAD_UA,
+      }),
+      body: JSON.stringify({ fids: [fid] }),
+      signal: controller.signal,
+    });
+    status = rawRes.status;
+    const dlSetCookies = extractUcSetCookieLines(rawRes.headers);
+    if (dlSetCookies.length > 0) {
+      const merged2 = mergeUcCookieWithSetCookies(activeCookie, dlSetCookies);
+      activeCookie = merged2.cookie;
+      cookieChanged = cookieChanged || merged2.changed;
+    }
+    const text = await rawRes.text();
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { rawText: text.slice(0, 300) };
+    }
+  } catch (err: any) {
+    if (signal?.aborted) {
+      throw new FriendlyError('下载已暂停或取消', 499);
+    }
+    if (err?.name === 'AbortError') {
+      throw new FriendlyError('连接 UC 网盘超时，请检查网络后再试一次', 504);
+    }
+    throw new FriendlyError('暂时连不上 UC 网盘服务器，请稍后再试', 502);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+
+  if (status === 401 || data?.code !== 0) {
     throw new FriendlyError(
-      mapUcError(res.data?.code, '获取 UC 网盘文件下载直链失败，请检查账号 Cookie 或文件权限', res.data?.message),
+      mapUcError(data?.code, '获取 UC 网盘文件下载直链失败，请检查账号 Cookie 或文件权限', data?.message),
       400
     );
   }
 
-  const list = Array.isArray(res.data?.data) ? res.data.data : [];
+  const list = Array.isArray(data?.data) ? data.data : [];
   const first = list[0];
   if (!first?.download_url) {
     throw new FriendlyError('UC 网盘未返回可用的文件下载直链（可能是目录或受限文件）', 400);
@@ -358,13 +471,15 @@ export async function getDownloadUrl(
   return {
     downloadUrl: String(first.download_url),
     headers: {
-      Cookie: cookie.trim(),
+      Cookie: activeCookie,
       Referer: 'https://drive.uc.cn/',
-      'User-Agent': DEFAULT_UA,
+      Origin: 'https://drive.uc.cn',
+      'User-Agent': UC_PC_DOWNLOAD_UA,
     },
     fileName: first.file_name ? String(first.file_name) : undefined,
     sizeBytes: first.size !== undefined ? Number(first.size) : undefined,
     md5: first.md5 ? String(first.md5) : undefined,
+    ...(cookieChanged ? { refreshedCookie: activeCookie } : {}),
   };
 }
 

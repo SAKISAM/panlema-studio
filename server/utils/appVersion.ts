@@ -31,7 +31,7 @@ function readPackageVersion(): string {
       // try next candidate
     }
   }
-  return '1.0.1';
+  return '1.0.2';
 }
 
 export const APP_VERSION = readPackageVersion();
