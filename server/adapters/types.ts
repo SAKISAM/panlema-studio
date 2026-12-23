@@ -48,6 +48,7 @@ export interface DownloadUrlResult {
   fileName?: string;
   sizeBytes?: number;
   md5?: string;
+  refreshedCookie?: string;
 }
 
 export interface UploadProgressInfo {

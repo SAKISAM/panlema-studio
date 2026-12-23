@@ -904,7 +904,7 @@ async function runUnitTests() {
       const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
         version: string;
       };
-      assert.equal(pkg.version, '1.0.1');
+      assert.equal(pkg.version, '1.0.2');
       assert.equal(APP_VERSION, pkg.version);
 
       const healthRes = await callLocalApi('/api/health');
@@ -1647,6 +1647,121 @@ async function runUnitTests() {
       assert.equal(androidFallback.hasUpdate, true);
       assert.equal(androidFallback.otaEligible, false);
       assert.equal(androidFallback.otaIneligibleReason, 'non_desktop_platform');
+    });
+
+    // ── 9. Quark -> Baidu Cross-Transfer: __puus Set-Cookie refresh + 302 redirect Cookie preservation + locateupload ──
+    await test('夸克→百度跨盘搬运：自动刷新 __puus 下载凭证、302 跨子域保留 Cookie 防 403 与百度 locateupload 动态节点', async () => {
+      insertRealAccount('acc_q_403_fix', '夸克测试源', 'quark', '__pus=long_lived_pus; __puus=stale_expired_puus');
+      insertRealAccount('acc_b_403_fix', '百度测试目标', 'baidu', 'BDUSS=mock_bduss_ok; STOKEN=mock_stoken_ok');
+
+      let redirectedCookieSeen = '';
+      let usedDynamicPcsServer = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = (init?.headers || {}) as Record<string, string>;
+
+        // 1) Quark /config issues fresh __puus
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+          return makeJsonResponse(
+            { code: 0, data: {} },
+            200,
+            { 'set-cookie': '__puus=fresh_valid_puus_999; Path=/; Domain=.quark.cn' }
+          );
+        }
+
+        // 2) Quark /file/download returns initial CDN host that will 302 redirect to another *.quark.cn host
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+          assert.ok(
+            String(headers.Cookie || '').includes('__puus=fresh_valid_puus_999'),
+            'file/download should send refreshed __puus'
+          );
+          return makeJsonResponse({
+            code: 0,
+            data: [
+              {
+                fid: 'fid_apk_zip',
+                file_name: 'Panlema-Studio-1.0.1-Android.apk.zip',
+                size: 24,
+                download_url: 'https://dl-entry.quark.cn/file/apk.zip',
+              },
+            ],
+          });
+        }
+
+        // 3) First CDN hop 302-redirects to second *.pds.quark.cn subdomain
+        if (url === 'https://dl-entry.quark.cn/file/apk.zip') {
+          if (!String(headers.Cookie || '').includes('__puus=fresh_valid_puus_999')) {
+            return makeBinaryResponse('Forbidden stale puus', 403);
+          }
+          return new Response(null, {
+            status: 302,
+            headers: { Location: 'https://dl-pc-sz.pds.quark.cn/file/apk.zip?token=ok' },
+          });
+        }
+
+        // 4) Second CDN hop MUST still carry refreshed __puus Cookie (preventing Node fetch cross-origin strip 403)
+        if (url.startsWith('https://dl-pc-sz.pds.quark.cn/file/apk.zip')) {
+          redirectedCookieSeen = String(headers.Cookie || '');
+          if (!redirectedCookieSeen.includes('__puus=fresh_valid_puus_999')) {
+            return makeBinaryResponse('Forbidden missing cookie after redirect', 403);
+          }
+          return makeBinaryResponse('PK\x03\x04_MOCK_ZIP_PAYLOAD_24');
+        }
+
+        // 5) Baidu target folder + bdstoken + precreate + locateupload + superfile2 + create
+        if (url.includes('pan.baidu.com/api/list')) {
+          return makeJsonResponse({ errno: 0, list: [] });
+        }
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'bds_ok_102' } });
+        }
+        if (url.includes('pan.baidu.com/api/precreate')) {
+          return makeJsonResponse({ errno: 0, return_type: 1, uploadid: 'up_102', block_list: [0] });
+        }
+        if (url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+          return makeJsonResponse({
+            error_code: 0,
+            servers: [{ server: 'http://c5.pcs.baidu.com' }, { server: 'https://c5.pcs.baidu.com' }],
+          });
+        }
+        if (url.includes('c5.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+          usedDynamicPcsServer = true;
+          return makeJsonResponse({ md5: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' });
+        }
+        if (url.includes('pan.baidu.com/api/create')) {
+          return makeJsonResponse({ errno: 0, fs_id: 987654, path: '/Panlema-Studio-1.0.1-Android.apk.zip', size: 24 });
+        }
+
+        return makeJsonResponse({ code: 0, errno: 0, data: {} });
+      }) as typeof fetch;
+
+      const run = await startCrossTransferJob({
+        sourceAccountId: 'acc_q_403_fix',
+        targetAccountId: 'acc_b_403_fix',
+        targetDirPath: '/',
+        fileIds: ['fid_apk_zip'],
+        sourceItems: [
+          {
+            id: 'fid_apk_zip',
+            name: 'Panlema-Studio-1.0.1-Android.apk.zip',
+            path: '/Panlema-Studio-1.0.1-Android.apk.zip',
+            isDir: false,
+            sizeBytes: 24,
+          },
+        ],
+        concurrency: 3,
+        waitForCompletion: true,
+      });
+
+      assert.equal(run.job.status, 'success', `Expected success, got ${run.job.status}: ${run.job.summary}`);
+      assert.equal(run.job.completedFiles, 1);
+      assert.ok(redirectedCookieSeen.includes('__puus=fresh_valid_puus_999'));
+      assert.equal(usedDynamicPcsServer, true, 'Baidu upload should use dynamic HTTPS host from locateupload');
+
+      // Verify refreshed cookie was also persisted back to SQLite accounts table
+      const savedAcc = db.prepare('SELECT cookie FROM accounts WHERE id = ?').get('acc_q_403_fix') as { cookie: string };
+      assert.ok(savedAcc.cookie.includes('__puus=fresh_valid_puus_999'));
     });
 
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);

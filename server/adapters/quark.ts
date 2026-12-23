@@ -753,26 +753,140 @@ export async function uploadBuffer(
   };
 }
 
+const QUARK_PC_DOWNLOAD_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch';
+
+function extractSetCookieLines(headers?: Headers): string[] {
+  if (!headers) return [];
+  if (typeof (headers as any).getSetCookie === 'function') {
+    const list = (headers as any).getSetCookie();
+    if (Array.isArray(list) && list.length > 0) return list;
+  }
+  const raw = headers.get('set-cookie');
+  return raw ? raw.split(/,(?=\s*[A-Za-z0-9_-]+=)/) : [];
+}
+
+export function mergeCookieWithSetCookies(
+  baseCookie: string,
+  setCookieLines: string[]
+): { cookie: string; changed: boolean } {
+  const jar = new Map<string, string>();
+  for (const seg of (baseCookie || '').split(';')) {
+    const idx = seg.indexOf('=');
+    if (idx > 0) {
+      const k = seg.slice(0, idx).trim();
+      const v = seg.slice(idx + 1).trim();
+      if (k) jar.set(k, v);
+    }
+  }
+  let changed = false;
+  for (const line of setCookieLines) {
+    const firstPair = String(line || '').split(';', 1)[0] || '';
+    const idx = firstPair.indexOf('=');
+    if (idx > 0) {
+      const k = firstPair.slice(0, idx).trim();
+      const v = firstPair.slice(idx + 1).trim();
+      if (k && v && jar.get(k) !== v) {
+        jar.set(k, v);
+        changed = true;
+      }
+    }
+  }
+  const merged = Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+  return { cookie: merged || baseCookie.trim(), changed };
+}
+
+async function refreshQuarkDownloadCookie(
+  cookie: string,
+  signal?: AbortSignal
+): Promise<{ cookie: string; changed: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const cfgRes = await fetch(`${QUARK_BASE}/config?pr=ucpro&fr=pc`, {
+      method: 'GET',
+      headers: buildHeaders(cookie, { 'User-Agent': QUARK_PC_DOWNLOAD_UA }),
+      signal: controller.signal,
+    });
+    const setCookies = extractSetCookieLines(cfgRes.headers);
+    await cfgRes.text().catch(() => '');
+    if (setCookies.length > 0) {
+      return mergeCookieWithSetCookies(cookie, setCookies);
+    }
+  } catch {
+    // Non-fatal: keep existing cookie if config probe is unreachable or mocked
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  return { cookie: cookie.trim(), changed: false };
+}
+
 export async function getDownloadUrl(
   cookie: string,
   fid: string,
   signal?: AbortSignal
 ): Promise<DownloadUrlResult> {
-  const res = await fetchJson(`${QUARK_BASE}/file/download?pr=ucpro&fr=pc`, {
-    method: 'POST',
-    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ fids: [fid] }),
-    signal,
-  });
+  // Refresh short-lived __puus session cookie before requesting CDN download URL (prevents dl-*.pds.quark.cn HTTP 403)
+  const refreshed = await refreshQuarkDownloadCookie(cookie, signal);
+  let activeCookie = refreshed.cookie;
+  let cookieChanged = refreshed.changed;
 
-  if (res.status === 401 || res.data?.code !== 0) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  let status = 0;
+  let data: any = null;
+  try {
+    const rawRes = await fetch(`${QUARK_BASE}/file/download?pr=ucpro&fr=pc`, {
+      method: 'POST',
+      headers: buildHeaders(activeCookie, {
+        'Content-Type': 'application/json',
+        'User-Agent': QUARK_PC_DOWNLOAD_UA,
+      }),
+      body: JSON.stringify({ fids: [fid] }),
+      signal: controller.signal,
+    });
+    status = rawRes.status;
+    const dlSetCookies = extractSetCookieLines(rawRes.headers);
+    if (dlSetCookies.length > 0) {
+      const merged2 = mergeCookieWithSetCookies(activeCookie, dlSetCookies);
+      activeCookie = merged2.cookie;
+      cookieChanged = cookieChanged || merged2.changed;
+    }
+    const text = await rawRes.text();
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { rawText: text.slice(0, 300) };
+    }
+  } catch (err: any) {
+    if (signal?.aborted) {
+      throw new FriendlyError('下载已暂停或取消', 499);
+    }
+    if (err?.name === 'AbortError') {
+      throw new FriendlyError('连接夸克网盘超时，请检查网络后再试一次', 504);
+    }
+    throw new FriendlyError('暂时连不上夸克网盘服务器，请稍后再试', 502);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+
+  if (status === 401 || data?.code !== 0) {
     throw new FriendlyError(
-      mapQuarkError(res.data?.code, '获取夸克文件下载直链失败，请检查账号 Cookie 或文件权限', res.data?.message),
+      mapQuarkError(data?.code, '获取夸克文件下载直链失败，请检查账号 Cookie 或文件权限', data?.message),
       400
     );
   }
 
-  const list = Array.isArray(res.data?.data) ? res.data.data : [];
+  const list = Array.isArray(data?.data) ? data.data : [];
   const first = list[0];
   if (!first?.download_url) {
     throw new FriendlyError('夸克网盘未返回可用的文件下载直链（可能是目录或受限文件）', 400);
@@ -781,13 +895,15 @@ export async function getDownloadUrl(
   return {
     downloadUrl: String(first.download_url),
     headers: {
-      Cookie: cookie.trim(),
+      Cookie: activeCookie,
       Referer: 'https://pan.quark.cn/',
-      'User-Agent': DEFAULT_UA,
+      Origin: 'https://pan.quark.cn',
+      'User-Agent': QUARK_PC_DOWNLOAD_UA,
     },
     fileName: first.file_name ? String(first.file_name) : undefined,
     sizeBytes: first.size !== undefined ? Number(first.size) : undefined,
     md5: first.md5 ? String(first.md5) : undefined,
+    ...(cookieChanged ? { refreshedCookie: activeCookie } : {}),
   };
 }
 

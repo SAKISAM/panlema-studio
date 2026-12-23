@@ -298,6 +298,152 @@ async function ensureTargetDirectory(
   return resolved;
 }
 
+function isDriveCookieHost(driveType: DriveType, hostname: string): boolean {
+  const host = (hostname || '').toLowerCase();
+  if (!host) return false;
+  if (driveType === 'quark') {
+    return host === 'quark.cn' || host.endsWith('.quark.cn');
+  }
+  if (driveType === 'uc') {
+    return host === 'uc.cn' || host.endsWith('.uc.cn');
+  }
+  if (driveType === 'baidu') {
+    return (
+      host === 'baidu.com' ||
+      host.endsWith('.baidu.com') ||
+      host === 'baidupcs.com' ||
+      host.endsWith('.baidupcs.com')
+    );
+  }
+  return false;
+}
+
+function mergeRedirectSetCookies(baseCookie: string, resHeaders?: Headers): string {
+  if (!resHeaders) return baseCookie;
+  let lines: string[] = [];
+  if (typeof (resHeaders as any).getSetCookie === 'function') {
+    const rawList = (resHeaders as any).getSetCookie();
+    if (Array.isArray(rawList)) lines = rawList;
+  } else {
+    const raw = resHeaders.get('set-cookie');
+    if (raw) lines = raw.split(/,(?=\s*[A-Za-z0-9_-]+=)/);
+  }
+  if (lines.length === 0) return baseCookie;
+
+  const jar = new Map<string, string>();
+  for (const seg of (baseCookie || '').split(';')) {
+    const idx = seg.indexOf('=');
+    if (idx > 0) {
+      const k = seg.slice(0, idx).trim();
+      const v = seg.slice(idx + 1).trim();
+      if (k) jar.set(k, v);
+    }
+  }
+  for (const line of lines) {
+    const first = String(line || '').split(';', 1)[0] || '';
+    const idx = first.indexOf('=');
+    if (idx > 0) {
+      const k = first.slice(0, idx).trim();
+      const v = first.slice(idx + 1).trim();
+      if (k && v) jar.set(k, v);
+    }
+  }
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+function persistRefreshedAccountCookie(acc: AccountRow, refreshedCookie?: string): void {
+  if (!refreshedCookie || !refreshedCookie.trim() || refreshedCookie.trim() === acc.cookie.trim()) {
+    return;
+  }
+  acc.cookie = refreshedCookie.trim();
+  try {
+    db.prepare('UPDATE accounts SET cookie = ?, updated_at = ? WHERE id = ?').run(
+      acc.cookie,
+      new Date().toISOString(),
+      acc.id
+    );
+  } catch {
+    // Non-fatal if DB write fails
+  }
+}
+
+async function fetchDownloadWithAuthRedirects(
+  startUrl: string,
+  initialHeaders: Record<string, string>,
+  driveType: DriveType,
+  signal: AbortSignal,
+  maxHops = 6
+): Promise<Response> {
+  let currentUrl = startUrl;
+  let activeCookie = String(initialHeaders.Cookie || initialHeaders.cookie || '').trim();
+  const baseUa = initialHeaders['User-Agent'] || initialHeaders['user-agent'] || '';
+  const baseReferer = initialHeaders.Referer || initialHeaders.referer || '';
+  const baseOrigin = initialHeaders.Origin || initialHeaders.origin || '';
+
+  for (let hop = 0; hop <= maxHops; hop++) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(currentUrl);
+    } catch {
+      return fetch(currentUrl, { method: 'GET', headers: initialHeaders, redirect: 'follow', signal });
+    }
+
+    const reqHeaders: Record<string, string> = {};
+    if (baseUa) reqHeaders['User-Agent'] = baseUa;
+
+    if (hop === 0 || isDriveCookieHost(driveType, parsedUrl.hostname)) {
+      if (activeCookie) reqHeaders.Cookie = activeCookie;
+      if (baseReferer) reqHeaders.Referer = baseReferer;
+      if (baseOrigin) reqHeaders.Origin = baseOrigin;
+    }
+
+    const res = await fetch(currentUrl, {
+      method: 'GET',
+      headers: reqHeaders,
+      redirect: 'manual',
+      signal,
+    });
+
+    activeCookie = mergeRedirectSetCookies(activeCookie, res.headers);
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers.get('location');
+      res.body?.cancel().catch(() => {});
+      if (!location) {
+        return res;
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    return res;
+  }
+
+  throw new FriendlyError('网盘下载直链重定向次数过多，请稍后重试', 502);
+}
+
+async function resolveDriveDownloadInfo(
+  src: AccountRow,
+  sourceId: string,
+  sourcePath: string,
+  signal: AbortSignal
+): Promise<DownloadUrlResult> {
+  let dlInfo: DownloadUrlResult;
+  if (src.drive_type === 'quark') {
+    dlInfo = await quarkAdapter.getDownloadUrl(src.cookie, sourceId, signal);
+  } else if (src.drive_type === 'uc') {
+    dlInfo = await ucAdapter.getDownloadUrl(src.cookie, sourceId, signal);
+  } else if (src.drive_type === 'baidu') {
+    dlInfo = await baiduAdapter.getDownloadUrl(src.cookie, sourceId, sourcePath, signal);
+  } else {
+    throw new FriendlyError(`${DRIVE_NAMES[src.drive_type]}暂不支持流式下载直链`, 400);
+  }
+  persistRefreshedAccountCookie(src, dlInfo.refreshedCookie);
+  return dlInfo;
+}
+
 async function downloadSourceToTempFile(
   src: AccountRow,
   item: CrossTransferFileProgress,
@@ -320,28 +466,31 @@ async function downloadSourceToTempFile(
     return { tempPath, sizeBytes: buf.length, md5, sha1 };
   }
 
-  let dlInfo: DownloadUrlResult;
   const sourceId = item.sourceFileId || item.fileId;
   const sourcePath = item.sourcePath || `/${item.fileName}`;
 
-  if (src.drive_type === 'quark') {
-    dlInfo = await quarkAdapter.getDownloadUrl(src.cookie, sourceId, signal);
-  } else if (src.drive_type === 'uc') {
-    dlInfo = await ucAdapter.getDownloadUrl(src.cookie, sourceId, signal);
-  } else if (src.drive_type === 'baidu') {
-    dlInfo = await baiduAdapter.getDownloadUrl(src.cookie, sourceId, sourcePath, signal);
-  } else {
-    throw new FriendlyError(`${DRIVE_NAMES[src.drive_type]}暂不支持流式下载直链`, 400);
+  let dlInfo = await resolveDriveDownloadInfo(src, sourceId, sourcePath, signal);
+  let res = await fetchDownloadWithAuthRedirects(
+    dlInfo.downloadUrl,
+    dlInfo.headers,
+    src.drive_type,
+    signal
+  );
+
+  // One-time re-auth retry if CDN returned 403 due to mid-batch __puus rotation
+  if (res.status === 403 && (src.drive_type === 'quark' || src.drive_type === 'uc') && !signal.aborted) {
+    res.body?.cancel().catch(() => {});
+    dlInfo = await resolveDriveDownloadInfo(src, sourceId, sourcePath, signal);
+    res = await fetchDownloadWithAuthRedirects(
+      dlInfo.downloadUrl,
+      dlInfo.headers,
+      src.drive_type,
+      signal
+    );
   }
 
-  const res = await fetch(dlInfo.downloadUrl, {
-    method: 'GET',
-    headers: dlInfo.headers,
-    redirect: 'follow',
-    signal,
-  });
-
   if (!res.ok) {
+    res.body?.cancel().catch(() => {});
     throw new FriendlyError(
       `从「${DRIVE_NAMES[src.drive_type]}」下载文件「${item.fileName}」失败 (HTTP ${res.status}，可能受网盘直链鉴权/防盗链限制)`,
       502
