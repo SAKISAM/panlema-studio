@@ -704,3 +704,52 @@ export async function checkQuarkShareLink(shareUrl: string, passcode = ''): Prom
     return { status: 'unknown', message: err instanceof MobileFriendlyError ? err.message : '检测夸克链接超时' };
   }
 }
+
+export interface MobileQuarkShareStat {
+  shareId: string;
+  pwdId: string;
+  views: number | null;
+  saves: number;
+  downloads: number;
+}
+
+export async function fetchMyQuarkShareStats(cookie: string): Promise<Map<string, MobileQuarkShareStat>> {
+  const map = new Map<string, MobileQuarkShareStat>();
+  if (!cookie || cookie.trim().length < 10) return map;
+  try {
+    const res = await nativeJson(
+      `${QUARK_BASE}/share/mypage/detail?pr=ucpro&fr=pc&_page=1&_size=100&_order_field=created_at&_order_type=desc`,
+      { method: 'GET', headers: buildHeaders(cookie), timeoutMs: 8000 }
+    );
+    if (res.data?.code !== 0) return map;
+    const list: any[] = Array.isArray(res.data?.data?.list) ? res.data.data.list : [];
+    for (const item of list) {
+      const shareId = String(item.share_id || '').trim();
+      const pwdId = String(item.pwd_id || '').trim() || (extractQuarkPwdId(String(item.share_url || '')) || '');
+      const rawClick = Number(item.click_pv ?? -1);
+      const stat: MobileQuarkShareStat = {
+        shareId,
+        pwdId,
+        views: Number.isFinite(rawClick) && rawClick >= 0 ? rawClick : null,
+        saves: Math.max(0, Number(item.save_pv ?? 0) || 0),
+        downloads: Math.max(0, Number(item.download_pv ?? 0) || 0),
+      };
+      if (pwdId) map.set(`pwd:${pwdId}`, stat);
+      if (shareId) map.set(`id:${shareId}`, stat);
+    }
+  } catch {
+    // ignore stats fetch failure
+  }
+  return map;
+}
+
+export function lookupMobileQuarkShareStat(
+  statsMap: Map<string, MobileQuarkShareStat>,
+  shareUrl: string,
+  remoteShareId = ''
+): MobileQuarkShareStat | null {
+  if (remoteShareId && statsMap.has(`id:${remoteShareId}`)) return statsMap.get(`id:${remoteShareId}`)!;
+  const pwdId = extractQuarkPwdId(shareUrl);
+  if (pwdId && statsMap.has(`pwd:${pwdId}`)) return statsMap.get(`pwd:${pwdId}`)!;
+  return null;
+}

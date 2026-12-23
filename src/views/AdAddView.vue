@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { PromoInsertMode, PromoTemplate } from '@shared/types';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
@@ -15,6 +15,7 @@ import {
   Loader2,
   Upload,
   Image as ImageIcon,
+  ImagePlus,
   FileText,
   Sparkles,
   Star,
@@ -49,9 +50,73 @@ const selectedImageIds = ref<string[]>([]);
 const recursive = ref(false);
 const executing = ref(false);
 const uploadingImage = ref(false);
+const uploadingInlineImage = ref(false);
 const dragOver = ref(false);
+const inlineDragOver = ref(false);
 const lastInsertedPaths = ref<string[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const inlineImageInputRef = ref<HTMLInputElement | null>(null);
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const uploadedPreviewUrls = ref<Record<string, string>>({});
+
+type RichPreviewBlock =
+  | { type: 'paragraph'; text: string; key: string }
+  | { type: 'image'; label: string; assetId: string; occurrenceIdx: number; key: string };
+
+const INLINE_IMG_RE = /\[图片:([^\]]+)\]/;
+
+const hasInlineImages = computed(() => INLINE_IMG_RE.test(content.value || ''));
+
+const richPreviewBlocks = computed<RichPreviewBlock[]>(() => {
+  const raw = String(content.value || '').replace(/\r\n/g, '\n');
+  const blocks: RichPreviewBlock[] = [];
+  const re = /\[图片:([^\]]+)\]/g;
+  let lastIdx = 0;
+  let occ = 0;
+  let m: RegExpExecArray | null;
+
+  const pushText = (chunk: string, prefixKey: string) => {
+    const lines = chunk.split('\n');
+    lines.forEach((line, idx) => {
+      if (!line.trim() && (idx === 0 || idx === lines.length - 1) && lines.length > 1) return;
+      blocks.push({ type: 'paragraph', text: line, key: `${prefixKey}-p-${idx}` });
+    });
+  };
+
+  while ((m = re.exec(raw)) !== null) {
+    if (m.index > lastIdx) {
+      pushText(raw.slice(lastIdx, m.index), `pre-${occ}`);
+    }
+    const inner = m[1].trim();
+    const pipeIdx = inner.lastIndexOf('|');
+    const label = pipeIdx > 0 ? inner.slice(0, pipeIdx).trim() : inner;
+    const assetId = pipeIdx > 0 ? inner.slice(pipeIdx + 1).trim() : inner;
+    blocks.push({
+      type: 'image',
+      label: label || assetId,
+      assetId,
+      occurrenceIdx: occ,
+      key: `img-${occ}-${assetId}`,
+    });
+    occ++;
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < raw.length) {
+    pushText(raw.slice(lastIdx), 'tail');
+  }
+  return blocks;
+});
+
+watch(hasInlineImages, (hasImg) => {
+  const cur = String(fileName.value || '').trim();
+  if (hasImg && (!cur || /\.txt$/i.test(cur))) {
+    const base = cur.replace(/\.txt$/i, '').trim() || '防失联·免费领更多好资源';
+    fileName.value = `${base}.docx`;
+  } else if (!hasImg && /\.docx$/i.test(cur)) {
+    const base = cur.replace(/\.docx$/i, '').trim() || '防失联·免费领更多好资源';
+    fileName.value = `${base}.txt`;
+  }
+});
 
 const textTemplates = computed(() =>
   templates.value.filter((t) => (t.type || 'text') === 'text')
@@ -188,6 +253,212 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+async function normalizeImageFileForDocx(file: File): Promise<{
+  fileName: string;
+  dataUrl: string;
+  mimeType: string;
+}> {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const isWebp = file.type === 'image/webp' || /\.webp$/i.test(file.name);
+  let cleanName = (file.name || '').trim();
+  if (!cleanName || /^image\.(png|jpe?g|webp)$/i.test(cleanName)) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    const ext = isWebp ? '.png' : /\.jpe?g$/i.test(cleanName) || file.type === 'image/jpeg' ? '.jpg' : '.png';
+    cleanName = `插图_${hh}${mm}${ss}${ext}`;
+  }
+  if (!isWebp) {
+    return {
+      fileName: cleanName,
+      dataUrl: rawDataUrl,
+      mimeType: file.type || (/\.jpe?g$/i.test(cleanName) ? 'image/jpeg' : 'image/png'),
+    };
+  }
+  // Convert WebP -> PNG via Canvas so Word/WPS/Netdisk DOCX previewers render it universally
+  try {
+    const pngDataUrl = await new Promise<string>((resolve, reject) => {
+      const img = new window.Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 360;
+        canvas.height = img.naturalHeight || 360;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('WebP decode failed'));
+      img.src = rawDataUrl;
+    });
+    return {
+      fileName: cleanName.replace(/\.webp$/i, '.png'),
+      dataUrl: pngDataUrl,
+      mimeType: 'image/png',
+    };
+  } catch {
+    return {
+      fileName: cleanName,
+      dataUrl: rawDataUrl,
+      mimeType: file.type || 'image/webp',
+    };
+  }
+}
+
+function getPreviewUrlForAsset(assetId: string): string {
+  if (uploadedPreviewUrls.value[assetId]) {
+    return uploadedPreviewUrls.value[assetId];
+  }
+  const tpl = templates.value.find((t) => t.imageAssetId === assetId);
+  if (tpl?.imageUrl) {
+    return tpl.imageUrl;
+  }
+  return `/api/promo/assets/${assetId}`;
+}
+
+function insertMarkerAtCursor(label: string, assetId: string) {
+  const safeLabel = String(label || '插图.png').replace(/[\[\]|]/g, '');
+  const marker = `[图片:${safeLabel}|${assetId}]`;
+  const el = textareaRef.value;
+  const cur = content.value || '';
+
+  if (!el) {
+    const sep = cur && !cur.endsWith('\n') ? '\n' : '';
+    content.value = `${cur}${sep}${marker}\n`;
+    return;
+  }
+
+  const start = el.selectionStart ?? cur.length;
+  const end = el.selectionEnd ?? cur.length;
+  const before = cur.slice(0, start);
+  const after = cur.slice(end);
+  const prefix = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+  const suffix = after.length > 0 && !after.startsWith('\n') ? '\n' : after.length === 0 ? '\n' : '';
+  const inserted = `${prefix}${marker}${suffix}`;
+  content.value = `${before}${inserted}${after}`;
+
+  const nextPos = before.length + inserted.length;
+  void nextTick(() => {
+    el.focus();
+    el.setSelectionRange(nextPos, nextPos);
+  });
+}
+
+async function handleInlineImageFiles(fileList: FileList | File[]) {
+  const files = Array.from(fileList).filter(
+    (f) => /\.(png|jpe?g|webp)$/i.test(f.name) || /^image\/(png|jpeg|webp)$/i.test(f.type)
+  );
+  if (files.length === 0) {
+    toast.error('仅支持插入 PNG / JPG / WebP 格式的图片');
+    return;
+  }
+  if (!requireVipAction('图文广告植入')) {
+    if (inlineImageInputRef.value) inlineImageInputRef.value.value = '';
+    return;
+  }
+
+  uploadingInlineImage.value = true;
+  try {
+    let added = 0;
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(`「${file.name || '图片'}」超过 10 MB，请压缩后再插入`);
+        continue;
+      }
+      const normalized = await normalizeImageFileForDocx(file);
+      const uploaded = await api.uploadPromoImage({
+        fileName: normalized.fileName,
+        base64: normalized.dataUrl,
+        mimeType: normalized.mimeType,
+        saveAsTemplate: true,
+        setAsDefault: false,
+        position: recursive.value ? 'recursive' : 'top',
+      });
+      uploadedPreviewUrls.value = {
+        ...uploadedPreviewUrls.value,
+        [uploaded.assetId]: uploaded.url || normalized.dataUrl,
+      };
+      if (uploaded.template) {
+        templates.value = [
+          uploaded.template,
+          ...templates.value.filter((t) => t.id !== uploaded.template!.id),
+        ];
+      }
+      insertMarkerAtCursor(uploaded.fileName || normalized.fileName, uploaded.assetId);
+      added++;
+    }
+    if (added > 0) {
+      toast.success(`已将 ${added} 张图片插入正文，植入时将自动生成图文 Word 文档 (.docx)`);
+    }
+  } catch (err: any) {
+    if (!isVipRequiredError(err)) {
+      toast.error(err.message || '正文插入图片失败');
+    }
+  } finally {
+    uploadingInlineImage.value = false;
+    if (inlineImageInputRef.value) inlineImageInputRef.value.value = '';
+  }
+}
+
+function openInlineImagePicker() {
+  if (!requireVipAction('图文广告植入')) return;
+  inlineImageInputRef.value?.click();
+}
+
+function onInlineFileChange(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  if (input.files && input.files.length > 0) {
+    void handleInlineImageFiles(input.files);
+  }
+}
+
+function onTextareaPaste(ev: ClipboardEvent) {
+  const items = Array.from(ev.clipboardData?.items || []);
+  const imageFiles: File[] = [];
+  for (const item of items) {
+    if (item.kind === 'file' && /^image\/(png|jpeg|webp)$/i.test(item.type)) {
+      const f = item.getAsFile();
+      if (f) imageFiles.push(f);
+    }
+  }
+  if (imageFiles.length > 0) {
+    ev.preventDefault();
+    void handleInlineImageFiles(imageFiles);
+  }
+}
+
+function onTextareaDrop(ev: DragEvent) {
+  inlineDragOver.value = false;
+  const files = Array.from(ev.dataTransfer?.files || []).filter(
+    (f) => /\.(png|jpe?g|webp)$/i.test(f.name) || /^image\/(png|jpeg|webp)$/i.test(f.type)
+  );
+  if (files.length > 0) {
+    ev.preventDefault();
+    void handleInlineImageFiles(files);
+  }
+}
+
+function insertExistingTemplateIntoText(tpl: PromoTemplate) {
+  if (!tpl.imageAssetId) return;
+  if (!requireVipAction('图文广告植入')) return;
+  insertMarkerAtCursor(tpl.fileName || tpl.name || '推广图.png', tpl.imageAssetId);
+  toast.success(`已在正文中插入「${tpl.fileName || tpl.name}」`);
+}
+
+function removeInlineImageByOccurrence(targetIdx: number) {
+  let occ = 0;
+  const next = String(content.value || '').replace(/\[图片:[^\]]+\]\n?/g, (full) => {
+    const keep = occ !== targetIdx;
+    occ++;
+    return keep ? full : '';
+  });
+  content.value = next.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 async function handleImageFiles(fileList: FileList | File[]) {
   const files = Array.from(fileList);
   if (files.length === 0) return;
@@ -288,15 +559,65 @@ async function deleteImageTemplate(tpl: PromoTemplate) {
 }
 
 async function saveModeAsDefault() {
+  const finalName = hasInlineImages.value
+    ? fileName.value.replace(/\.txt$/i, '.docx')
+    : fileName.value;
+  fileName.value = finalName;
+
+  // Keep the selected/default text template in sync so one-click & batch pipelines use the latest text/DOCX content
+  let updatedTextTpl = false;
+  const targetTextId =
+    activeTemplateId.value ||
+    textTemplates.value.find((t) => t.isDefault)?.id ||
+    textTemplates.value[0]?.id ||
+    '';
+
+  if (targetTextId) {
+    templates.value = templates.value.map((t) => {
+      if ((t.type || 'text') !== 'text') return t;
+      if (t.id === targetTextId) {
+        updatedTextTpl = true;
+        return {
+          ...t,
+          fileName: finalName,
+          content: content.value,
+          isDefault: true,
+          position: recursive.value ? 'recursive' : 'top',
+        };
+      }
+      return { ...t, isDefault: false };
+    });
+  }
+
+  if (!updatedTextTpl) {
+    const newTpl: PromoTemplate = {
+      id: `tpl_txt_${Date.now()}`,
+      name: '默认图文引流说明',
+      type: 'text',
+      fileName: finalName,
+      content: content.value,
+      isDefault: true,
+      position: recursive.value ? 'recursive' : 'top',
+    };
+    templates.value = [newTpl, ...templates.value];
+    activeTemplateId.value = newTpl.id;
+  }
+
   await api.updateSettings({
     promoInsertMode: insertMode.value,
-    promoFileName: fileName.value,
+    promoFileName: finalName,
     promoFileContent: content.value,
     promoTemplates: templates.value,
   });
   toast.success(
     `已设为全局默认植入方式：${
-      insertMode.value === 'text' ? '文本广告' : insertMode.value === 'image' ? '图片广告' : '图文同时植入'
+      insertMode.value === 'text'
+        ? hasInlineImages.value
+          ? '图文混排文档 (.docx)'
+          : '文本广告 (.txt)'
+        : insertMode.value === 'image'
+        ? '图片广告'
+        : '图文同时植入'
     }（一键转链自动生效）`
   );
 }
@@ -631,13 +952,122 @@ onMounted(async () => {
           </div>
 
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">植入文本文件名</label>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label class="block text-xs font-bold text-slate-600">
+                {{ hasInlineImages ? '植入图文文档文件名' : '植入文本文件名' }}
+              </label>
+              <span
+                v-if="hasInlineImages"
+                class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-bold"
+              >
+                📄 已含插图 · 自动生成 Word 图文文档 (.docx)，夸克/百度网盘内点开直接看图
+              </span>
+              <span v-else class="text-[11px] text-slate-400">
+                纯文字为 .txt；在下方正文中插入图片后将自动转为 .docx 图文文档
+              </span>
+            </div>
             <input v-model="fileName" type="text" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold" />
           </div>
 
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">推广内容 / 引流说明</label>
-            <textarea v-model="content" rows="5" class="w-full px-3.5 py-3 rounded-xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white text-sm leading-relaxed" />
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="block text-xs font-bold text-slate-600">推广内容 / 引流说明（支持文字 + 二维码/海报插图混排）</label>
+              <div class="flex items-center gap-2">
+                <input
+                  ref="inlineImageInputRef"
+                  data-testid="promo-inline-image-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                  multiple
+                  class="hidden"
+                  @change="onInlineFileChange"
+                />
+                <button
+                  type="button"
+                  data-testid="promo-insert-inline-image-btn"
+                  :disabled="uploadingInlineImage"
+                  class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition"
+                  @click="openInlineImagePicker"
+                >
+                  <Loader2 v-if="uploadingInlineImage" class="w-3.5 h-3.5 animate-spin" />
+                  <ImagePlus v-else class="w-3.5 h-3.5" />
+                  {{ uploadingInlineImage ? '正在插入图片...' : '在正文中插入图片' }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Quick insert chips from already uploaded promo images -->
+            <div v-if="imageTemplates.length > 0" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-slate-400 font-semibold">快捷插入已传图片：</span>
+              <button
+                v-for="imgTpl in imageTemplates.slice(0, 6)"
+                :key="`quick-${imgTpl.id}`"
+                type="button"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold transition"
+                @click="insertExistingTemplateIntoText(imgTpl)"
+              >
+                <ImageIcon class="w-3 h-3 text-amber-600" />
+                + {{ imgTpl.fileName }}
+              </button>
+            </div>
+
+            <div class="relative">
+              <textarea
+                ref="textareaRef"
+                v-model="content"
+                rows="6"
+                placeholder="输入防失联说明或引流文案，点击右上角「在正文中插入图片」，或直接把二维码截图 Ctrl/Cmd+V 粘贴进来..."
+                class="w-full px-3.5 py-3 rounded-xl border bg-[#FAF9F6] focus:bg-white text-sm leading-relaxed transition"
+                :class="inlineDragOver ? 'border-blue-500 ring-2 ring-blue-500/20 bg-blue-50/30' : 'border-[#DFDBD2]'"
+                @paste="onTextareaPaste"
+                @dragover.prevent="inlineDragOver = true"
+                @dragleave.prevent="inlineDragOver = false"
+                @drop="onTextareaDrop"
+              />
+              <div class="text-[11px] text-slate-400 mt-1">
+                支持在光标位置点击「在正文中插入图片」、拖拽本地图片到输入框，或截图后直接 <kbd class="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-600">Ctrl/Cmd + V</kbd> 粘贴。
+              </div>
+            </div>
+
+            <!-- Live Rich Document Preview -->
+            <div
+              v-if="hasInlineImages"
+              data-testid="promo-inline-rich-preview"
+              class="rounded-2xl border border-blue-200 bg-slate-50/80 p-3.5 space-y-2.5"
+            >
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <FileText class="w-3.5 h-3.5 text-blue-600" />
+                  网盘内点开预览效果（{{ fileName }}）
+                </span>
+                <span class="text-[11px] text-slate-400">实际生成标准 Word 图文文档，手机/电脑点开即看</span>
+              </div>
+
+              <div class="rounded-xl bg-white border border-slate-200/90 shadow-xs p-4 max-h-80 overflow-y-auto space-y-2.5 text-sm text-slate-800 leading-relaxed">
+                <template v-for="blk in richPreviewBlocks" :key="blk.key">
+                  <p v-if="blk.type === 'paragraph'" class="whitespace-pre-wrap break-words min-h-[1.1rem]">
+                    {{ blk.text }}
+                  </p>
+                  <div v-else class="py-1.5 flex flex-col items-center gap-1.5">
+                    <img
+                      :src="getPreviewUrlForAsset(blk.assetId)"
+                      :alt="blk.label"
+                      class="max-h-48 max-w-[260px] rounded-xl border border-slate-200 shadow-xs object-contain bg-white"
+                    />
+                    <div class="flex items-center gap-2">
+                      <span class="text-[11px] text-slate-400">{{ blk.label }}</span>
+                      <button
+                        type="button"
+                        class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition"
+                        @click="removeInlineImageByOccurrence(blk.occurrenceIdx)"
+                      >
+                        <X class="w-3 h-3" /> 移除此图
+                      </button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -666,6 +1096,8 @@ onMounted(async () => {
                 ? '一键批量植入推广图片'
                 : insertMode === 'both'
                 ? '一键图文同时植入'
+                : hasInlineImages
+                ? '一键批量植入图文文档 (.docx)'
                 : '一键批量植入推广文本'
             }}
           </button>

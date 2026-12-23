@@ -106,7 +106,7 @@ export const DEFAULT_AD_KEYWORDS = [
   '广告', '防走丢', '防失联', '福利群', 'vx', 'wechat', 'qq群',
 ];
 
-export const DEFAULT_AD_EXTENSIONS = ['.url', '.lnk', '.html', '.htm', '.apk'];
+export const DEFAULT_AD_EXTENSIONS = ['.url', '.lnk', '.html', '.htm'];
 
 export const DEFAULT_RENAME_RULES = [
   { id: 'r1', label: '去掉【关注公众号...】水印', pattern: '【[^】]*(?:关注|公众号|微信|加V|免费|资源|福利|群)[^】]*】', replacement: '', enabled: true, isRegex: true },
@@ -516,6 +516,20 @@ function createInitialState(): MobileStoreState {
 
 let memoryStore: MobileStoreState | null = null;
 
+function sanitizePersistedSettings(settings: AppSettings): AppSettings {
+  if (Array.isArray(settings.adExtensions)) {
+    const norm = settings.adExtensions.map((x) => String(x || '').trim().toLowerCase());
+    const legacyDefaults = ['.url', '.lnk', '.html', '.htm', '.apk'];
+    if (norm.length === legacyDefaults.length && legacyDefaults.every((e) => norm.includes(e))) {
+      settings = {
+        ...settings,
+        adExtensions: settings.adExtensions.filter((x) => String(x || '').trim().toLowerCase() !== '.apk'),
+      };
+    }
+  }
+  return settings;
+}
+
 function readFromLocalStorage(): MobileStoreState | null {
   try {
     if (typeof localStorage === 'undefined') return null;
@@ -527,7 +541,7 @@ function readFromLocalStorage(): MobileStoreState | null {
     return {
       ...base,
       ...parsed,
-      settings: { ...base.settings, ...(parsed.settings || {}) },
+      settings: sanitizePersistedSettings({ ...base.settings, ...(parsed.settings || {}) }),
       license: { ...base.license, ...(parsed.license || {}) },
       push: { ...base.push, ...(parsed.push || {}) },
     };
@@ -545,7 +559,7 @@ export async function hydrateMobileStore(): Promise<MobileStoreState> {
       memoryStore = {
         ...base,
         ...parsed,
-        settings: { ...base.settings, ...(parsed.settings || {}) },
+        settings: sanitizePersistedSettings({ ...base.settings, ...(parsed.settings || {}) }),
         license: { ...base.license, ...(parsed.license || {}) },
         push: { ...base.push, ...(parsed.push || {}) },
       };

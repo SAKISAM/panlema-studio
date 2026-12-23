@@ -136,23 +136,32 @@ function extractPasscodeFromUrl(url: string): string {
   return '';
 }
 
+function cleanShareCandidateLabel(raw: string): string {
+  const s = raw
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/(?:链接|地址|网盘|夸克|百度|阿里|迅雷|UC|天翼|移动|115)[：:\s]*$/gi, '')
+    .replace(/^[\d一二三四五六七八九十]+[.、)\]]\s*/, '')
+    .replace(/^[🔥⚡🎬📚📦🎁✨👉👇📌💡🎉\s-]+/, '')
+    .replace(/^(?:【[^】]{1,24}】\s*)+(?=(?:我用|通过|来自)?(?:百度|夸克|阿里|迅雷|UC|天翼|移动|115)?(?:网盘|云盘)?(?:分享|发来))/i, '')
+    .replace(/^(?:我用|通过|来自)?(?:百度|夸克|阿里|迅雷|UC|天翼|移动|115)?(?:网盘|云盘)(?:分享|发来)的(?:文件|文件夹|资源)[：:\s]*/i, '')
+    .replace(/(?:\.[A-Za-z0-9]{1,3})?(?:[.]{2,}|…)+$/g, '')
+    .replace(/[：:\s|丨]+$/, '')
+    .trim();
+  if (/^复制这段内容打开/.test(s)) return '';
+  return s;
+}
+
 function inferLabelFromContext(text: string, matchStart: number, driveName: string, index: number): string {
-  const before = text.slice(Math.max(0, matchStart - 120), matchStart);
+  const before = text.slice(Math.max(0, matchStart - 160), matchStart);
   const lines = before
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
 
   for (let i = lines.length - 1; i >= 0; i--) {
-    const candidate = lines[i]
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/(?:链接|地址|网盘|夸克|百度|阿里|迅雷|UC|天翼|移动|115)[：:\s]*$/gi, '')
-      .replace(/^[\d一二三四五六七八九十]+[.、)\]]\s*/, '')
-      .replace(/^[🔥⚡🎬📚📦🎁✨👉👇📌💡🎉\s-]+/, '')
-      .replace(/[：:\s]+$/, '')
-      .trim();
+    const candidate = cleanShareCandidateLabel(lines[i]);
 
-    if (candidate.length >= 2 && candidate.length <= 42 && !/^(提取码|密码|访问码)/.test(candidate)) {
+    if (candidate.length >= 2 && candidate.length <= 48 && !/^(提取码|密码|访问码)/.test(candidate)) {
       return candidate;
     }
   }
@@ -258,7 +267,7 @@ export function detectAdFile(
     }
   }
 
-  const isMedia = /\.(mp4|mkv|avi|mov|flv|ts|pdf|zip|rar|7z|epub|docx|xlsx|pptx|mp3|flac)$/i.test(lowerName);
+  const isMedia = /\.(mp4|mkv|avi|mov|flv|ts|pdf|zip|rar|7z|epub|docx|xlsx|pptx|mp3|flac|apk|exe|dmg|iso)$/i.test(lowerName);
   for (const kw of settings.adKeywords) {
     const cleanKw = kw.trim();
     if (!cleanKw) continue;

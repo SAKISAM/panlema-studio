@@ -6,6 +6,7 @@ import express from 'express';
 import cors from 'cors';
 import { initDatabase } from './db.js';
 import { apiRouter } from './routes/api.js';
+import { startShareMonitorScheduler } from './routes/sharesExtra.js';
 
 // Prevent Node 20/24 Happy Eyeballs 250ms premature ETIMEDOUT on IPv4-only networks connecting to dual-stack CDNs
 net.setDefaultAutoSelectFamilyAttemptTimeout?.(3000);
@@ -75,6 +76,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const app = createApp();
 
 app.listen(PORT, HOST, () => {
+  startShareMonitorScheduler();
   console.log(`\n🚀 盘了嘛工作台 (Panlema Studio) 服务已启动: http://${HOST}:${PORT}`);
   console.log(`   - API 健康检查: http://${HOST}:${PORT}/api/health`);
   console.log(`   - 静态资源目录: ${resolveStaticDir()}\n`);

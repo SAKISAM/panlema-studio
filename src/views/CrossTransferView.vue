@@ -34,9 +34,10 @@ const { visibleAccounts, filterDemoList, refreshWorkspaceMode, pickPreferredAcco
 const accounts = computed(() => visibleAccounts.value);
 const rawJobs = ref<CrossTransferJob[]>([]);
 const jobs = computed(() => filterDemoList(rawJobs.value));
+const TARGET_DIR_STORAGE_PREFIX = 'panlema_cross_target_dir:';
 const sourceAccountId = ref('');
 const targetAccountId = ref('');
-const targetDirPath = ref('/我的推广资源/跨盘搬运');
+const targetDirPath = ref('/');
 const concurrency = ref(3);
 
 // Source file explorer state (breadcrumbs + arbitrary drill-down + cross-dir selection)
@@ -57,6 +58,29 @@ const sourceAccount = computed(() => accounts.value.find((a) => a.id === sourceA
 const targetAccount = computed(() => accounts.value.find((a) => a.id === targetAccountId.value) || null);
 const selectedIdSet = computed(() => new Set(selectedItems.value.map((i) => i.id)));
 
+function readSavedTargetDir(accountId: string, isSandbox: boolean): string {
+  const fallback = isSandbox ? '/我的推广资源/跨盘搬运' : '/';
+  if (!accountId || typeof window === 'undefined') return fallback;
+  try {
+    const saved = window.localStorage.getItem(`${TARGET_DIR_STORAGE_PREFIX}${accountId}`);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function persistTargetDir(accountId: string, dirPath: string) {
+  if (!accountId || typeof window === 'undefined') return;
+  const cleaned = dirPath.trim();
+  if (!cleaned) return;
+  try {
+    window.localStorage.setItem(`${TARGET_DIR_STORAGE_PREFIX}${accountId}`, cleaned);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function syncAccountSelections() {
   const list = accounts.value;
   if (list.length === 0) return;
@@ -70,6 +94,21 @@ function syncAccountSelections() {
 }
 
 watch(accounts, syncAccountSelections);
+
+watch(
+  targetAccount,
+  (acc) => {
+    if (!acc) return;
+    targetDirPath.value = readSavedTargetDir(acc.id, acc.mode === 'sandbox');
+  },
+  { immediate: true }
+);
+
+watch(targetDirPath, (val) => {
+  if (targetAccount.value) {
+    persistTargetDir(targetAccount.value.id, val);
+  }
+});
 
 function ensurePollingIfRunning() {
   const hasRunning = rawJobs.value.some((j) => j.status === 'running');
@@ -341,11 +380,11 @@ onUnmounted(() => {
         </div>
 
         <div class="md:col-span-4">
-          <label class="block text-xs font-bold text-slate-600 mb-1">目标目录（支持浏览下钻与新建）</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">目标目录（默认根目录 /，支持浏览下钻与新建）</label>
           <DirectoryPicker
             v-model="targetDirPath"
             :account="targetAccount"
-            placeholder="/我的推广资源/跨盘搬运"
+            placeholder="/"
             compact
           />
         </div>

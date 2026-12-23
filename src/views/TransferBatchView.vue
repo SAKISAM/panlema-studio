@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { ParsedLink, TransferRecord } from '@shared/types';
+import type { ParsedLink, PipelineItemResult, TransferRecord } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_MAP, SAMPLE_MESSY_TEXT, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
@@ -38,6 +38,8 @@ const sharePasscode = ref('');
 
 const running = ref(false);
 const statusFilter = ref('all');
+const lastBatchItems = ref<PipelineItemResult[]>([]);
+const lastBatchSummary = ref('');
 
 const selectedAccount = computed(
   () => accounts.value.find((a) => a.id === targetAccountId.value) || null
@@ -48,11 +50,15 @@ const resolvedPreviewPath = computed(() => {
   const yyyy = String(now.getFullYear());
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
+  const cleanPreviewFolder = (parsedLinks.value[0]?.label || '示例资源文件夹')
+    .replace(/\.(?:apk|zip|rar|7z|pdf|mp4|mkv|exe|dmg|iso)$/i, '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .trim() || '示例资源文件夹';
   return pathTemplate.value
     .replace(/\{YYYY-MM-DD\}/g, `${yyyy}-${mm}-${dd}`)
     .replace(/\{YYYY-MM\}/g, `${yyyy}-${mm}`)
     .replace(/\{分类\}/g, category.value || '综合')
-    .replace(/\{原文件夹名\}/g, parsedLinks.value[0]?.label || '示例资源文件夹');
+    .replace(/\{原文件夹名\}/g, cleanPreviewFolder);
 });
 
 watch(accounts, (list) => {
@@ -116,8 +122,12 @@ async function executeBatch() {
       createShare: createShare.value,
       sharePasscode: sharePasscode.value,
     });
-    if (res.totals.succeeded > 0) {
+    lastBatchItems.value = Array.isArray(res.items) ? res.items : [];
+    lastBatchSummary.value = res.summary || '';
+    if (res.totals.succeeded > 0 && res.totals.failed === 0) {
       toast.success(res.summary);
+    } else if (res.totals.succeeded > 0) {
+      toast.warning(res.summary);
     } else {
       toast.error(res.summary);
     }
@@ -243,6 +253,59 @@ onMounted(() => {
       </div>
     </section>
 
+    <!-- Latest Batch Execution Per-Item Results (always shows exact success/failure reasons immediately) -->
+    <section
+      v-if="lastBatchItems.length > 0"
+      class="studio-card overflow-hidden border"
+      :class="lastBatchItems.some((it) => it.status === 'failed') ? 'border-rose-200' : 'border-emerald-200'"
+      data-testid="batch-latest-results"
+    >
+      <div
+        class="px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-2"
+        :class="lastBatchItems.some((it) => it.status === 'failed') ? 'bg-rose-50/70 border-rose-100' : 'bg-emerald-50/70 border-emerald-100'"
+      >
+        <div class="text-xs sm:text-sm font-extrabold text-slate-900">
+          本次批量转存明细（共 {{ lastBatchItems.length }} 条 · 成功 {{ lastBatchItems.filter((i) => i.status === 'success').length }} 条 · 失败 {{ lastBatchItems.filter((i) => i.status === 'failed').length }} 条）
+        </div>
+        <button
+          type="button"
+          class="text-xs font-bold text-slate-500 hover:text-slate-800"
+          @click="lastBatchItems = []"
+        >
+          收起明细
+        </button>
+      </div>
+      <div class="divide-y divide-[#F0ECE4] bg-white">
+        <div v-for="(item, idx) in lastBatchItems" :key="`${item.sourceUrl}-${idx}`" class="px-5 py-3.5 space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <CheckCircle2 v-if="item.status === 'success'" class="w-4 h-4 text-emerald-500 shrink-0" />
+            <AlertCircle v-else class="w-4 h-4 text-rose-500 shrink-0" />
+            <span
+              class="px-2 py-0.5 rounded text-[11px] font-bold"
+              :class="item.status === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'"
+            >
+              {{ item.status === 'success' ? (item.shareDegraded ? '已转存·分享受限' : '转存成功') : '转存失败' }}
+            </span>
+            <span class="px-2 py-0.5 rounded border text-[11px] font-bold" :class="[DRIVE_MAP[item.sourceDrive]?.badgeBg, DRIVE_MAP[item.sourceDrive]?.badgeText]">
+              {{ DRIVE_MAP[item.sourceDrive]?.shortName || item.sourceDrive }}
+            </span>
+            <span class="font-bold text-sm text-slate-900">{{ item.title }}</span>
+          </div>
+          <div
+            class="text-xs font-medium"
+            :class="item.status === 'failed' ? 'text-rose-600' : item.shareDegraded ? 'text-amber-700' : 'text-emerald-700'"
+          >
+            {{ item.message }}
+          </div>
+          <div class="text-[11px] text-slate-500 flex flex-wrap gap-3 font-mono">
+            <span>原链：{{ item.sourceUrl }}</span>
+            <span v-if="item.status === 'success'">目录：{{ item.targetAccountName }} {{ item.savedFolderPath }}</span>
+            <span v-if="item.newShareUrl" class="text-blue-600">新链：{{ item.newShareUrl }}{{ item.newPasscode ? ` (提取码: ${item.newPasscode})` : '' }}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- TransferRecords History -->
     <section class="studio-card overflow-hidden">
       <div class="px-5 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6] flex flex-wrap items-center justify-between gap-3">
@@ -271,6 +334,12 @@ onMounted(() => {
             <div class="flex items-center gap-2 flex-wrap">
               <CheckCircle2 v-if="rec.status === 'success'" class="w-4 h-4 text-emerald-500 shrink-0" />
               <AlertCircle v-else class="w-4 h-4 text-rose-500 shrink-0" />
+              <span
+                v-if="rec.status === 'failed'"
+                class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[11px] font-bold"
+              >
+                失败
+              </span>
               <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-bold">
                 {{ rec.mode === 'text_convert' ? '文本转链' : rec.mode === 'batch' ? '批量转存' : '一键转链' }}
               </span>
@@ -279,9 +348,17 @@ onMounted(() => {
               </span>
               <span class="font-bold text-sm text-slate-900 truncate">{{ rec.title }}</span>
             </div>
+            <div
+              v-if="rec.message"
+              class="text-xs"
+              :class="rec.status === 'failed' ? 'text-rose-600 font-semibold' : 'text-slate-600'"
+            >
+              {{ rec.message }}
+            </div>
             <div class="text-xs text-slate-500 flex flex-wrap gap-3">
-              <span>存入：{{ rec.targetAccountName }} {{ rec.targetDirPath }}</span>
+              <span>{{ rec.status === 'failed' ? '目标' : '存入' }}：{{ rec.targetAccountName }} {{ rec.targetDirPath }}</span>
               <span v-if="rec.newShareUrl" class="text-blue-600 font-mono">新链：{{ rec.newShareUrl }}</span>
+              <span v-else-if="rec.sourceUrl" class="text-slate-400 font-mono truncate max-w-xs">原链：{{ rec.sourceUrl }}</span>
               <span>{{ formatTimeAgo(rec.createdAt) }}</span>
             </div>
           </div>

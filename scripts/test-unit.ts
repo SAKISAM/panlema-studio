@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +24,9 @@ import {
   startCrossTransferJob,
 } from '../server/services/crossTransferEngine.js';
 import { activateLicense } from '../server/services/license.js';
+import { resolvePromoItemsToInsert } from '../server/services/promoAssets.js';
+import { DOCX_MIME_TYPE } from '../server/utils/docxBuilder.js';
+import { resolveMobilePromoItems } from '../src/mobile-engine/pipelineEngine.js';
 import { apiRouter } from '../server/routes/api.js';
 import express from 'express';
 import http from 'node:http';
@@ -904,7 +908,7 @@ async function runUnitTests() {
       const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
         version: string;
       };
-      assert.equal(pkg.version, '1.0.2');
+      assert.equal(pkg.version, '1.0.3');
       assert.equal(APP_VERSION, pkg.version);
 
       const healthRes = await callLocalApi('/api/health');
@@ -1762,6 +1766,562 @@ async function runUnitTests() {
       // Verify refreshed cookie was also persisted back to SQLite accounts table
       const savedAcc = db.prepare('SELECT cookie FROM accounts WHERE id = ?').get('acc_q_403_fix') as { cookie: string };
       assert.ok(savedAcc.cookie.includes('__puus=fresh_valid_puus_999'));
+    });
+
+    // ── 10. Baidu Cross-Transfer: NO _YYYYMMDD_HHMMSS duplicate folders (rtype=0 + list reuse + lazy dir creation) ──
+    await test('百度跨盘搬运防重复建目录：rtype=0 禁止自动重命名后缀、并发去重及下载全败零残留目录', async () => {
+      insertRealAccount('acc_q_dup_src', '夸克源号', 'quark', '__pus=valid_pus; __puus=valid_puus');
+      insertRealAccount('acc_b_dup_dst', '百度目标号', 'baidu', 'BDUSS=mock_bduss_ok; STOKEN=mock_stoken_ok');
+
+      const baiduCreatedDirs: string[] = [];
+      const seenCreateRtypes: string[] = [];
+      let failAllDownloads = true;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const bodyText = typeof init?.body === 'string' ? init.body : '';
+
+        // Quark source folder `盘了嘛浏览器插件` with 2 files + 1 empty notice subfolder `先保存再下载，用解压软件解压`
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+          if (url.includes('pdir_fid=q_ext_dir')) {
+            return makeJsonResponse({
+              code: 0,
+              data: {
+                list: [
+                  { fid: 'q_notice_sub', file_name: '先保存再下载，用解压软件解压', dir: true, size: 0 },
+                  { fid: 'q_zip_1', file_name: 'panlema-assistant-extension.zip', dir: false, size: 32 },
+                  { fid: 'q_readme_2', file_name: 'README.txt', dir: false, size: 18 },
+                ],
+              },
+            });
+          }
+          if (url.includes('pdir_fid=q_notice_sub')) {
+            return makeJsonResponse({ code: 0, data: { list: [] } });
+          }
+          return makeJsonResponse({ code: 0, data: { list: [] } });
+        }
+
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+          return makeJsonResponse({ code: 0, data: {} });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+          const parsed = JSON.parse(bodyText || '{}');
+          const fid = parsed?.fids?.[0] || 'q_zip_1';
+          return makeJsonResponse({
+            code: 0,
+            data: [{ fid, file_name: `${fid}.bin`, size: 20, download_url: `https://dl-pc-sz.pds.quark.cn/${fid}` }],
+          });
+        }
+        if (url.startsWith('https://dl-pc-sz.pds.quark.cn/')) {
+          if (failAllDownloads) {
+            return makeBinaryResponse('Forbidden', 403);
+          }
+          return makeBinaryResponse('MOCK_PAYLOAD_CONTENT');
+        }
+
+        // Baidu endpoints: simulate real Baidu rtype=1 default (renaming to _TIMESTAMP if rtype !== '0'!)
+        if (url.includes('pan.baidu.com/api/list')) {
+          const u = new URL(url);
+          const dir = u.searchParams.get('dir') || '/';
+          const children = baiduCreatedDirs
+            .filter((p) => {
+              const idx = p.lastIndexOf('/');
+              const parent = idx <= 0 ? '/' : p.slice(0, idx);
+              return parent === dir;
+            })
+            .map((p, i) => ({
+              fs_id: 8000 + i,
+              server_filename: p.slice(p.lastIndexOf('/') + 1),
+              isdir: 1,
+              size: 0,
+              path: p,
+            }));
+          return makeJsonResponse({ errno: 0, list: children });
+        }
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'bds_nodup' } });
+        }
+        if (url.includes('pan.baidu.com/api/precreate')) {
+          return makeJsonResponse({ errno: 0, return_type: 2, uploadid: 'up_rapid' });
+        }
+        if (url.includes('pan.baidu.com/api/create')) {
+          const params = new URLSearchParams(bodyText);
+          const isDir = params.get('isdir') === '1';
+          if (isDir) {
+            const p = params.get('path') || '';
+            const rtype = params.get('rtype') ?? '1'; // Real Baidu defaults to rtype=1 if omitted!
+            seenCreateRtypes.push(rtype);
+            if (baiduCreatedDirs.includes(p)) {
+              if (rtype === '0') {
+                return makeJsonResponse({ errno: -8 });
+              }
+              const dup = `${p}_20261223_150957`;
+              baiduCreatedDirs.push(dup);
+              return makeJsonResponse({ errno: 0, fs_id: 9999, path: dup });
+            }
+            baiduCreatedDirs.push(p);
+            return makeJsonResponse({ errno: 0, fs_id: 8888, path: p });
+          }
+          return makeJsonResponse({ errno: 0, fs_id: 7777, path: params.get('path') || '/f', size: 20 });
+        }
+
+        return makeJsonResponse({ code: 0, errno: 0, data: {} });
+      }) as typeof fetch;
+
+      // Case A: All downloads fail -> ZERO folders should be created on Baidu!
+      const failedJob = await startCrossTransferJob({
+        sourceAccountId: 'acc_q_dup_src',
+        targetAccountId: 'acc_b_dup_dst',
+        targetDirPath: '/',
+        fileIds: ['q_ext_dir'],
+        sourceItems: [{ id: 'q_ext_dir', name: '盘了嘛浏览器插件', path: '/来自：分享/盘了嘛浏览器插件', isDir: true }],
+        concurrency: 3,
+        waitForCompletion: true,
+      });
+      assert.equal(failedJob.job.status, 'failed');
+      assert.deepEqual(baiduCreatedDirs, [], 'Failed transfer with 0 downloaded files must NOT pre-create empty folders');
+
+      // Case B: Downloads succeed (with 2 concurrent files + 1 empty subfolder) -> exact 2 folders, ZERO _TIMESTAMP duplicates!
+      failAllDownloads = false;
+      const okJob = await startCrossTransferJob({
+        sourceAccountId: 'acc_q_dup_src',
+        targetAccountId: 'acc_b_dup_dst',
+        targetDirPath: '/',
+        fileIds: ['q_ext_dir'],
+        sourceItems: [{ id: 'q_ext_dir', name: '盘了嘛浏览器插件', path: '/来自：分享/盘了嘛浏览器插件', isDir: true }],
+        concurrency: 3,
+        waitForCompletion: true,
+      });
+      assert.equal(okJob.job.status, 'success');
+      assert.equal(okJob.job.completedFiles, 2);
+      assert.deepEqual(
+        baiduCreatedDirs,
+        ['/盘了嘛浏览器插件', '/盘了嘛浏览器插件/先保存再下载，用解压软件解压'],
+        `Expected exact folder tree without _TIMESTAMP duplicates, got: ${JSON.stringify(baiduCreatedDirs)}`
+      );
+      assert.ok(seenCreateRtypes.every((r) => r === '0'), 'Every Baidu directory create call must pass rtype=0');
+    });
+
+    // ── 11. Baidu Batch Transfer: NO BDCLND %25 double-encoding + clean {原文件夹名} per link + failed record persisted ──
+    await test('百度批量转存：防 BDCLND 双重编码导致误报提取码错误、逐条 {原文件夹名} 清洗及失败原因入库展示', async () => {
+      insertRealAccount('acc_b_batch_fix', '百度批量号', 'baidu', 'BDUSS=mock_bduss_batch; STOKEN=mock_stoken_batch');
+
+      const rawCopy = [
+        '【超级会员V6】通过百度网盘分享的文件：网飞猫安卓版.a...',
+        '链接:https://pan.baidu.com/s/1el46uX3vPCmQcoWUv9e6Cg?pwd=t0dv',
+        '复制这段内容打开「百度网盘APP 即可获取」 |',
+        '【超级会员V1】通过百度网盘分享的文件：嗨兔',
+        '链接:https://pan.baidu.com/s/1F6tnyr0mITCAlq3JF9RNog?pwd=2027',
+        '复制这段内容打开「百度网盘APP 即可获取」',
+      ].join('\n');
+
+      const transferTargetPaths: string[] = [];
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = (init?.headers || {}) as Record<string, string>;
+        const bodyText = typeof init?.body === 'string' ? init.body : '';
+
+        if (url.includes('pan.baidu.com/share/verify')) {
+          const u = new URL(url);
+          const surl = u.searchParams.get('surl') || '';
+          if (surl === 'F6tnyr0mITCAlq3JF9RNog') {
+            return makeJsonResponse({ errno: 105, err_msg: '啊哦，链接已失效' });
+          }
+          // Real Baidu returns already-percent-encoded randsk AND Set-Cookie BDCLND
+          const encodedRandsk = 'xYz%2FabC%2B123%3D%3D';
+          return makeJsonResponse(
+            { errno: 0, randsk: encodedRandsk },
+            200,
+            { 'set-cookie': `BDCLND=${encodedRandsk}; Path=/; Domain=pan.baidu.com` }
+          );
+        }
+
+        if (url.includes('pan.baidu.com/share/list')) {
+          const cookieHdr = String(headers.Cookie || '');
+          // Real Baidu rejects double-encoded %252F / %253D with errno: -9!
+          if (cookieHdr.includes('%252F') || cookieHdr.includes('%253D') || !cookieHdr.includes('BDCLND=xYz%2FabC%2B123%3D%3D')) {
+            return makeJsonResponse({ errno: -9 });
+          }
+          return makeJsonResponse({
+            errno: 0,
+            share_id: 15701304919,
+            uk: 638850311,
+            title: '/我的资源/软件大全/网飞猫安卓版.apk',
+            list: [{ fs_id: 551122, server_filename: '网飞猫安卓版.apk', isdir: 0, size: 35000000, path: '/网飞猫安卓版.apk' }],
+          });
+        }
+
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'bds_batch_11' } });
+        }
+        if (url.includes('pan.baidu.com/api/filemanager?opera=delete')) {
+          throw new Error('Main .apk resource MUST NOT be deleted as an ad file!');
+        }
+        if (url.includes('pan.baidu.com/api/list')) {
+          return makeJsonResponse({
+            errno: 0,
+            list: [{ fs_id: 661122, server_filename: '网飞猫安卓版.apk', isdir: 0, size: 35000000, path: '/我的推广资源/网飞猫安卓版/网飞猫安卓版.apk' }],
+          });
+        }
+        if (url.includes('pan.baidu.com/api/create')) {
+          const p = new URLSearchParams(bodyText).get('path') || '/我的推广资源/网飞猫安卓版';
+          return makeJsonResponse({ errno: 0, fs_id: 771122, path: p });
+        }
+        if (url.includes('pan.baidu.com/share/transfer')) {
+          const p = new URLSearchParams(bodyText).get('path') || '';
+          transferTargetPaths.push(p);
+          return makeJsonResponse({
+            errno: 0,
+            extra: { list: [{ from: '/网飞猫安卓版.apk', to: `${p}/网飞猫安卓版.apk`, to_fs_id: 661122 }] },
+          });
+        }
+        if (url.includes('pan.baidu.com/share/set')) {
+          const fids = JSON.parse(new URLSearchParams(bodyText).get('fid_list') || '[]');
+          assert.deepEqual(fids, [661122], 'share/set must receive valid saved .apk fs_id');
+          return makeJsonResponse({
+            errno: 0,
+            shareid: 889900,
+            link: 'https://pan.baidu.com/s/1NewApkShareOk',
+          });
+        }
+
+        return makeJsonResponse({ errno: 0, data: {} });
+      }) as typeof fetch;
+
+      const batchRes = await callLocalApi('/api/transfer/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: rawCopy,
+          targetAccountId: 'acc_b_batch_fix',
+          pathTemplate: '/我的推广资源/{原文件夹名}',
+          category: 'AI工具',
+          cleanAds: true,
+          insertPromo: false,
+          cleanRename: false,
+          createShare: true,
+        }),
+      });
+
+      assert.equal(batchRes.status, 200);
+      assert.equal(batchRes.data.totals.succeeded, 1);
+      assert.equal(batchRes.data.totals.sharesCreated, 1);
+      assert.equal(batchRes.data.totals.failed, 1);
+      assert.equal(batchRes.data.items[0].title, '网飞猫安卓版.apk');
+      assert.equal(batchRes.data.items[0].shareDegraded, false);
+      assert.ok(String(batchRes.data.items[0].newShareUrl).includes('1NewApkShareOk'));
+      assert.deepEqual(transferTargetPaths, ['/我的推广资源/网飞猫安卓版']);
+
+      // Verify both succeeded AND failed items are saved in transfer_records with clear Chinese messages!
+      const recRes = await callLocalApi('/api/transfer-records?mode=batch');
+      assert.equal(recRes.status, 200);
+      const failedRec = recRes.data.records.find(
+        (r: any) => r.sourceUrl.includes('1F6tnyr0mITCAlq3JF9RNog') && r.status === 'failed'
+      );
+      assert.ok(failedRec, 'Failed batch transfer link MUST be persisted in transfer_records');
+      assert.equal(failedRec.title, '嗨兔');
+      assert.equal(failedRec.targetDirPath, '/我的推广资源/嗨兔');
+      assert.ok(
+        String(failedRec.message).includes('失效'),
+        `Expected Chinese failure reason on failed record, got: ${failedRec.message}`
+      );
+    });
+
+    // ── 12. Baidu One-Click Share Repair (/api/shares/:id/repair): real Baidu repair + clear deleted-file message ──
+    await test('百度网盘一键补链：原文件存在时真实重新出链，原文件被删时给出明确中文原因而非提示不支持', async () => {
+      insertRealAccount('acc_b_repair', '百度补链号', 'baidu', 'BDUSS=mock_bduss_rep; STOKEN=mock_stoken_rep');
+      const now = new Date().toISOString();
+
+      // Share #1: file still exists in Baidu Netdisk -> one-click repair succeeds!
+      db.prepare(
+        `INSERT OR REPLACE INTO shares (id, account_id, drive_type, title, source_url, share_url, passcode, file_ids_json, target_dir_path, status, status_message, views_count, saves_count, is_sandbox, last_checked_at, created_at)
+         VALUES ('shr_bd_alive_file', 'acc_b_repair', 'baidu', '教程合集.zip', '', 'https://pan.baidu.com/s/1OldExpired', 'abcd', '[88001]', '/资料库', 'expired', '链接已失效', 0, 0, 0, ?, ?)`
+      ).run(now, now);
+
+      // Share #2: file was deleted from Baidu Netdisk -> clear deleted-file explanation!
+      db.prepare(
+        `INSERT OR REPLACE INTO shares (id, account_id, drive_type, title, source_url, share_url, passcode, file_ids_json, target_dir_path, status, status_message, views_count, saves_count, is_sandbox, last_checked_at, created_at)
+         VALUES ('shr_bd_deleted_file', 'acc_b_repair', 'baidu', '已删文件.apk', '', 'https://pan.baidu.com/s/1OldDeleted', 'efgh', '[99999]', '/', 'expired', '链接已失效', 0, 0, 0, ?, ?)`
+      ).run(now, now);
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const bodyText = typeof init?.body === 'string' ? init.body : '';
+
+        if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+          return makeJsonResponse({ errno: 0, result: { bdstoken: 'bds_repair' } });
+        }
+        if (url.includes('pan.baidu.com/share/set')) {
+          const fids = JSON.parse(new URLSearchParams(bodyText).get('fid_list') || '[]');
+          if (fids.includes(88001)) {
+            return makeJsonResponse({ errno: 0, shareid: 334455, link: 'https://pan.baidu.com/s/1RepairedBaiduOk' });
+          }
+          return makeJsonResponse({ errno: 2, show_msg: '文件已被删除或移动，请刷新后重试' });
+        }
+        if (url.includes('pan.baidu.com/api/list')) {
+          return makeJsonResponse({ errno: 0, list: [] });
+        }
+        return makeJsonResponse({ errno: 0 });
+      }) as typeof fetch;
+
+      const okRepair = await callLocalApi('/api/shares/shr_bd_alive_file/repair', { method: 'POST' });
+      assert.equal(okRepair.status, 200);
+      assert.equal(okRepair.data.share.status, 'valid');
+      assert.ok(String(okRepair.data.share.shareUrl).includes('1RepairedBaiduOk'));
+
+      const deletedRepair = await callLocalApi('/api/shares/shr_bd_deleted_file/repair', { method: 'POST' });
+      assert.equal(deletedRepair.status, 400);
+      assert.ok(!String(deletedRepair.data.error).includes('暂不支持一键补链'));
+      assert.ok(
+        String(deletedRepair.data.error).includes('已被删除或移走'),
+        `Expected clear deleted-file explanation, got: ${deletedRepair.data.error}`
+      );
+    });
+
+    // ── 13. Official Quark & Baidu Share Stats in Monitor & Shares Check-All ──
+    await test('分享数据监控接入官方真实统计：百度返回真实浏览/转存数，夸克返回真实转存数并标记官方不统计浏览', async () => {
+      insertRealAccount('acc_q_stats', '夸克统计号', 'quark', '__pus=mock_q_stats_cookie_123');
+      insertRealAccount('acc_b_stats', '百度统计号', 'baidu', 'BDUSS=mock_b_stats_cookie_123; STOKEN=ok');
+
+      let quarkSaves = 26;
+      let baiduViews = 138;
+      let baiduSaves = 49;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/share/sharepage/token')) {
+          return makeJsonResponse({ code: 0, data: { stoken: 'st_ok', title: '盘了嘛工作台Mac版' } });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/share/mypage/detail')) {
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              list: [
+                {
+                  share_id: 'qs_mac_1',
+                  pwd_id: 'af4816d752ae',
+                  share_url: 'https://pan.quark.cn/s/af4816d752ae',
+                  title: '盘了嘛工作台Mac版',
+                  click_pv: -1,
+                  save_pv: quarkSaves,
+                  download_pv: 11,
+                },
+              ],
+            },
+          });
+        }
+        if (url.includes('pan.baidu.com/s/1idxBcB-CtUooVxw2gJjWog')) {
+          return new Response('<html><title>PlotDoor_免费高速下载|百度网盘</title><body>请输入提取码</body></html>', {
+            status: 200,
+          });
+        }
+        if (url.includes('pan.baidu.com/share/record')) {
+          return makeJsonResponse({
+            errno: 0,
+            list: [
+              {
+                shareId: 43780812786,
+                shortlink: 'https://pan.baidu.com/s/1idxBcB-CtUooVxw2gJjWog',
+                vCnt: baiduViews,
+                tCnt: baiduSaves,
+                dCnt: 7,
+              },
+            ],
+          });
+        }
+        return makeJsonResponse({ code: 0, errno: 0 });
+      }) as typeof fetch;
+
+      // 1) Create Quark monitor -> immediately syncs real saves (26) & marks viewsSupported = false
+      const qMonCreate = await callLocalApi('/api/monitors', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: '盘了嘛工作台Mac版',
+          shareUrl: 'https://pan.quark.cn/s/af4816d752ae',
+          checkIntervalMinutes: 60,
+        }),
+      });
+      assert.equal(qMonCreate.status, 201);
+      assert.equal(qMonCreate.data.monitor.latestSaves, 26);
+      assert.equal(qMonCreate.data.monitor.viewsSupported, false);
+
+      // Patrol Quark monitor after saves increase -> updates to 34!
+      quarkSaves = 34;
+      const qMonCheck = await callLocalApi(`/api/monitors/${qMonCreate.data.monitor.id}/check`, { method: 'POST' });
+      assert.equal(qMonCheck.status, 200);
+      assert.equal(qMonCheck.data.monitor.latestSaves, 34);
+      assert.equal(qMonCheck.data.monitor.history.length, 2);
+
+      // 2) Create Baidu monitor -> immediately syncs BOTH real views (138) and saves (49), viewsSupported = true
+      const bMonCreate = await callLocalApi('/api/monitors', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'PlotDoor资源',
+          shareUrl: 'https://pan.baidu.com/s/1idxBcB-CtUooVxw2gJjWog?pwd=abcd',
+          checkIntervalMinutes: 30,
+        }),
+      });
+      assert.equal(bMonCreate.status, 201);
+      assert.equal(bMonCreate.data.monitor.latestViews, 138);
+      assert.equal(bMonCreate.data.monitor.latestSaves, 49);
+      assert.equal(bMonCreate.data.monitor.viewsSupported, true);
+    });
+
+    // ── 14. Rich Text + Inline Embedded Images -> Standards-Compliant .docx Promo Document ──
+    await test('文本广告嵌入图片：自动将 .txt 转为标准 Word (.docx) 图文混排文档并直传网盘（桌面端 + 安卓端双引擎校验）', async () => {
+      // Build a real valid 200x120 PNG header + minimal IDAT/IEND structure (1x1 valid PNG scaled in IHDR check or real 1x1 PNG)
+      const real1x1PngBase64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+      const upRes = await callLocalApi('/api/promo/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: '扫码进资源群.png',
+          base64: `data:image/png;base64,${real1x1PngBase64}`,
+          mimeType: 'image/png',
+          saveAsTemplate: true,
+        }),
+      });
+      assert.equal(upRes.status, 201);
+      const assetId = String(upRes.data.assetId);
+      assert.ok(assetId.endsWith('.png'));
+
+      const richText = [
+        '🎉 感谢保存本资源！',
+        `[图片:扫码进资源群.png|${assetId}]`,
+        '👉 微信扫码进资源更新群，链接失效随时私信「补链」！',
+      ].join('\n');
+
+      // 1) Verify resolvePromoItemsToInsert auto-converts .txt -> .docx and embeds image1.png
+      const settingsRes = await callLocalApi('/api/settings');
+      const resolved = resolvePromoItemsToInsert(settingsRes.data.settings, {
+        mode: 'text',
+        fileName: '防失联·免费领更多好资源.txt',
+        content: richText,
+      });
+      assert.equal(resolved.length, 1);
+      assert.equal(resolved[0].fileName, '防失联·免费领更多好资源.docx');
+      assert.equal(resolved[0].mimeType, DOCX_MIME_TYPE);
+      assert.equal(resolved[0].buffer[0], 0x50); // 'P'
+      assert.equal(resolved[0].buffer[1], 0x4b); // 'K'
+      const rawZipAscii = resolved[0].buffer.toString('latin1');
+      assert.ok(rawZipAscii.includes('[Content_Types].xml'));
+      assert.ok(rawZipAscii.includes('word/document.xml'));
+      assert.ok(rawZipAscii.includes('word/media/image1.png'));
+
+      // Verify ZIP CRC integrity & macOS native Word parser (`textutil`) on desktop .docx
+      const desktopDocxPath = path.join(TMP_DIR, 'desktop_promo.docx');
+      fs.writeFileSync(desktopDocxPath, resolved[0].buffer);
+      if (process.platform === 'darwin' && fs.existsSync('/usr/bin/unzip')) {
+        const unzipOut = childProcess.execFileSync('/usr/bin/unzip', ['-t', desktopDocxPath], {
+          encoding: 'utf8',
+        });
+        assert.ok(unzipOut.includes('No errors detected'));
+      }
+      if (process.platform === 'darwin' && fs.existsSync('/usr/bin/textutil')) {
+        const extractedTxt = childProcess.execFileSync(
+          '/usr/bin/textutil',
+          ['-convert', 'txt', '-stdout', desktopDocxPath],
+          { encoding: 'utf8' }
+        );
+        assert.ok(extractedTxt.includes('感谢保存本资源'));
+        assert.ok(extractedTxt.includes('微信扫码进资源更新群'));
+      }
+
+      // 2) Verify POST /api/tools/ad-add/execute uploads the exact .docx binary to real Quark cloud
+      insertRealAccount('acc_q_docx', '夸克图文测试号', 'quark', '__pus=mock_q_docx_cookie_123');
+      let uploadedQuarkName = '';
+      let uploadedQuarkBytes = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+          return makeJsonResponse({
+            code: 0,
+            data: { list: [{ fid: 'q_dir_target', file_name: '来自：分享', dir: true }] },
+          });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/upload/pre')) {
+          const body = JSON.parse(String(init?.body || '{}'));
+          uploadedQuarkName = body.file_name;
+          uploadedQuarkBytes = Number(body.size || 0);
+          return makeJsonResponse({
+            code: 0,
+            data: {
+              task_id: 'q_task_docx',
+              obj_key: 'obj/docx_1',
+            },
+          });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/update/hash')) {
+          return makeJsonResponse({ code: 0, data: { finish: true, fid: 'q_docx_fid_1' } });
+        }
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/upload/finish')) {
+          return makeJsonResponse({
+            code: 0,
+            data: { fid: 'q_docx_fid_1', file_name: uploadedQuarkName, size: uploadedQuarkBytes },
+          });
+        }
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      const execRes = await callLocalApi('/api/tools/ad-add/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: 'acc_q_docx',
+          targetFolderIds: ['q_dir_target'],
+          targetFolderPaths: { q_dir_target: '/来自：分享' },
+          mode: 'text',
+          fileName: '防失联·免费领更多好资源.txt',
+          content: richText,
+          recursive: false,
+        }),
+      });
+      assert.equal(execRes.status, 200);
+      assert.equal(uploadedQuarkName, '防失联·免费领更多好资源.docx');
+      assert.ok(uploadedQuarkBytes > 800, `Expected valid .docx size > 800 bytes, got ${uploadedQuarkBytes}`);
+      assert.deepEqual(execRes.data.insertedPaths, ['/来自：分享/防失联·免费领更多好资源.docx']);
+
+      // 3) Verify Android mobile-engine Store-ZIP .docx parity
+      resetMobileStore();
+      await handleMobileApiRequest('POST', '/api/license/activate', {
+        code: 'VIP-UNIT-MOBILE-DOCX',
+      }).catch(() => {});
+      const mStore = getMobileStore();
+      mStore.promoAssets['m_img_1'] = {
+        assetId: 'm_img_1',
+        fileName: '群二维码.png',
+        mimeType: 'image/png',
+        sizeBytes: 68,
+        base64: real1x1PngBase64,
+        createdAt: new Date().toISOString(),
+      };
+      const mobileItems = resolveMobilePromoItems(mStore.settings, {
+        mode: 'text',
+        fileName: '防失联说明.txt',
+        content: '欢迎保存安卓测试资源\n[图片:群二维码.png|m_img_1]\n长按识别二维码进群',
+      });
+      assert.equal(mobileItems.length, 1);
+      assert.equal(mobileItems[0].fileName, '防失联说明.docx');
+      assert.equal(mobileItems[0].mimeType, DOCX_MIME_TYPE);
+
+      const mobileDocxPath = path.join(TMP_DIR, 'mobile_promo.docx');
+      fs.writeFileSync(mobileDocxPath, Buffer.from(mobileItems[0].bytes));
+      if (process.platform === 'darwin' && fs.existsSync('/usr/bin/unzip')) {
+        const mUnzipOut = childProcess.execFileSync('/usr/bin/unzip', ['-t', mobileDocxPath], {
+          encoding: 'utf8',
+        });
+        assert.ok(mUnzipOut.includes('No errors detected'));
+      }
+      if (process.platform === 'darwin' && fs.existsSync('/usr/bin/textutil')) {
+        const mTxt = childProcess.execFileSync(
+          '/usr/bin/textutil',
+          ['-convert', 'txt', '-stdout', mobileDocxPath],
+          { encoding: 'utf8' }
+        );
+        assert.ok(mTxt.includes('欢迎保存安卓测试资源'));
+        assert.ok(mTxt.includes('长按识别二维码进群'));
+      }
     });
 
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);

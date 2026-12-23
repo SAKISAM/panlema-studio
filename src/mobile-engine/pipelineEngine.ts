@@ -9,6 +9,12 @@ import type {
   TaskStep,
 } from '@shared/types';
 import { base64ToUint8, utf8ToUint8 } from './cryptoUtils';
+import {
+  buildMobileRichDocxBytes,
+  DOCX_MIME_TYPE,
+  ensureMobileDocxFileName,
+  hasMobileEmbeddedImageMarkers,
+} from './docxBuilder';
 import { assertMobileVip, isMobileVipActivated } from './licenseService';
 import * as baiduClient from './baiduClient';
 import * as quarkClient from './quarkClient';
@@ -50,17 +56,40 @@ export function resolveMobilePromoItems(
   const items: ResolvedPromoItem[] = [];
 
   if (mode === 'text' || mode === 'both') {
-    const fileName = (opts?.fileName || settings.promoFileName || '防失联·免费领更多好资源.txt').trim();
+    const defaultTextTpl =
+      (settings.promoTemplates || []).find((t) => (t.type || 'text') === 'text' && t.isDefault) ||
+      (settings.promoTemplates || []).find((t) => (t.type || 'text') === 'text');
+    const rawFileName = (
+      opts?.fileName ||
+      defaultTextTpl?.fileName ||
+      settings.promoFileName ||
+      '防失联·免费领更多好资源.txt'
+    ).trim();
     const content =
       opts?.content !== undefined
         ? opts.content
-        : settings.promoFileContent || '感谢保存！关注获取每日纯净资源更新。';
-    items.push({
-      fileName,
-      mimeType: 'text/plain',
-      bytes: utf8ToUint8(content),
-      textContent: content,
-    });
+        : defaultTextTpl?.content || settings.promoFileContent || '感谢保存！关注获取每日纯净资源更新。';
+    const useDocx = hasMobileEmbeddedImageMarkers(content) || /\.docx$/i.test(rawFileName);
+    if (useDocx) {
+      const docxName = ensureMobileDocxFileName(rawFileName);
+      const docxBytes = buildMobileRichDocxBytes(content, (assetId) => {
+        const asset = store.promoAssets[assetId];
+        return asset ? base64ToUint8(asset.base64) : null;
+      });
+      items.push({
+        fileName: docxName,
+        mimeType: DOCX_MIME_TYPE,
+        bytes: docxBytes,
+        textContent: content,
+      });
+    } else {
+      items.push({
+        fileName: rawFileName,
+        mimeType: 'text/plain',
+        bytes: utf8ToUint8(content),
+        textContent: content,
+      });
+    }
   }
 
   if (mode === 'image' || mode === 'both') {
@@ -111,12 +140,19 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
   const targetDirPath =
     (req.targetDirPath || settings.lastTargetDir || (account.mode === 'real' ? '/来自：分享' : '/我的推广资源')).trim() ||
     '/来自：分享';
+  const recordMode = req.recordMode || 'single';
 
   store.settings.lastTargetAccountId = account.id;
   store.settings.lastTargetDir = targetDirPath;
   persistMobileStore();
 
-  let linksToProcess: Array<{ url: string; passcode: string; driveType: DriveType; label: string }> = [];
+  let linksToProcess: Array<{
+    url: string;
+    passcode: string;
+    driveType: DriveType;
+    label: string;
+    targetDirPath?: string;
+  }> = [];
   if (req.links && req.links.length > 0) {
     linksToProcess = req.links.map((item, idx) => {
       const detected = item.driveType || detectDriveFromUrl(item.url) || account.driveType;
@@ -125,6 +161,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         passcode: (item.passcode || '').trim(),
         driveType: detected,
         label: item.label?.trim() || `${DRIVE_NAMES[detected]}资源 #${idx + 1}`,
+        targetDirPath: item.targetDirPath?.trim() || undefined,
       };
     });
   } else if (req.rawText && req.rawText.trim()) {
@@ -158,6 +195,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
   let totalShareDegraded = 0;
 
   for (const link of linksToProcess) {
+    const itemTargetDirPath = link.targetDirPath || targetDirPath;
     const itemSteps: TaskStep[] = [];
     let effectiveAccount = account;
     let isSandbox = account.mode === 'sandbox';
@@ -195,12 +233,15 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
       }
 
       let savedFolderId = 'root';
-      let savedFolderPath = targetDirPath;
+      let savedFolderPath = itemTargetDirPath;
       let savedFiles: DriveFileItem[] = [];
       let savedTopFids: string[] = [];
       let resourceTitle = link.label;
       const explicitDirId =
-        effectiveAccount.id === account.id && req.targetDirId && req.targetDirId !== 'root'
+        effectiveAccount.id === account.id &&
+        req.targetDirId &&
+        req.targetDirId !== 'root' &&
+        itemTargetDirPath === targetDirPath
           ? String(req.targetDirId).trim()
           : '';
 
@@ -209,7 +250,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
           accountId: effectiveAccount.id,
           sourceUrl: link.url,
           title: link.label,
-          targetDirPath,
+          targetDirPath: itemTargetDirPath,
         });
         savedFolderId = t.savedFolderId;
         savedFolderPath = t.savedFolderPath;
@@ -218,8 +259,8 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         resourceTitle = t.title;
       } else if (effectiveAccount.driveType === 'quark' && link.driveType === 'quark') {
         const ensured = explicitDirId
-          ? { fid: explicitDirId, path: targetDirPath }
-          : await quarkClient.ensureQuarkFolderPath(effectiveAccount.cookie, effectiveAccount.id, targetDirPath);
+          ? { fid: explicitDirId, path: itemTargetDirPath }
+          : await quarkClient.ensureQuarkFolderPath(effectiveAccount.cookie, effectiveAccount.id, itemTargetDirPath);
         const t = await quarkClient.transferQuarkShare(
           effectiveAccount.cookie,
           effectiveAccount.id,
@@ -234,7 +275,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         savedTopFids = t.savedTopFids.length > 0 ? t.savedTopFids : savedFiles.map((f) => f.id);
         resourceTitle = t.title || link.label;
       } else if (effectiveAccount.driveType === 'baidu' && link.driveType === 'baidu') {
-        const ensured = await baiduClient.ensureBaiduFolderPath(effectiveAccount.cookie, effectiveAccount.id, targetDirPath);
+        const ensured = await baiduClient.ensureBaiduFolderPath(effectiveAccount.cookie, effectiveAccount.id, itemTargetDirPath);
         const t = await baiduClient.transferBaiduShare(
           effectiveAccount.cookie,
           effectiveAccount.id,
@@ -291,8 +332,11 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
       let adsRemovedCount = 0;
       const removedAdNames: string[] = [];
       if (req.options.cleanAds) {
+        const nonDirItems = allTransferred.filter((f) => !f.isDir);
         const adFiles = allTransferred.filter((f) => detectAdFile(f, settings).isAd);
-        if (adFiles.length > 0) {
+        if (adFiles.length > 0 && nonDirItems.length > 0 && adFiles.length >= nonDirItems.length) {
+          itemSteps.push(makeStep('清理他人广告', 'done', '检测到该分享本身即为主资源文件，已自动保护主文件免受误删'));
+        } else if (adFiles.length > 0) {
           if (isSandbox) {
             sandbox.deleteSandboxFiles(effectiveAccount.id, adFiles.map((f) => f.id));
           } else if (effectiveAccount.driveType === 'quark') {
@@ -304,6 +348,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
           removedAdNames.push(...adFiles.map((f) => f.name));
           const removedSet = new Set(adFiles.map((f) => f.id));
           savedFiles = savedFiles.filter((f) => !removedSet.has(f.id));
+          savedTopFids = savedTopFids.filter((id) => !removedSet.has(id));
           allTransferred = allTransferred.filter((f) => !removedSet.has(f.id));
           itemSteps.push(makeStep('清理他人广告', 'done', `自动删掉 ${adsRemovedCount} 个广告文件`));
         } else {
@@ -501,7 +546,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
 
       store.transferRecords.unshift({
         id: genId('tr'),
-        mode: 'single',
+        mode: recordMode,
         sourceUrl: link.url,
         sourceDrive: link.driveType,
         title: resourceTitle,
@@ -544,6 +589,22 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
       failed++;
       const msg = err?.message || '转链失败，请检查链接是否有效或账号登录状态';
       itemSteps.push(makeStep('执行中断', 'failed', msg));
+      store.transferRecords.unshift({
+        id: genId('tr'),
+        mode: recordMode,
+        sourceUrl: link.url,
+        sourceDrive: link.driveType,
+        title: link.label,
+        targetAccountId: effectiveAccount.id,
+        targetAccountName: effectiveAccount.name,
+        targetDirPath: itemTargetDirPath,
+        status: 'failed',
+        message: msg,
+        savedFileCount: 0,
+        newShareUrl: null,
+        newPasscode: '',
+        createdAt: new Date().toISOString(),
+      });
       results.push({
         sourceUrl: link.url,
         sourceDrive: link.driveType,
@@ -555,7 +616,7 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
         targetAccountId: effectiveAccount.id,
         targetAccountName: effectiveAccount.name,
         targetDrive: effectiveAccount.driveType,
-        savedFolderPath: targetDirPath,
+        savedFolderPath: itemTargetDirPath,
         savedFileCount: 0,
         adsRemovedCount: 0,
         removedAdNames: [],

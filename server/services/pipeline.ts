@@ -129,6 +129,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
 
   const settings = getSettings();
   const targetDirPath = (req.targetDirPath || settings.lastTargetDir || '/我的推广资源').trim() || '/我的推广资源';
+  const recordMode = req.recordMode || 'single';
 
   // Remember user's last choice so they never have to re-pick next time
   updateSettings({
@@ -142,6 +143,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
     passcode: string;
     driveType: DriveType;
     label: string;
+    targetDirPath?: string;
   }> = [];
 
   if (req.links && req.links.length > 0) {
@@ -152,6 +154,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
         passcode: (item.passcode || '').trim(),
         driveType: detected,
         label: item.label?.trim() || `${DRIVE_NAMES[detected]}资源 #${idx + 1}`,
+        targetDirPath: item.targetDirPath?.trim() || undefined,
       };
     });
   } else if (req.rawText && req.rawText.trim()) {
@@ -187,6 +190,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
 
   for (let i = 0; i < linksToProcess.length; i++) {
     const link = linksToProcess[i];
+    const itemTargetDirPath = link.targetDirPath || targetDirPath;
     const itemSteps: TaskStep[] = [];
     let effectiveAccount: AccountRow = account;
     let isSandbox = account.mode === 'sandbox';
@@ -230,12 +234,15 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
 
       // Step 1: Transfer to target drive
       let savedFolderId = 'root';
-      let savedFolderPath = targetDirPath;
+      let savedFolderPath = itemTargetDirPath;
       let savedFiles: DriveFileItem[] = [];
       let savedTopFids: string[] = [];
       let resourceTitle = link.label;
       const explicitDirId =
-        effectiveAccount.id === account.id && req.targetDirId && req.targetDirId !== 'root'
+        effectiveAccount.id === account.id &&
+        req.targetDirId &&
+        req.targetDirId !== 'root' &&
+        itemTargetDirPath === targetDirPath
           ? String(req.targetDirId).trim()
           : '';
 
@@ -244,7 +251,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
           accountId: effectiveAccount.id,
           sourceUrl: link.url,
           title: link.label,
-          targetDirPath,
+          targetDirPath: itemTargetDirPath,
         });
         savedFolderId = transferRes.savedFolderId;
         savedFolderPath = transferRes.savedFolderPath;
@@ -253,11 +260,11 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
         resourceTitle = transferRes.title;
       } else if (effectiveAccount.drive_type === 'quark' && link.driveType === 'quark') {
         const ensuredTarget = explicitDirId
-          ? { fid: explicitDirId, path: targetDirPath }
+          ? { fid: explicitDirId, path: itemTargetDirPath }
           : await quarkAdapter.ensureFolderPath(
               effectiveAccount.cookie,
               effectiveAccount.id,
-              targetDirPath
+              itemTargetDirPath
             );
         const transferRes = await quarkAdapter.transferShare(
           effectiveAccount.cookie,
@@ -279,7 +286,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
         const ensuredTarget = await baiduAdapter.ensureFolderPath(
           effectiveAccount.cookie,
           effectiveAccount.id,
-          targetDirPath
+          itemTargetDirPath
         );
         const transferRes = await baiduAdapter.transferShare(
           effectiveAccount.cookie,
@@ -353,8 +360,14 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
       const removedAdNames: string[] = [];
 
       if (req.options.cleanAds) {
+        const nonDirItems = allTransferredItems.filter((f) => !f.isDir);
         const adFiles = allTransferredItems.filter((f) => detectAdFile(f, settings).isAd);
-        if (adFiles.length > 0) {
+        if (adFiles.length > 0 && nonDirItems.length > 0 && adFiles.length >= nonDirItems.length) {
+          // Safety guard: never wipe out 100% of the files in a share (e.g. a single .apk / .html main resource)
+          itemSteps.push(
+            makeStep('清理他人广告', 'done', '检测到该分享本身即为主资源文件，已自动保护主文件免受误删')
+          );
+        } else if (adFiles.length > 0) {
           if (isSandbox) {
             sandbox.deleteSandboxFiles(
               effectiveAccount.id,
@@ -375,6 +388,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
           removedAdNames.push(...adFiles.map((f) => f.name));
           const removedSet = new Set(adFiles.map((f) => f.id));
           savedFiles = savedFiles.filter((f) => !removedSet.has(f.id));
+          savedTopFids = savedTopFids.filter((id) => !removedSet.has(id));
           allTransferredItems = allTransferredItems.filter((f) => !removedSet.has(f.id));
           itemSteps.push(
             makeStep(
@@ -670,9 +684,10 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
         `INSERT INTO transfer_records (
           id, mode, source_url, source_drive, title, target_account_id, target_dir_path,
           status, message, saved_file_count, new_share_url, new_passcode, created_at
-        ) VALUES (?, 'single', ?, ?, ?, ?, ?, 'success', ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'success', ?, ?, ?, ?, ?)`
       ).run(
         genId('tr'),
+        recordMode,
         link.url,
         link.driveType,
         resourceTitle,
@@ -728,6 +743,24 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
           ? err.message
           : '处理这条链接时遇到了一点小问题，请检查原链接或网盘账号状态';
       itemSteps.push(makeStep('处理中断', 'failed', msg));
+
+      db.prepare(
+        `INSERT INTO transfer_records (
+          id, mode, source_url, source_drive, title, target_account_id, target_dir_path,
+          status, message, saved_file_count, new_share_url, new_passcode, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'failed', ?, 0, NULL, '', ?)`
+      ).run(
+        genId('tr'),
+        recordMode,
+        link.url,
+        link.driveType,
+        link.label,
+        effectiveAccount.id,
+        itemTargetDirPath,
+        msg,
+        new Date().toISOString()
+      );
+
       results.push({
         sourceUrl: link.url,
         sourceDrive: link.driveType,
@@ -739,7 +772,7 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
         targetAccountId: effectiveAccount.id,
         targetAccountName: effectiveAccount.name,
         targetDrive: effectiveAccount.drive_type,
-        savedFolderPath: targetDirPath,
+        savedFolderPath: itemTargetDirPath,
         savedFileCount: 0,
         adsRemovedCount: 0,
         removedAdNames: [],
@@ -771,14 +804,19 @@ export async function runFourInOnePipeline(req: PipelineRunRequest): Promise<Pip
   const overallStatus =
     failed === 0 ? 'success' : succeeded > 0 ? 'partial' : 'failed';
 
+  const firstFailedMsg = results.find((r) => r.status === 'failed')?.message || '';
   const summary =
     succeeded > 0
       ? !req.options.createShare
-        ? `一键转存完成！共处理 ${linksToProcess.length} 条链接（成功 ${succeeded} 条），已转存进目标网盘目录（清广告 ${totalAdsRemoved} 个，洗水印 ${totalRenamed} 个，未生成分享链接）。`
+        ? `一键转存完成！共处理 ${linksToProcess.length} 条链接（成功 ${succeeded} 条${failed > 0 ? `，失败 ${failed} 条` : ''}），已转存进目标网盘目录（清广告 ${totalAdsRemoved} 个，洗水印 ${totalRenamed} 个，未生成分享链接）。`
         : totalShareDegraded > 0
         ? `已完成转存！共处理 ${linksToProcess.length} 条链接（成功转存 ${succeeded} 条，生成新分享 ${totalSharesCreated} 条），其中 ${totalShareDegraded} 条文件已安全存入网盘但生成分享受限，请查看下方明细。`
+        : failed > 0
+        ? `部分完成：共处理 ${linksToProcess.length} 条链接（成功 ${succeeded} 条，失败 ${failed} 条：${firstFailedMsg}）。`
         : `太棒了！共处理 ${linksToProcess.length} 条链接（成功 ${succeeded} 条），帮您清掉了 ${totalAdsRemoved} 个别人的广告，放入了 ${totalPromoInserted} 份推广文件，洗掉了 ${totalRenamed} 个文件名水印，生成了 ${totalSharesCreated} 条新分享链接！`
-      : `本次处理的 ${linksToProcess.length} 条链接未能成功，请查看下方每条的中文原因提示。`;
+      : linksToProcess.length === 1 && firstFailedMsg
+      ? `转存失败：${firstFailedMsg}`
+      : `本次处理的 ${linksToProcess.length} 条链接未能成功${firstFailedMsg ? `（原因：${firstFailedMsg}）` : ''}，请查看下方每条记录的原因提示。`;
 
   const taskRecord = saveTaskRecord({
     type: 'transfer',

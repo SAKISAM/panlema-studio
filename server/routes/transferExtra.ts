@@ -38,7 +38,11 @@ export function resolvePathTemplate(template: string, category: string, folderNa
   const yyyy = String(now.getFullYear());
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
-  const safeFolder = (folderName || '未命名资源').replace(/[\\/:*?"<>|]/g, '').slice(0, 28);
+  const cleanedFolder = (folderName || '未命名资源')
+    .replace(/\.(?:apk|zip|rar|7z|pdf|mp4|mkv|exe|dmg|iso)$/i, '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .trim();
+  const safeFolder = (cleanedFolder || '未命名资源').slice(0, 28);
   const safeCategory = (category || '默认分类').replace(/[\\/:*?"<>|]/g, '').slice(0, 20);
   const raw = (template || '').trim() || '/我的推广资源';
   const replaced = raw
@@ -124,7 +128,8 @@ transferExtraRouter.post(
       throw new FriendlyError('没有识别到网盘链接，请检查粘贴的批量链接', 400);
     }
 
-    // Preserve user's chosen directory path (including single-level paths like `/来自：分享`) without truncation!
+    // Preserve user's chosen directory path (including single-level paths like `/来自：分享`) without truncation,
+    // and resolve `{原文件夹名}` individually per link so multiple links don't collide into Link #1's folder!
     const hasPlaceholder = /\{(?:YYYY-MM-DD|YYYY-MM|YYYY|分类|原文件夹名)\}/.test(pathTemplate);
     const resolvedDir = resolvePathTemplate(pathTemplate, category, parsed[0]?.label || '批量资源');
 
@@ -134,17 +139,14 @@ transferExtraRouter.post(
         passcode: p.passcode,
         driveType: p.driveType,
         label: p.label,
+        targetDirPath: resolvePathTemplate(pathTemplate, category, p.label || '批量资源'),
       })),
       targetAccountId,
       targetDirPath: resolvedDir,
       targetDirId: !hasPlaceholder && targetDirId ? targetDirId : undefined,
+      recordMode: 'batch',
       options: { cleanAds, insertPromo, cleanRename, createShare, sharePasscode },
     });
-
-    // Update latest inserted records mode to 'batch'
-    db.prepare(
-      "UPDATE transfer_records SET mode = 'batch' WHERE id IN (SELECT id FROM transfer_records ORDER BY created_at DESC LIMIT ?)"
-    ).run(result.totals.succeeded);
 
     res.json({
       ...result,
@@ -202,6 +204,7 @@ transferExtraRouter.post(
       targetDirPath,
       targetDirId: targetDirId || undefined,
       autoMatchPlatform: false,
+      recordMode: 'text_convert',
       options: { cleanAds, insertPromo, cleanRename, createShare: true, sharePasscode },
     });
 
@@ -253,13 +256,6 @@ transferExtraRouter.post(
     const failedCount = replacements.filter((r) => r.status === 'failed').length;
     const topStatus: 'success' | 'partial' | 'failed' =
       succeededCount === 0 ? 'failed' : failedCount > 0 ? 'partial' : 'success';
-
-    // Only tag successful transfer records as text_convert
-    if (succeededCount > 0) {
-      db.prepare(
-        "UPDATE transfer_records SET mode = 'text_convert' WHERE id IN (SELECT id FROM transfer_records ORDER BY created_at DESC LIMIT ?)"
-      ).run(succeededCount);
-    }
 
     const firstFailureMsg = replacements.find((r) => r.status === 'failed')?.message || '';
     const summary =

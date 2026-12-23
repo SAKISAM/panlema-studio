@@ -780,21 +780,46 @@ export async function handleMobileApiRequest(
       const yyyy = now.slice(0, 4);
       const ym = now.slice(0, 7);
       const ymd = now.slice(0, 10);
-      const cat = String(body?.category || '精选');
+      const cat = String(body?.category || '精选').replace(/[\\/:*?"<>|]/g, '').slice(0, 20) || '精选';
       const rawTemplate = String(body?.pathTemplate || '/来自：分享').trim() || '/来自：分享';
-      const resolvedDir = rawTemplate
-        .replace(/\{YYYY-MM-DD\}|\{date\}/g, ymd)
-        .replace(/\{YYYY-MM\}/g, ym)
-        .replace(/\{YYYY\}/g, yyyy)
-        .replace(/\{分类\}|\{category\}/g, cat)
-        .replace(/\{原文件夹名\}/g, '批量资源')
-        .replace(/\/{2,}/g, '/')
-        .replace(/\/+$/, '') || '/';
+      const rawText = String(body?.rawText || '');
+      const parsedLinks = parseLinksFromText(rawText);
+      const resolveMobilePath = (folderLabel: string) => {
+        const cleanFolder =
+          (folderLabel || '批量资源')
+            .replace(/\.(?:apk|zip|rar|7z|pdf|mp4|mkv|exe|dmg|iso)$/i, '')
+            .replace(/[\\/:*?"<>|]/g, '')
+            .trim()
+            .slice(0, 28) || '批量资源';
+        const replaced = rawTemplate
+          .replace(/\{YYYY-MM-DD\}|\{date\}/g, ymd)
+          .replace(/\{YYYY-MM\}/g, ym)
+          .replace(/\{YYYY\}/g, yyyy)
+          .replace(/\{分类\}|\{category\}/g, cat)
+          .replace(/\{原文件夹名\}/g, cleanFolder)
+          .replace(/\/{2,}/g, '/');
+        if (replaced === '/') return '/';
+        const withLead = replaced.startsWith('/') ? replaced : `/${replaced}`;
+        return withLead.replace(/\/+$/, '') || '/';
+      };
+      const hasPlaceholder = /\{(?:YYYY-MM-DD|date|YYYY-MM|YYYY|分类|category|原文件夹名)\}/.test(rawTemplate);
+      const resolvedDir = resolveMobilePath(parsedLinks[0]?.label || '批量资源');
       const pipe = await runMobilePipeline({
-        rawText: String(body?.rawText || ''),
+        rawText,
+        links:
+          parsedLinks.length > 0
+            ? parsedLinks.map((p) => ({
+                url: p.url,
+                passcode: p.passcode,
+                driveType: p.driveType,
+                label: p.label,
+                targetDirPath: resolveMobilePath(p.label || '批量资源'),
+              }))
+            : undefined,
         targetAccountId: String(body?.targetAccountId || ''),
         targetDirPath: resolvedDir,
-        targetDirId: body?.targetDirId ? String(body.targetDirId) : undefined,
+        targetDirId: !hasPlaceholder && body?.targetDirId ? String(body.targetDirId) : undefined,
+        recordMode: 'batch',
         options: {
           cleanAds: body?.cleanAds !== false,
           insertPromo: body?.insertPromo !== false,
@@ -1047,6 +1072,13 @@ export async function handleMobileApiRequest(
       let valid = 0;
       let expired = 0;
       let unknown = 0;
+      const realAccs = store.accounts.filter((a) => a.mode === 'real' && a.cookie);
+      const qStats = new Map<string, Awaited<ReturnType<typeof quarkClient.fetchMyQuarkShareStats>>>();
+      const bStats = new Map<string, Awaited<ReturnType<typeof baiduClient.fetchMyBaiduShareStats>>>();
+      for (const acc of realAccs) {
+        if (acc.driveType === 'quark') qStats.set(acc.id, await quarkClient.fetchMyQuarkShareStats(acc.cookie));
+        else if (acc.driveType === 'baidu') bStats.set(acc.id, await baiduClient.fetchMyBaiduShareStats(acc.cookie));
+      }
       for (const s of store.shares) {
         const res = s.isSandbox
           ? sandbox.sandboxCheckShareLink(s.shareUrl, s.status)
@@ -1054,6 +1086,23 @@ export async function handleMobileApiRequest(
         s.status = res.status;
         s.statusMessage = res.message;
         s.lastCheckedAt = now;
+        if (!s.isSandbox && s.driveType === 'quark') {
+          const hit = qStats.get(s.accountId)
+            ? quarkClient.lookupMobileQuarkShareStat(qStats.get(s.accountId)!, s.shareUrl, s.remoteShareId)
+            : null;
+          if (hit) {
+            s.viewsCount = hit.views !== null ? hit.views : 0;
+            s.savesCount = hit.saves;
+          }
+        } else if (!s.isSandbox && s.driveType === 'baidu') {
+          const hit = bStats.get(s.accountId)
+            ? baiduClient.lookupMobileBaiduShareStat(bStats.get(s.accountId)!, s.shareUrl, s.remoteShareId)
+            : null;
+          if (hit) {
+            s.viewsCount = hit.views;
+            s.savesCount = hit.saves;
+          }
+        }
         if (res.status === 'expired') expired++;
         else if (res.status === 'valid' || res.status === 'need_code') valid++;
         else unknown++;
@@ -1079,10 +1128,64 @@ export async function handleMobileApiRequest(
       const s = store.shares.find((x) => x.id === repairMatch[1]);
       if (!s) throw new MobileFriendlyError('找不到这条分享记录', 404);
       const acc = findAccount(s.accountId);
-      const created =
-        s.isSandbox || acc.mode === 'sandbox'
-          ? { ...sandbox.sandboxCreateShare(s.driveType, s.title, s.passcode), shareId: '' }
-          : await quarkClient.createQuarkShare(acc.cookie, s.fileIds, s.title, s.passcode);
+      const cleanTitle = (s.title || '').replace(/\\/g, '/').split('/').filter(Boolean).pop() || s.title || '资源文件';
+      const targetDir = s.targetDirPath || '/';
+      let created: { shareUrl: string; passcode: string; shareId: string };
+
+      if (s.isSandbox || acc.mode === 'sandbox') {
+        created = { ...sandbox.sandboxCreateShare(s.driveType, cleanTitle, s.passcode), shareId: '' };
+      } else if (acc.driveType === 'quark') {
+        try {
+          created = await quarkClient.createQuarkShare(acc.cookie, s.fileIds, cleanTitle, s.passcode);
+        } catch (err: any) {
+          if (/删除|不存在|移动|无效|41008/i.test(String(err?.message || ''))) {
+            throw new MobileFriendlyError(
+              `无法补链：你在「${acc.name}」目录（${targetDir}）下的原文件「${cleanTitle}」已被删除或移走；请重新转存/上传后再分享`,
+              400
+            );
+          }
+          throw err;
+        }
+      } else if (acc.driveType === 'baidu') {
+        let bdCreated: { shareUrl: string; passcode: string; shareId: string } | null = null;
+        let firstErr: any = null;
+        if (Array.isArray(s.fileIds) && s.fileIds.length > 0) {
+          try {
+            bdCreated = await baiduClient.createBaiduShare(acc.cookie, s.fileIds, cleanTitle, s.passcode);
+          } catch (err: any) {
+            firstErr = err;
+          }
+        }
+        if (!bdCreated) {
+          try {
+            const dirItems = await baiduClient.listBaiduFiles(acc.cookie, acc.id, targetDir);
+            const matched = dirItems.find((f) => f.name === cleanTitle);
+            if (matched) {
+              s.fileIds = [matched.id];
+              bdCreated = await baiduClient.createBaiduShare(acc.cookie, s.fileIds, cleanTitle, s.passcode);
+            }
+          } catch {
+            // fall through
+          }
+        }
+        if (!bdCreated) {
+          const errMsg = String(firstErr?.message || '');
+          if (!firstErr || /删除|不存在|移动|参数校验/i.test(errMsg)) {
+            throw new MobileFriendlyError(
+              `无法补链：你在「${acc.name}」目录（${targetDir}）下的原文件「${cleanTitle}」已被删除或移走；请重新转存/上传后再分享`,
+              400
+            );
+          }
+          throw firstErr;
+        }
+        created = bdCreated;
+      } else {
+        throw new MobileFriendlyError(
+          `「${DRIVE_NAMES[acc.driveType] || '该网盘'}」暂未开通云端自动补链（目前支持夸克网盘与百度网盘），请在该网盘客户端重新分享`,
+          400
+        );
+      }
+
       s.shareUrl = created.shareUrl;
       s.passcode = created.passcode;
       s.remoteShareId = created.shareId || s.remoteShareId;
@@ -1124,29 +1227,121 @@ export async function handleMobileApiRequest(
     if (method === 'GET' && path === '/api/monitors') return ok({ monitors: store.monitors });
     if (method === 'POST' && path === '/api/monitors') {
       assertMobileVip('分享数据监控');
+      const shareId = String(body?.shareId || '').trim();
+      const linked = shareId ? store.shares.find((s) => s.id === shareId) : undefined;
+      const shareUrl = String(body?.shareUrl || linked?.shareUrl || '').trim();
+      if (!shareUrl) throw new MobileFriendlyError('请填写或选择要监控的分享链接', 400);
+      const driveType = linked?.driveType || detectDriveFromUrl(shareUrl) || ('quark' as DriveType);
+      const passcode = String(body?.passcode || linked?.passcode || '');
+      const title = String(body?.title || linked?.title || '重点分享监控');
+      let initViews = linked?.viewsCount || 0;
+      let initSaves = linked?.savesCount || 0;
+      const realAccs = store.accounts.filter((a) => a.mode === 'real' && a.driveType === driveType && a.cookie);
+      for (const acc of realAccs) {
+        if (driveType === 'quark') {
+          const hit = quarkClient.lookupMobileQuarkShareStat(
+            await quarkClient.fetchMyQuarkShareStats(acc.cookie),
+            shareUrl,
+            linked?.remoteShareId || ''
+          );
+          if (hit) {
+            initViews = hit.views ?? 0;
+            initSaves = hit.saves;
+            break;
+          }
+        } else if (driveType === 'baidu') {
+          const hit = baiduClient.lookupMobileBaiduShareStat(
+            await baiduClient.fetchMyBaiduShareStats(acc.cookie),
+            shareUrl,
+            linked?.remoteShareId || ''
+          );
+          if (hit) {
+            initViews = hit.views;
+            initSaves = hit.saves;
+            break;
+          }
+        }
+      }
       const monitor = {
         id: genId('mon'),
-        shareId: String(body?.shareId || ''),
-        title: String(body?.title || '监控分享'),
-        shareUrl: String(body?.shareUrl || ''),
-        driveType: detectDriveFromUrl(String(body?.shareUrl || '')) || ('quark' as DriveType),
-        passcode: String(body?.passcode || ''),
+        shareId,
+        title,
+        shareUrl,
+        driveType,
+        passcode,
         status: 'active' as const,
         checkIntervalMinutes: Number(body?.checkIntervalMinutes || 60),
         alertOnExpire: body?.alertOnExpire !== false,
         alertOnUpdate: Boolean(body?.alertOnUpdate),
         latestStatus: 'valid' as const,
-        latestViews: 0,
-        latestSaves: 0,
+        latestViews: initViews,
+        latestSaves: initSaves,
+        viewsSupported: driveType !== 'quark',
         latestEpisode: '',
-        history: [{ timestamp: now, status: 'valid' as const, views: 0, saves: 0 }],
+        history: [{ timestamp: now, status: 'valid' as const, views: initViews, saves: initSaves }],
         alerts: [],
         lastCheckedAt: now,
         createdAt: now,
       };
       store.monitors.unshift(monitor);
       persistMobileStore();
-      return ok({ monitor, message: '监控任务已建立' }, 201);
+      return ok({ monitor, message: '监控任务已建立并同步最新数据' }, 201);
+    }
+    const monCheckMatch = path.match(/^\/api\/monitors\/([^/]+)\/check$/);
+    if (method === 'POST' && monCheckMatch) {
+      assertMobileVip('分享数据监控');
+      const mon = store.monitors.find((m) => m.id === monCheckMatch[1]);
+      if (!mon) throw new MobileFriendlyError('找不到这个监控任务', 404);
+      const live = await checkMobileRealShareLink(mon.shareUrl, mon.driveType, mon.passcode);
+      mon.latestStatus = live.status === 'need_code' ? 'valid' : live.status;
+      const linked = mon.shareId ? store.shares.find((s) => s.id === mon.shareId) : undefined;
+      const realAccs = store.accounts.filter((a) => a.mode === 'real' && a.driveType === mon.driveType && a.cookie);
+      for (const acc of realAccs) {
+        if (mon.driveType === 'quark') {
+          const hit = quarkClient.lookupMobileQuarkShareStat(
+            await quarkClient.fetchMyQuarkShareStats(acc.cookie),
+            mon.shareUrl,
+            linked?.remoteShareId || ''
+          );
+          if (hit) {
+            mon.latestViews = hit.views ?? 0;
+            mon.latestSaves = hit.saves;
+            break;
+          }
+        } else if (mon.driveType === 'baidu') {
+          const hit = baiduClient.lookupMobileBaiduShareStat(
+            await baiduClient.fetchMyBaiduShareStats(acc.cookie),
+            mon.shareUrl,
+            linked?.remoteShareId || ''
+          );
+          if (hit) {
+            mon.latestViews = hit.views;
+            mon.latestSaves = hit.saves;
+            break;
+          }
+        }
+      }
+      mon.history = [...mon.history.slice(-19), { timestamp: now, status: mon.latestStatus, views: mon.latestViews, saves: mon.latestSaves }];
+      mon.lastCheckedAt = now;
+      persistMobileStore();
+      return ok({
+        monitor: mon,
+        message: mon.latestStatus === 'expired' ? `告警：「${mon.title}」已失效！` : `巡检完成：绿灯有效，累计转存 ${mon.latestSaves} 次`,
+      });
+    }
+    const monItemMatch = path.match(/^\/api\/monitors\/([^/]+)$/);
+    if (method === 'PATCH' && monItemMatch) {
+      assertMobileVip('分享数据监控');
+      const mon = store.monitors.find((m) => m.id === monItemMatch[1]);
+      if (!mon) throw new MobileFriendlyError('找不到这个监控任务', 404);
+      if (body?.status === 'active' || body?.status === 'paused') mon.status = body.status;
+      persistMobileStore();
+      return ok({ monitor: mon });
+    }
+    if (method === 'DELETE' && monItemMatch) {
+      store.monitors = store.monitors.filter((m) => m.id !== monItemMatch[1]);
+      persistMobileStore();
+      return ok({ ok: true });
     }
 
     // Sync Tasks & Smart Follow

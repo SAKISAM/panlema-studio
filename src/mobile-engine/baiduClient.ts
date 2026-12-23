@@ -330,11 +330,12 @@ export async function createBaiduDirectory(
   const body = new URLSearchParams({
     path: fullPath,
     isdir: '1',
+    rtype: '0',
     block_list: '[]',
   }).toString();
 
   const res = await nativeHttpRequest({
-    url: `https://pan.baidu.com/api/create?a=commit&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    url: `https://pan.baidu.com/api/create?a=commit&rtype=0&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
     method: 'POST',
     headers: buildBaiduHeaders(cookie, {
       'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -353,13 +354,13 @@ export async function createBaiduDirectory(
   return {
     id: String(data.fs_id || fullPath),
     name: cleanName,
-    path: String(data.path || fullPath),
+    path: data.errno === -8 ? fullPath : String(data.path || fullPath),
   };
 }
 
 export async function ensureBaiduFolderPath(
   cookie: string,
-  _accountId: string,
+  accountId: string,
   targetDirPath: string
 ): Promise<{ id: string; path: string }> {
   const normalized = normalizeBaiduDir(targetDirPath);
@@ -370,8 +371,19 @@ export async function ensureBaiduFolderPath(
   for (const seg of segments) {
     const parent = currentPath || '/';
     currentPath = `${currentPath}/${seg}`;
-    const created = await createBaiduDirectory(cookie, parent, seg);
-    lastId = created.id;
+    let existingDir: DriveFileItem | undefined;
+    try {
+      const siblings = await listBaiduFiles(cookie, accountId, parent);
+      existingDir = siblings.find((f) => f.isDir && f.name === seg);
+    } catch {
+      existingDir = undefined;
+    }
+    if (existingDir) {
+      lastId = existingDir.id || currentPath;
+    } else {
+      const created = await createBaiduDirectory(cookie, parent, seg);
+      lastId = created.id;
+    }
   }
   return { id: lastId, path: normalized };
 }
@@ -457,8 +469,12 @@ export async function transferBaiduShare(
         400
       );
     }
+    const hasSetCookieBdclnd = (verifyRes.setCookies || []).some((sc) => /^\s*BDCLND=[^;\s]+/i.test(sc));
     const extraPairs: Record<string, string> = {};
-    if (verifyData.randsk) extraPairs.BDCLND = encodeURIComponent(String(verifyData.randsk));
+    if (!hasSetCookieBdclnd && verifyData.randsk) {
+      const rawRandsk = String(verifyData.randsk).trim();
+      extraPairs.BDCLND = /%[0-9A-Fa-f]{2}/.test(rawRandsk) ? rawRandsk : encodeURIComponent(rawRandsk);
+    }
     mergedCookie = mergeCookieHeader(mergedCookie, verifyRes.setCookies || [], extraPairs);
   }
 
@@ -473,7 +489,8 @@ export async function transferBaiduShare(
   const listData = parseJsonSafe(listRes.data || '');
   let shareid = String(listData?.share_id || listData?.shareid || '');
   let uk = String(listData?.uk || listData?.share_uk || '');
-  let title = String(listData?.title || '');
+  const rawListTitle = String(listData?.title || '').trim();
+  let title = rawListTitle ? rawListTitle.replace(/\\/g, '/').split('/').filter(Boolean).pop() || rawListTitle : '';
   let bdstoken = '';
   let shareFiles: Array<{ fsId: string; name: string; isDir: boolean; sizeBytes: number; path: string }> = [];
 
@@ -555,6 +572,37 @@ export async function transferBaiduShare(
     );
   }
 
+  if (transferData.task_id) {
+    const taskId = String(transferData.task_id);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await new Promise((r) => setTimeout(r, 320));
+      try {
+        const taskRes = await nativeHttpRequest({
+          url: `https://pan.baidu.com/share/taskquery?taskid=${encodeURIComponent(taskId)}&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+          method: 'POST',
+          headers: buildBaiduHeaders(cookie, {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          }),
+          body: 'filelist=%5B%5D',
+          timeoutMs: 6000,
+        });
+        const taskData = parseJsonSafe(taskRes.data || '');
+        if (taskData?.status === 'success') break;
+        if (taskData?.status === 'failed') {
+          throw new MobileFriendlyError(
+            mapBaiduError(taskData?.errno, '百度网盘云端异步转存任务执行失败', taskData?.show_msg),
+            400
+          );
+        }
+      } catch (pollErr) {
+        if (pollErr instanceof MobileFriendlyError && pollErr.message.includes('异步转存任务执行失败')) {
+          throw pollErr;
+        }
+        break;
+      }
+    }
+  }
+
   const extraList: Array<{ to?: string; to_fs_id?: string | number }> = Array.isArray(transferData?.extra?.list)
     ? transferData.extra.list
     : [];
@@ -562,16 +610,27 @@ export async function transferBaiduShare(
     .map((it) => (it.to_fs_id !== undefined ? String(it.to_fs_id) : ''))
     .filter(Boolean);
   const toPaths = new Set(extraList.map((it) => String(it.to || '')).filter(Boolean));
+  const chosenNames = new Set(shareFiles.map((f) => f.name));
 
   let afterFiles: DriveFileItem[] = [];
-  try {
-    afterFiles = await listBaiduFiles(cookie, accountId, ensured.path);
-  } catch {
-    afterFiles = [];
+  let newlySaved: DriveFileItem[] = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      afterFiles = await listBaiduFiles(cookie, accountId, ensured.path);
+    } catch {
+      afterFiles = [];
+    }
+    newlySaved = afterFiles.filter(
+      (f) => toFsIds.includes(f.id) || toPaths.has(f.path) || !beforeIds.has(f.id)
+    );
+    if (newlySaved.length === 0 && afterFiles.length > 0) {
+      newlySaved = afterFiles.filter((f) => chosenNames.has(f.name));
+    }
+    if (newlySaved.length > 0 || extraList.length > 0) break;
+    if (attempt < 2) {
+      await new Promise((r) => setTimeout(r, 300));
+    }
   }
-  const newlySaved = afterFiles.filter(
-    (f) => toFsIds.includes(f.id) || toPaths.has(f.path) || !beforeIds.has(f.id)
-  );
   const savedTopFids =
     toFsIds.length > 0
       ? toFsIds
@@ -692,4 +751,56 @@ export async function checkBaiduShareLink(shareUrl: string): Promise<{
   } catch {
     return { status: 'unknown', message: '检测百度链接时网络异常' };
   }
+}
+
+export interface MobileBaiduShareStat {
+  shareId: string;
+  surl: string;
+  views: number;
+  saves: number;
+  downloads: number;
+}
+
+export async function fetchMyBaiduShareStats(cookie: string): Promise<Map<string, MobileBaiduShareStat>> {
+  const map = new Map<string, MobileBaiduShareStat>();
+  if (!cookie || cookie.trim().length < 10) return map;
+  try {
+    const res = await nativeHttpRequest({
+      url: `https://pan.baidu.com/share/record?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&clienttype=0&page=1&num=100&order=ctime&desc=1`,
+      method: 'GET',
+      headers: buildBaiduHeaders(cookie),
+      timeoutMs: 8000,
+    });
+    const data = parseJsonSafe(res.data || '');
+    if (!data || data.errno !== 0) return map;
+    const list: any[] = Array.isArray(data.list) ? data.list : [];
+    for (const item of list) {
+      const shareId = String(item.shareId || item.share_id || '').trim();
+      const shortlink = String(item.shortlink || item.link || '').trim();
+      const surl = extractBaiduShareCode(shortlink).surl || '';
+      const stat: MobileBaiduShareStat = {
+        shareId,
+        surl,
+        views: Math.max(0, Number(item.vCnt ?? 0) || 0),
+        saves: Math.max(0, Number(item.tCnt ?? 0) || 0),
+        downloads: Math.max(0, Number(item.dCnt ?? 0) || 0),
+      };
+      if (surl) map.set(`surl:${surl}`, stat);
+      if (shareId) map.set(`id:${shareId}`, stat);
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+export function lookupMobileBaiduShareStat(
+  statsMap: Map<string, MobileBaiduShareStat>,
+  shareUrl: string,
+  remoteShareId = ''
+): MobileBaiduShareStat | null {
+  if (remoteShareId && statsMap.has(`id:${remoteShareId}`)) return statsMap.get(`id:${remoteShareId}`)!;
+  const surl = extractBaiduShareCode(shareUrl).surl;
+  if (surl && statsMap.has(`surl:${surl}`)) return statsMap.get(`surl:${surl}`)!;
+  return null;
 }

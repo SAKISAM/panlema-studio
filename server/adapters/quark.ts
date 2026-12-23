@@ -1304,3 +1304,68 @@ export async function deleteShares(cookie: string, shareIds: string[]): Promise<
   }
   return cleaned.length;
 }
+
+export interface QuarkOfficialShareStat {
+  shareId: string;
+  pwdId: string;
+  shareUrl: string;
+  title: string;
+  views: number | null; // null because Quark official PC API returns click_pv = -1 (not counted)
+  saves: number;
+  downloads: number;
+}
+
+export async function fetchMyShareStats(cookie: string): Promise<Map<string, QuarkOfficialShareStat>> {
+  const map = new Map<string, QuarkOfficialShareStat>();
+  if (!cookie || cookie.trim().length < 10) return map;
+
+  for (let page = 1; page <= 3; page++) {
+    try {
+      const res = await fetchJson(
+        `${QUARK_BASE}/share/mypage/detail?pr=ucpro&fr=pc&_page=${page}&_size=50&_order_field=created_at&_order_type=desc`,
+        { method: 'GET', headers: buildHeaders(cookie) }
+      );
+      if (res.data?.code !== 0) break;
+      const list: any[] = Array.isArray(res.data?.data?.list) ? res.data.data.list : [];
+      if (list.length === 0) break;
+
+      for (const item of list) {
+        const shareId = String(item.share_id || '').trim();
+        const pwdId = String(item.pwd_id || '').trim() || (extractQuarkPwdId(String(item.share_url || '')) || '');
+        const rawClick = Number(item.click_pv ?? -1);
+        const stat: QuarkOfficialShareStat = {
+          shareId,
+          pwdId,
+          shareUrl: String(item.share_url || (pwdId ? `https://pan.quark.cn/s/${pwdId}` : '')),
+          title: String(item.title || ''),
+          views: Number.isFinite(rawClick) && rawClick >= 0 ? rawClick : null,
+          saves: Math.max(0, Number(item.save_pv ?? 0) || 0),
+          downloads: Math.max(0, Number(item.download_pv ?? 0) || 0),
+        };
+        if (pwdId) map.set(`pwd:${pwdId}`, stat);
+        if (shareId) map.set(`id:${shareId}`, stat);
+      }
+
+      if (list.length < 50) break;
+    } catch {
+      break;
+    }
+  }
+
+  return map;
+}
+
+export function lookupQuarkShareStat(
+  statsMap: Map<string, QuarkOfficialShareStat>,
+  shareUrl: string,
+  remoteShareId = ''
+): QuarkOfficialShareStat | null {
+  if (remoteShareId && statsMap.has(`id:${remoteShareId}`)) {
+    return statsMap.get(`id:${remoteShareId}`)!;
+  }
+  const pwdId = extractQuarkPwdId(shareUrl);
+  if (pwdId && statsMap.has(`pwd:${pwdId}`)) {
+    return statsMap.get(`pwd:${pwdId}`)!;
+  }
+  return null;
+}

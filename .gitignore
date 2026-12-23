@@ -18,3 +18,5 @@ android/local.properties
 android/app/src/main/assets/public/
 *.jks
 *.keystore
+artifacts/panlema-ota-*.tar.gz
+artifacts/ota-manifest-*.json
