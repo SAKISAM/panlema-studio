@@ -299,7 +299,10 @@ onMounted(() => {
             </div>
 
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-              <span class="flex items-center gap-1"><Eye class="w-3.5 h-3.5" /> 浏览 {{ share.viewsCount }}</span>
+              <span v-if="!share.isSandbox && share.driveType === 'quark'" class="flex items-center gap-1" title="夸克网盘官方后台仅统计转存次数，不统计普通浏览次数">
+                <Eye class="w-3.5 h-3.5" /> 浏览：夸克官方不统计
+              </span>
+              <span v-else class="flex items-center gap-1"><Eye class="w-3.5 h-3.5" /> 浏览 {{ share.viewsCount }}</span>
               <span class="flex items-center gap-1"><Download class="w-3.5 h-3.5" /> 转存 {{ share.savesCount }}</span>
               <span>上次检查：{{ formatTimeAgo(share.lastCheckedAt) }}</span>
               <span :class="share.status === 'expired' ? 'text-rose-600 font-semibold' : 'text-slate-500'">{{ share.statusMessage }}</span>

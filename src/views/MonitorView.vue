@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import type { ShareMonitorRecord, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
@@ -42,7 +42,28 @@ const shareUrl = ref('');
 const passcode = ref('');
 const intervalMinutes = ref(60);
 const alertOnExpire = ref(true);
-const alertOnUpdate = ref(true);
+
+watch(selectedShareId, (id, prevId) => {
+  if (!id) {
+    const prev = shares.value.find((s) => s.id === prevId);
+    if (prev && shareUrl.value === prev.shareUrl) shareUrl.value = '';
+    if (prev && title.value === prev.title) title.value = '';
+    if (prev && passcode.value === prev.passcode) passcode.value = '';
+    return;
+  }
+  const picked = shares.value.find((s) => s.id === id);
+  if (picked) {
+    shareUrl.value = picked.shareUrl || '';
+    title.value = picked.title || '';
+    passcode.value = picked.passcode || '';
+  }
+});
+
+function isQuarkNoOfficialViews(mon: ShareMonitorRecord): boolean {
+  if (mon.viewsSupported === false) return true;
+  if (mon.driveType !== 'quark') return false;
+  return !/studio|demo|expired|pb[0-9a-f]{10}|panlemaKy/i.test(mon.shareUrl || '');
+}
 
 async function loadData() {
   try {
@@ -68,7 +89,6 @@ async function handleCreate() {
       passcode: passcode.value.trim() || undefined,
       checkIntervalMinutes: intervalMinutes.value,
       alertOnExpire: alertOnExpire.value,
-      alertOnUpdate: alertOnUpdate.value,
     });
     toast.success(res.message);
     showCreateForm.value = false;
@@ -124,14 +144,14 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="monitor-view">
     <PageGuideBanner
       page-key="monitor"
-      purpose="为核心推广分享链接建立定时数据监控：持续追踪浏览量、转存量、链接存活状态与更新探针，失效立刻告警。"
-      :steps="['点「新建监控任务」选择已有分享或直接贴链接', '点击「立即巡检」采集最新浏览/转存数据与存活状态', '点「趋势详情」查看历史曲线与告警记录']"
+      purpose="为你自己分享出去的核心推广链接建立重点监控：持续追踪链接存活状态与浏览/转存走势，一旦失效立刻告警提醒补链。"
+      :steps="['点「新建监控任务」选择你已创建的分享或贴入推广链接', '点击「立即巡检」检测最新存活状态与数据记录', '点「趋势详情」查看历史巡检记录与失效告警日志']"
     />
 
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">分享数据监控（Monitor）</h1>
-        <p class="text-sm text-slate-500 mt-1">浏览量 / 转存量走势追踪、失效告警探针与定时巡检中心。</p>
+        <p class="text-sm text-slate-500 mt-1">重点推广分享链接存活巡检、失效即时告警与数据记录中心。</p>
       </div>
       <button
         type="button"
@@ -156,8 +176,8 @@ onMounted(() => {
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">自定义监控链接</label>
-          <input v-model="shareUrl" type="text" placeholder="https://pan.quark.cn/s/..." class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
+          <label class="block text-xs font-bold text-slate-600 mb-1">监控分享链接（选左侧自动带出，也可手填）</label>
+          <input v-model="shareUrl" type="text" placeholder="https://pan.quark.cn/s/..." class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-mono" />
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">监控标题 / 巡检频率(分钟)</label>
@@ -169,8 +189,7 @@ onMounted(() => {
       </div>
       <div class="flex items-center justify-between flex-wrap gap-3">
         <div class="flex gap-4 text-xs font-bold text-slate-700">
-          <label class="inline-flex items-center gap-1.5"><input v-model="alertOnExpire" type="checkbox" class="rounded text-blue-600" /> 失效立刻发通知告警</label>
-          <label class="inline-flex items-center gap-1.5"><input v-model="alertOnUpdate" type="checkbox" class="rounded text-blue-600" /> 开启剧集更新探针</label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="alertOnExpire" type="checkbox" class="rounded text-blue-600" /> 失效立刻发通知告警</label>
         </div>
         <button type="button" data-testid="submit-create-monitor-btn" class="px-5 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleCreate">
           保存并开始监控
@@ -208,17 +227,21 @@ onMounted(() => {
           <Activity class="w-5 h-5 text-blue-500 shrink-0" />
         </div>
 
-        <div class="grid grid-cols-3 gap-2 rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3 text-center">
+        <div class="grid grid-cols-3 gap-2 rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3 text-center items-center">
           <div>
             <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Eye class="w-3 h-3" /> 浏览量</div>
-            <div class="text-lg font-extrabold text-slate-900">{{ mon.latestViews }}</div>
+            <template v-if="isQuarkNoOfficialViews(mon)">
+              <div class="text-xs font-bold text-slate-500 mt-1 leading-tight">官方不统计</div>
+              <div class="text-[10px] text-slate-400 leading-tight mt-0.5">夸克仅统计转存</div>
+            </template>
+            <div v-else class="text-lg font-extrabold text-slate-900">{{ mon.latestViews }}</div>
           </div>
           <div>
             <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Download class="w-3 h-3" /> 转存量</div>
             <div class="text-lg font-extrabold text-blue-700">{{ mon.latestSaves }}</div>
           </div>
           <div>
-            <div class="text-[11px] text-slate-400">采集点数</div>
+            <div class="text-[11px] text-slate-400">巡检次数</div>
             <div class="text-lg font-extrabold text-emerald-700">{{ mon.history.length }}</div>
           </div>
         </div>
@@ -283,7 +306,9 @@ onMounted(() => {
               <div v-for="(pt, idx) in detailMonitor.history" :key="idx" class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 text-xs">
                 <div class="flex items-center justify-between sm:contents">
                   <span class="sm:w-24 text-slate-400 shrink-0">{{ formatTimeAgo(pt.timestamp) }}</span>
-                  <span class="sm:hidden font-bold text-slate-700">浏览 {{ pt.views }} / 转存 {{ pt.saves }}</span>
+                  <span class="sm:hidden font-bold text-slate-700">
+                    {{ isQuarkNoOfficialViews(detailMonitor) ? `累计转存 ${pt.saves} 次（夸克官方不统计浏览）` : `浏览 ${pt.views} / 转存 ${pt.saves}` }}
+                  </span>
                 </div>
                 <div class="flex-1 h-2.5 rounded-full bg-slate-200 overflow-hidden">
                   <div
@@ -292,7 +317,9 @@ onMounted(() => {
                     :style="{ width: `${Math.min(100, Math.max(8, Math.round((pt.saves / Math.max(1, detailMonitor.latestSaves)) * 100)))}%` }"
                   />
                 </div>
-                <span class="hidden sm:inline w-36 text-right font-bold text-slate-700 shrink-0">浏览 {{ pt.views }} / 转存 {{ pt.saves }}</span>
+                <span class="hidden sm:inline w-48 text-right font-bold text-slate-700 shrink-0">
+                  {{ isQuarkNoOfficialViews(detailMonitor) ? `转存 ${pt.saves} 次（官方无浏览量）` : `浏览 ${pt.views} / 转存 ${pt.saves}` }}
+                </span>
               </div>
             </div>
           </div>

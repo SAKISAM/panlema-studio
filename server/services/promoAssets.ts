@@ -4,6 +4,12 @@ import path from 'node:path';
 import type { AppSettings, PromoInsertMode, PromoTemplate } from '../../shared/types.js';
 import { genId, getPromoAssetsDir, getSettings, updateSettings } from '../db.js';
 import { FriendlyError } from '../adapters/types.js';
+import {
+  buildRichDocxBuffer,
+  DOCX_MIME_TYPE,
+  ensureDocxFileName,
+  hasEmbeddedImageMarkers,
+} from '../utils/docxBuilder.js';
 
 export const MAX_PROMO_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -190,13 +196,29 @@ export function resolvePromoItemsToInsert(
 
     if (textName) {
       const finalContent = textContent || '感谢保存本资源！';
-      items.push({
-        kind: 'text',
-        fileName: textName,
-        buffer: Buffer.from(finalContent, 'utf8'),
-        mimeType: 'text/plain',
-        textContent: finalContent,
-      });
+      const useDocx = hasEmbeddedImageMarkers(finalContent) || /\.docx$/i.test(textName);
+      if (useDocx) {
+        const docxName = ensureDocxFileName(textName);
+        const docxBuf = buildRichDocxBuffer(finalContent, (assetId) => {
+          const diskPath = resolvePromoAssetFilePath(assetId);
+          return diskPath ? fs.readFileSync(diskPath) : null;
+        });
+        items.push({
+          kind: 'text',
+          fileName: docxName,
+          buffer: docxBuf,
+          mimeType: DOCX_MIME_TYPE,
+          textContent: finalContent,
+        });
+      } else {
+        items.push({
+          kind: 'text',
+          fileName: textName,
+          buffer: Buffer.from(finalContent, 'utf8'),
+          mimeType: 'text/plain',
+          textContent: finalContent,
+        });
+      }
     }
   }
 

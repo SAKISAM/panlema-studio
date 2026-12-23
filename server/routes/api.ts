@@ -906,12 +906,51 @@ apiRouter.post(
     let expiredCount = 0;
     let unknownCount = 0;
 
+    // Pre-fetch official my-share stats once per bound real Quark / Baidu account
+    const realAccs = db
+      .prepare("SELECT id, drive_type, cookie FROM accounts WHERE mode = 'real'")
+      .all() as Array<{ id: string; drive_type: string; cookie: string }>;
+    const quarkStatsByAcc = new Map<string, Awaited<ReturnType<typeof quarkAdapter.fetchMyShareStats>>>();
+    const baiduStatsByAcc = new Map<string, Awaited<ReturnType<typeof baiduAdapter.fetchMyShareStats>>>();
+
+    await Promise.all(
+      realAccs.map(async (acc) => {
+        if (!acc.cookie) return;
+        if (acc.drive_type === 'quark') {
+          quarkStatsByAcc.set(acc.id, await quarkAdapter.fetchMyShareStats(acc.cookie));
+        } else if (acc.drive_type === 'baidu') {
+          baiduStatsByAcc.set(acc.id, await baiduAdapter.fetchMyShareStats(acc.cookie));
+        }
+      })
+    );
+
     const results = await Promise.all(
       rows.map(async (row) => {
         const checked = await checkSingleShareRow(row);
+        let viewsCount = Number(row.views_count || 0);
+        let savesCount = Number(row.saves_count || 0);
+
+        if (!row.is_sandbox) {
+          if (row.drive_type === 'quark') {
+            const qMap = quarkStatsByAcc.get(row.account_id);
+            const hit = qMap ? quarkAdapter.lookupQuarkShareStat(qMap, row.share_url, row.remote_share_id) : null;
+            if (hit) {
+              viewsCount = hit.views !== null ? hit.views : 0;
+              savesCount = hit.saves;
+            }
+          } else if (row.drive_type === 'baidu') {
+            const bMap = baiduStatsByAcc.get(row.account_id);
+            const hit = bMap ? baiduAdapter.lookupBaiduShareStat(bMap, row.share_url, row.remote_share_id) : null;
+            if (hit) {
+              viewsCount = hit.views;
+              savesCount = hit.saves;
+            }
+          }
+        }
+
         db.prepare(
-          'UPDATE shares SET status = ?, status_message = ?, last_checked_at = ? WHERE id = ?'
-        ).run(checked.status, checked.message, now, row.id);
+          'UPDATE shares SET status = ?, status_message = ?, views_count = ?, saves_count = ?, last_checked_at = ? WHERE id = ?'
+        ).run(checked.status, checked.message, viewsCount, savesCount, now, row.id);
 
         if (checked.status === 'expired') expiredCount++;
         else if (checked.status === 'valid' || checked.status === 'need_code') validCount++;
@@ -976,31 +1015,95 @@ apiRouter.post(
     let newShareUrl = '';
     let newPasscode = row.passcode;
     let newRemoteShareId = row.remote_share_id || '';
+    let effectiveFileIds: string[] = [];
+    try {
+      effectiveFileIds = JSON.parse(row.file_ids_json || '[]');
+    } catch {
+      effectiveFileIds = [];
+    }
+    const cleanTitle = (row.title || '').replace(/\\/g, '/').split('/').filter(Boolean).pop() || row.title || '资源文件';
+    const targetDir = row.target_dir_path || '/';
 
     if (row.is_sandbox || account.mode === 'sandbox') {
       const created = sandbox.sandboxCreateShare(row.drive_type, row.title, row.passcode);
       newShareUrl = created.shareUrl;
       newPasscode = created.passcode;
     } else if (account.drive_type === 'quark') {
-      const fileIds: string[] = JSON.parse(row.file_ids_json || '[]');
-      if (fileIds.length === 0) {
-        throw new FriendlyError('缺少原文件编号，请前往“我的网盘”重新选择文件分享', 400);
+      if (effectiveFileIds.length === 0) {
+        throw new FriendlyError('缺少原文件编号，请前往“我的网盘与文件”重新选择文件创建分享', 400);
       }
-      const created = await quarkAdapter.createShare(account.cookie, fileIds, row.title, row.passcode);
+      try {
+        const created = await quarkAdapter.createShare(account.cookie, effectiveFileIds, cleanTitle, row.passcode);
+        newShareUrl = created.shareUrl;
+        newPasscode = created.passcode;
+        newRemoteShareId = created.shareId || '';
+      } catch (err: any) {
+        const errMsg = String(err?.message || '');
+        if (/删除|不存在|移动|无效|41008|not\s*found/i.test(errMsg)) {
+          throw new FriendlyError(
+            `无法补链：你在「${account.name}」目录（${targetDir}）下的原文件「${cleanTitle}」已被删除或移走；请重新转存/上传后再分享，或点右侧删除此失效记录`,
+            400
+          );
+        }
+        throw err;
+      }
+    } else if (account.drive_type === 'baidu') {
+      const tryCreateBaidu = async (fids: string[]) =>
+        baiduAdapter.createShare(account.cookie, fids, cleanTitle, row.passcode);
+
+      let created: Awaited<ReturnType<typeof tryCreateBaidu>> | null = null;
+      let firstErr: any = null;
+
+      if (effectiveFileIds.length > 0) {
+        try {
+          created = await tryCreateBaidu(effectiveFileIds);
+        } catch (err: any) {
+          firstErr = err;
+        }
+      }
+
+      // Fallback: if original fs_id was invalidated (e.g. re-transferred or renamed), look up same filename in targetDir
+      if (!created) {
+        try {
+          const dirItems = await baiduAdapter.listFiles(account.cookie, account.id, targetDir);
+          const matched = dirItems.find((f) => f.name === cleanTitle);
+          if (matched) {
+            effectiveFileIds = [matched.id];
+            created = await tryCreateBaidu(effectiveFileIds);
+          }
+        } catch {
+          // fall through to clear user-facing reason below
+        }
+      }
+
+      if (!created) {
+        const errMsg = String(firstErr?.message || '');
+        if (!firstErr || /删除|不存在|移动|参数校验/i.test(errMsg)) {
+          throw new FriendlyError(
+            `无法补链：你在「${account.name}」目录（${targetDir}）下的原文件「${cleanTitle}」已被删除或移走；请重新转存/上传后再分享，或点右侧删除此失效记录`,
+            400
+          );
+        }
+        throw firstErr;
+      }
+
       newShareUrl = created.shareUrl;
       newPasscode = created.passcode;
       newRemoteShareId = created.shareId || '';
     } else {
-      throw new FriendlyError('该网盘真实模式暂不支持一键补链，请在对应网盘客户端重新分享', 400);
+      throw new FriendlyError(
+        `「${DRIVE_NAMES[account.drive_type] || '该网盘'}」暂未开通云端自动补链（目前支持夸克网盘与百度网盘），请在该网盘客户端重新分享`,
+        400
+      );
     }
 
     const now = new Date().toISOString();
     db.prepare(
       `UPDATE shares
-       SET share_url = ?, passcode = ?, remote_share_id = ?, status = 'valid',
+       SET share_url = ?, passcode = ?, remote_share_id = ?, file_ids_json = ?, status = 'valid',
            status_message = '补链成功！已生成全新有效链接', last_checked_at = ?
        WHERE id = ?`
-    ).run(newShareUrl, newPasscode, newRemoteShareId, now, id);
+    ).run(newShareUrl, newPasscode, newRemoteShareId, JSON.stringify(effectiveFileIds), now, id);
 
     saveTaskRecord({
       type: 'link_check',

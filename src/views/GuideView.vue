@@ -89,7 +89,7 @@ const stages: Array<{
     actions: [
       { label: '🎁 批量创建分享', desc: '多文件夹统一设有效期/提取码，按自定义模板导出', page: 'create_share' },
       { label: '🔗 分享与链接测活', desc: '全量测活、在线看分享目录、红灯置顶一键补链与导出', page: 'shares' },
-      { label: '📊 分享数据监控', desc: '持续追踪浏览量/转存量趋势、失效告警与剧集探针', page: 'monitor' },
+      { label: '📊 分享数据监控', desc: '重点追踪自己发出的主力分享链接存活状态与失效告警', page: 'monitor' },
     ],
   },
   {

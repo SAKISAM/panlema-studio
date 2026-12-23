@@ -267,35 +267,89 @@ async function resolveRecursiveTree(
   };
 }
 
+type TargetDirInfo = { id: string; path: string };
+type TargetDirCache = Map<string, Promise<TargetDirInfo>>;
+
+async function ensureSingleChildDirectory(
+  dst: AccountRow,
+  parent: TargetDirInfo,
+  segmentName: string,
+  signal?: AbortSignal
+): Promise<TargetDirInfo> {
+  const cleanSeg = segmentName.replace(/[\\/:*?"<>|]/g, '').trim() || segmentName.trim();
+  const childPath = parent.path === '/' ? `/${cleanSeg}` : `${parent.path}/${cleanSeg}`;
+
+  if (dst.mode === 'sandbox') {
+    const folder = sandbox.ensureSandboxFolderPath(dst.id, childPath);
+    return { id: folder.id, path: folder.path };
+  }
+  if (dst.drive_type === 'quark') {
+    const parentFid = !parent.id || parent.id === 'root' || parent.id === '/' ? '0' : parent.id;
+    const children = await quarkAdapter.listFiles(dst.cookie, dst.id, parentFid, parent.path);
+    const existing = children.find((f) => f.isDir && f.name === cleanSeg);
+    if (existing) {
+      return { id: existing.id, path: childPath };
+    }
+    const created = await quarkAdapter.createFolder(dst.cookie, parentFid, cleanSeg);
+    return { id: created.fid, path: childPath };
+  }
+  if (dst.drive_type === 'uc') {
+    const parentFid = !parent.id || parent.id === 'root' || parent.id === '/' ? '0' : parent.id;
+    const children = await ucAdapter.listFiles(dst.cookie, dst.id, parentFid, parent.path);
+    const existing = children.find((f) => f.isDir && f.name === cleanSeg);
+    if (existing) {
+      return { id: existing.id, path: childPath };
+    }
+    const created = await ucAdapter.createDirectory(dst.cookie, parentFid, cleanSeg);
+    return { id: created.fid, path: childPath };
+  }
+  if (dst.drive_type === 'baidu') {
+    try {
+      const children = await baiduAdapter.listFiles(dst.cookie, dst.id, parent.path);
+      const existing = children.find((f) => f.isDir && f.name === cleanSeg);
+      if (existing) {
+        return { id: existing.id || childPath, path: existing.path || childPath };
+      }
+    } catch {
+      // Fall through to idempotent rtype=0 createDirectory
+    }
+    const created = await baiduAdapter.createDirectory(dst.cookie, parent.path, cleanSeg, signal);
+    return { id: created.id, path: childPath };
+  }
+  throw new FriendlyError(`${DRIVE_NAMES[dst.drive_type]}暂不支持创建目标目录`, 400);
+}
+
 async function ensureTargetDirectory(
   dst: AccountRow,
   fullPath: string,
-  cache: Map<string, { id: string; path: string }>,
+  cache: TargetDirCache,
   signal?: AbortSignal
-): Promise<{ id: string; path: string }> {
+): Promise<TargetDirInfo> {
   const normalized = normalizeDirPath(fullPath);
+  if (normalized === '/') {
+    const rootId = dst.mode === 'sandbox' ? 'root' : dst.drive_type === 'baidu' ? '/' : '0';
+    return { id: rootId, path: '/' };
+  }
+
   const cached = cache.get(normalized);
   if (cached) return cached;
 
-  let resolved: { id: string; path: string };
-  if (dst.mode === 'sandbox') {
-    const folder = sandbox.ensureSandboxFolderPath(dst.id, normalized);
-    resolved = { id: folder.id, path: folder.path };
-  } else if (dst.drive_type === 'quark') {
-    const folder = await quarkAdapter.ensureFolderPath(dst.cookie, dst.id, normalized);
-    resolved = { id: folder.fid, path: folder.path };
-  } else if (dst.drive_type === 'uc') {
-    const folder = await ucAdapter.ensureFolderPath(dst.cookie, dst.id, normalized);
-    resolved = { id: folder.fid, path: folder.path };
-  } else if (dst.drive_type === 'baidu') {
-    const folder = await baiduAdapter.ensureFolderPath(dst.cookie, dst.id, normalized, signal);
-    resolved = { id: folder.id, path: folder.path };
-  } else {
-    throw new FriendlyError(`${DRIVE_NAMES[dst.drive_type]}暂不支持创建目标目录`, 400);
-  }
+  const lastSlash = normalized.lastIndexOf('/');
+  const parentPath = lastSlash <= 0 ? '/' : normalized.slice(0, lastSlash);
+  const segName = normalized.slice(lastSlash + 1);
 
-  cache.set(normalized, resolved);
-  return resolved;
+  const task = (async () => {
+    const parentInfo = await ensureTargetDirectory(dst, parentPath, cache, signal);
+    return ensureSingleChildDirectory(dst, parentInfo, segName, signal);
+  })();
+
+  cache.set(normalized, task);
+  try {
+    return await task;
+  } catch (err) {
+    cache.delete(normalized);
+    throw err;
+  }
 }
 
 function isDriveCookieHost(driveType: DriveType, hostname: string): boolean {
@@ -663,7 +717,8 @@ function launchRealJobExecution(
   targetDirPath: string,
   concurrency: number,
   items: CrossTransferFileProgress[],
-  dirCache: Map<string, { id: string; path: string }>
+  dirCache: TargetDirCache,
+  relativeDirs: string[] = []
 ): ActiveJobRuntime {
   const runtime: ActiveJobRuntime = {
     paused: false,
@@ -793,6 +848,14 @@ function launchRealJobExecution(
     const doneCount = items.filter((i) => i.status === 'done').length;
     const failedCount = items.filter((i) => i.status === 'failed').length;
     const pendingCount = items.filter((i) => i.status === 'pending').length;
+
+    // Only materialize remaining empty subdirectories (e.g. notice folders) when at least one file succeeded
+    if (!runtime.paused && doneCount > 0 && relativeDirs.length > 0) {
+      for (const relDir of relativeDirs) {
+        if (runtime.paused) break;
+        await ensureTargetDirectory(dst, joinDrivePath(targetDirPath, relDir), dirCache).catch(() => {});
+      }
+    }
 
     let finalStatus: CrossTransferJob['status'];
     let finalSummary: string;
@@ -971,13 +1034,8 @@ export async function startCrossTransferJob(params: {
   }
 
   const tree = await resolveRecursiveTree(src, resolvedSelection);
-  const dirCache = new Map<string, { id: string; path: string }>();
-
-  // Ensure target root and all nested subdirectories exist up front
-  const rootEnsured = await ensureTargetDirectory(dst, targetDirPath, dirCache);
-  for (const relDir of tree.relativeDirs) {
-    await ensureTargetDirectory(dst, joinDrivePath(rootEnsured.path, relDir), dirCache);
-  }
+  const dirCache: TargetDirCache = new Map();
+  const normalizedTargetRoot = normalizeDirPath(targetDirPath);
 
   const id = genId('ctj');
   const now = new Date().toISOString();
@@ -988,7 +1046,7 @@ export async function startCrossTransferJob(params: {
       sourceFileId: f.sourceFileId,
       sourcePath: f.sourcePath,
       relativePath: f.relativePath,
-      targetPath: joinDrivePath(rootEnsured.path, f.relativePath),
+      targetPath: joinDrivePath(normalizedTargetRoot, f.relativePath),
       fileName: f.fileName,
       sizeBytes: f.sizeBytes,
       mimeType: f.mimeType,
@@ -1002,8 +1060,12 @@ export async function startCrossTransferJob(params: {
 
   const totalBytes = items.reduce((sum, it) => sum + it.sizeBytes, 0);
 
-  // Edge case: user selected only empty directories
+  // Edge case: user selected only empty directories -> create them explicitly
   if (items.length === 0) {
+    const rootEnsured = await ensureTargetDirectory(dst, normalizedTargetRoot, dirCache);
+    for (const relDir of tree.relativeDirs) {
+      await ensureTargetDirectory(dst, joinDrivePath(rootEnsured.path, relDir), dirCache);
+    }
     const summary = `已在「${dst.name}」的 ${rootEnsured.path} 创建 ${tree.relativeDirs.length} 个对应子目录（所选目录内暂无文件）`;
     db.prepare(
       `INSERT INTO cross_transfer_jobs (
@@ -1027,7 +1089,7 @@ export async function startCrossTransferJob(params: {
     id,
     src.id,
     dst.id,
-    rootEnsured.path,
+    normalizedTargetRoot,
     items.length,
     totalBytes,
     concurrency,
@@ -1037,7 +1099,16 @@ export async function startCrossTransferJob(params: {
     now
   );
 
-  const runtime = launchRealJobExecution(id, src, dst, rootEnsured.path, concurrency, items, dirCache);
+  const runtime = launchRealJobExecution(
+    id,
+    src,
+    dst,
+    normalizedTargetRoot,
+    concurrency,
+    items,
+    dirCache,
+    tree.relativeDirs
+  );
   if (params.waitForCompletion) {
     await runtime.promise;
   }
@@ -1125,7 +1196,7 @@ export async function controlCrossTransferJob(
       return { job: updated, message: summary };
     }
 
-    const dirCache = new Map<string, { id: string; path: string }>();
+    const dirCache: TargetDirCache = new Map();
     const resumeMsg = `正在${action === 'retry' ? '重试失败项' : '恢复未完成项'}...`;
     persistJobSnapshot(jobId, 'running', items, resumeMsg);
     const runtime = launchRealJobExecution(

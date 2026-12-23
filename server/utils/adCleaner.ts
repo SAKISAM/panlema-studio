@@ -35,7 +35,7 @@ export function detectAdFile(
   }
   const ext = path.extname(lowerName);
 
-  // 1. Suspicious shortcut / ad extensions (.url, .lnk, .html, .apk)
+  // 1. Suspicious shortcut / ad extensions (.url, .lnk, .html, .htm)
   for (const adExt of settings.adExtensions) {
     const normExt = adExt.startsWith('.') ? adExt.toLowerCase() : `.${adExt.toLowerCase()}`;
     if (ext === normExt) {
@@ -44,7 +44,7 @@ export function detectAdFile(
   }
 
   // 2. Keyword matching on non-media / small files or explicit ad files
-  const isMedia = /\.(mp4|mkv|avi|mov|flv|ts|pdf|zip|rar|7z|epub|docx|xlsx|pptx|mp3|flac)$/i.test(lowerName);
+  const isMedia = /\.(mp4|mkv|avi|mov|flv|ts|pdf|zip|rar|7z|epub|docx|xlsx|pptx|mp3|flac|apk|exe|dmg|iso)$/i.test(lowerName);
   for (const kw of settings.adKeywords) {
     const cleanKw = kw.trim();
     if (!cleanKw) continue;

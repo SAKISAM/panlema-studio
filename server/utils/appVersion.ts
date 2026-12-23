@@ -27,11 +27,11 @@ function readPackageVersion(): string {
       ) {
         return String(parsed.version).trim();
       }
-    } catch {
+      } catch {
       // try next candidate
     }
   }
-  return '1.0.2';
+  return '1.0.3';
 }
 
 export const APP_VERSION = readPackageVersion();

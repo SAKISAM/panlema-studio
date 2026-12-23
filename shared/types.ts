@@ -277,6 +277,7 @@ export interface ShareMonitorRecord {
   latestStatus: ShareStatus;
   latestViews: number;
   latestSaves: number;
+  viewsSupported?: boolean;
   latestEpisode: string;
   history: ShareMonitorPoint[];
   alerts: ShareMonitorAlert[];
@@ -580,11 +581,13 @@ export interface PipelineRunRequest {
     passcode?: string;
     driveType?: DriveType;
     label?: string;
+    targetDirPath?: string;
   }>;
   targetAccountId: string;
   targetDirPath: string;
   targetDirId?: string;
   autoMatchPlatform?: boolean;
+  recordMode?: 'single' | 'batch' | 'text_convert';
   options: {
     cleanAds: boolean;
     insertPromo: boolean;

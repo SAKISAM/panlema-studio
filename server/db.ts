@@ -51,7 +51,7 @@ export const DEFAULT_AD_KEYWORDS: string[] = [
   '找资源',
 ];
 
-export const DEFAULT_AD_EXTENSIONS: string[] = ['.url', '.lnk', '.html', '.htm', '.apk'];
+export const DEFAULT_AD_EXTENSIONS: string[] = ['.url', '.lnk', '.html', '.htm'];
 
 export const DEFAULT_RENAME_RULES: RenameRule[] = [
   {
@@ -497,7 +497,30 @@ export function initDatabase(): void {
   seedInitialDataIfNeeded();
   upgradeLegacyRenameRulesIfUnmodified();
   upgradeDefaultPanSouSourcesIfNeeded();
+  upgradeDefaultAdExtensionsIfNeeded();
   initPushDatabase();
+}
+
+function upgradeDefaultAdExtensionsIfNeeded(): void {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'adExtensions'").get() as
+    | { value: string }
+    | undefined;
+  if (!row) return;
+  try {
+    const parsed = JSON.parse(row.value);
+    if (!Array.isArray(parsed)) return;
+    const normalized = parsed.map((x: unknown) => String(x || '').trim().toLowerCase());
+    const legacyDefaults = ['.url', '.lnk', '.html', '.htm', '.apk'];
+    if (
+      normalized.length === legacyDefaults.length &&
+      legacyDefaults.every((ext) => normalized.includes(ext))
+    ) {
+      const cleaned = parsed.filter((x: unknown) => String(x || '').trim().toLowerCase() !== '.apk');
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'adExtensions'").run(JSON.stringify(cleaned));
+    }
+  } catch {
+    // ignore malformed json
+  }
 }
 
 function upgradeDefaultPanSouSourcesIfNeeded(): void {
