@@ -250,6 +250,11 @@ async function pollOnce(sessionId: string, nonce: number) {
 
 async function handleQrTabDirectJump() {
   if (!qrSession.value) return;
+  if (qrProvider.value === 'baidu') {
+    switchTab('webview');
+    await handleNativeWebViewLogin('baidu', true);
+    return;
+  }
   const r = await nativeOpenAppForAuth({
     provider: qrProvider.value,
     qrUrl: qrSession.value.qrText,
@@ -262,7 +267,7 @@ async function handleQrTabDirectJump() {
   }
   if (r.message) toast.info(r.message);
   switchTab('webview');
-  await handleNativeWebViewLogin(qrProvider.value);
+  await handleNativeWebViewLogin(qrProvider.value, true);
 }
 
 function selectQrProvider(provider: QrProvider) {
@@ -356,7 +361,7 @@ watch(
   }
 );
 
-async function handleNativeWebViewLogin(provider: QrProvider) {
+async function handleNativeWebViewLogin(provider: QrProvider, autoJumpApp = false) {
   if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
     return;
   }
@@ -366,10 +371,8 @@ async function handleNativeWebViewLogin(provider: QrProvider) {
   try {
     const res = await nativeOpenLoginWebView({
       provider,
-      url:
-        provider === 'baidu'
-          ? 'https://wappass.baidu.com/passport/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain'
-          : 'https://pan.quark.cn/',
+      ...(provider === 'quark' ? { url: 'https://pan.quark.cn/' } : {}),
+      autoJumpApp,
       targetCookieKeys: provider === 'baidu' ? ['BDUSS', 'STOKEN'] : ['__pus', '__puus', '__kps'],
     });
     if (res.cancelled) {
@@ -402,6 +405,15 @@ async function handleOneTapAppJump(provider: QrProvider, mode: 'auto' | 'scan_ga
   if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
     return;
   }
+  // Baidu official Android 1-tap SSO uses SAPI GrantWebActivity (openapp://<pkg>/passport/grantweb)
+  // via wappass.baidu.com na2wap protocol — works for BOTH 百度网盘 App and 百度 App without QR "系统错误"!
+  if (provider === 'baidu' && mode === 'auto') {
+    stopQrTimers(true);
+    appJumpWaitingConfirm.value = false;
+    await handleNativeWebViewLogin('baidu', true);
+    return;
+  }
+
   stopQrTimers(true);
   const nonce = ++requestNonce;
   appJumpProvider.value = provider;

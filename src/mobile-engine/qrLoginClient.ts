@@ -36,6 +36,7 @@ interface MobileQrSession {
   cookieJar: Map<string, string>;
   quarkToken?: string;
   baiduSign?: string;
+  baiduGid?: string;
   account?: DriveAccount;
 }
 
@@ -231,21 +232,55 @@ export async function createMobileQrSession(
   const sign = String(data?.sign || '');
   if (!sign) throw new MobileFriendlyError('获取百度登录二维码失败，建议使用「官方网页一键登录」', 502);
 
-  const fallbackQrUrl = `https://wappass.baidu.com/wp/?qrlogin&t=${Math.floor(Date.now() / 1000)}&error=0&sign=${encodeURIComponent(sign)}&cmd=login&lp=pc&qrloginfrom=pc`;
-  const qrDataUrl = await QRCode.toDataURL(fallbackQrUrl, { width: 260, margin: 2 });
+  const serverSec = Number(data?.time) > 0 ? Number(data.time) : Math.floor(Date.now() / 1000);
+  const fallbackQrUrl =
+    `https://wappass.baidu.com/wp/?qrlogin&t=${serverSec}` +
+    `&error=0&sign=${encodeURIComponent(sign)}&cmd=login&lp=pc&tpl=netdisk&adapter=3&qrloginfrom=pc`;
+
+  let qrDataUrl = '';
+  const rawImgUrl = String(data?.imgurl || '').trim();
+  if (rawImgUrl) {
+    const qrImgUrl = rawImgUrl.startsWith('http') ? rawImgUrl : `https://${rawImgUrl}`;
+    try {
+      const imgRes = await nativeHttpRequest({
+        url: qrImgUrl,
+        method: 'GET',
+        responseType: 'base64',
+        headers: {
+          'User-Agent': DEFAULT_UA,
+          Referer: 'https://pan.baidu.com/',
+          Accept: 'image/png,image/*,*/*',
+          ...(serializeJar(jar) ? { Cookie: serializeJar(jar) } : {}),
+        },
+        timeoutMs: 8000,
+      });
+      mergeSetCookies(jar, imgRes.setCookies);
+      const ct = String(imgRes.headers?.['content-type'] || 'image/png').split(';')[0].trim() || 'image/png';
+      if (imgRes.ok && imgRes.data && imgRes.data.length > 120) {
+        qrDataUrl = `data:${ct};base64,${imgRes.data}`;
+      }
+    } catch {
+      // Fallback to local QR rendering below
+    }
+  }
+  if (!qrDataUrl) {
+    qrDataUrl = await QRCode.toDataURL(fallbackQrUrl, { width: 260, margin: 2 });
+  }
+
   const session: MobileQrSession = {
     sessionId: genId('qr'),
     provider: 'baidu',
     alias,
     status: 'waiting',
-    message: '等待另一台手机百度网盘 App 扫码...',
+    message: '等待手机百度网盘 / 百度 App 扫码...',
     qrText: fallbackQrUrl,
     qrDataUrl,
-    tip: '单台手机建议切到「官方网页一键登录」直接登；双机可用百度网盘 App 扫此码',
+    tip: '单台手机建议用「一键拉起百度授权」直登；也可存码后用百度网盘 / 百度 App 扫一扫',
     expiresAtMs,
     expiresAt: new Date(expiresAtMs).toISOString(),
     cookieJar: jar,
     baiduSign: sign,
+    baiduGid: gid,
   };
   sessions.set(session.sessionId, session);
   return {
@@ -333,8 +368,9 @@ export async function getMobileQrStatus(
   }
 
   // Baidu poll once
+  const gidParam = session.baiduGid ? `&gid=${encodeURIComponent(session.baiduGid)}&_sdkFrom=1` : '';
   const pollRes = await nativeHttpRequest({
-    url: `https://passport.baidu.com/channel/unicast?channel_id=${encodeURIComponent(session.baiduSign || '')}&tpl=netdisk&apiver=v3&tt=${Date.now()}`,
+    url: `https://passport.baidu.com/channel/unicast?channel_id=${encodeURIComponent(session.baiduSign || '')}${gidParam}&tpl=netdisk&apiver=v3&tt=${Date.now()}`,
     method: 'GET',
     headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.baidu.com/', Cookie: serializeJar(session.cookieJar) },
     timeoutMs: 12000,

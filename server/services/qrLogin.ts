@@ -657,9 +657,10 @@ async function createBaiduQrSession(alias: string): Promise<QrSession> {
     // Fallback below
   }
 
+  const serverSec = Number(data?.time) > 0 ? Number(data.time) : Math.floor(Date.now() / 1000);
   const fallbackQrUrl =
-    `https://wappass.baidu.com/wp/?qrlogin&t=${Math.floor(Date.now() / 1000)}` +
-    `&error=0&sign=${encodeURIComponent(sign)}&cmd=login&lp=pc&qrloginfrom=pc`;
+    `https://wappass.baidu.com/wp/?qrlogin&t=${serverSec}` +
+    `&error=0&sign=${encodeURIComponent(sign)}&cmd=login&lp=pc&tpl=netdisk&adapter=3&qrloginfrom=pc`;
 
   if (!qrDataUrl) {
     qrDataUrl = await QRCode.toDataURL(fallbackQrUrl, {

@@ -24,6 +24,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -64,10 +65,48 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
 @CapacitorPlugin(name = "PanlemaNative")
 public class PanlemaNativePlugin extends Plugin {
+
+    private static final String DESKTOP_CHROME_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private static final String BAIDU_AUTO_JUMP_JS =
+            "(function(){"
+                    + "if(location.hostname!=='wappass.baidu.com')return;"
+                    + "if(window.__panlemaBaiduAutoJumped)return;"
+                    + "var tries=0;"
+                    + "var timer=setInterval(function(){"
+                    + "tries++;"
+                    + "var btn=document.querySelector('.normal-button, .other-button');"
+                    + "if(btn&&btn.offsetParent!==null){"
+                    + "var txt=String(btn.innerText||btn.textContent||'');"
+                    + "if(txt.indexOf('百度')!==-1||txt.indexOf('登录')!==-1||txt.indexOf('授权')!==-1){"
+                    + "window.__panlemaBaiduAutoJumped=true;"
+                    + "clearInterval(timer);"
+                    + "setTimeout(function(){try{btn.click();}catch(e){}},120);"
+                    + "return;"
+                    + "}"
+                    + "}"
+                    + "if(tries>=28)clearInterval(timer);"
+                    + "},250);"
+                    + "})();";
+
+    private static final String BAIDU_RESUME_NOTIFY_JS =
+            "(function(){"
+                    + "try{"
+                    + "Object.defineProperty(document,'visibilityState',{value:'visible',configurable:true});"
+                    + "Object.defineProperty(document,'hidden',{value:false,configurable:true});"
+                    + "}catch(e){}"
+                    + "try{"
+                    + "document.dispatchEvent(new Event('visibilitychange'));"
+                    + "window.dispatchEvent(new Event('focus'));"
+                    + "window.dispatchEvent(new Event('pageshow'));"
+                    + "}catch(e){}"
+                    + "})();";
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
@@ -211,10 +250,15 @@ public class PanlemaNativePlugin extends Plugin {
     public void openLoginWebView(PluginCall call) {
         final String rawProvider = call.getString("provider", "quark");
         final String provider = (rawProvider != null ? rawProvider : "quark").toLowerCase(Locale.US);
+        final boolean autoJumpApp = Boolean.TRUE.equals(call.getBoolean("autoJumpApp", false));
+        final Context ctx = getContext();
+        final PackageManager pm = ctx != null ? ctx.getPackageManager() : null;
+        final BaiduGrantWebTarget baiduTarget = "baidu".equals(provider) ? resolveBaiduGrantWebTarget(pm) : null;
+
         final String defaultUrl = "baidu".equals(provider)
-                ? "https://wappass.baidu.com/passport/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain"
+                ? buildBaiduWappassLoginUrl(baiduTarget)
                 : "https://pan.quark.cn/";
-        final String rawUrl = call.getString("url", defaultUrl);
+        final String rawUrl = call.getString("url", null);
         final String targetUrl = (rawUrl != null && !rawUrl.trim().isEmpty()) ? rawUrl.trim() : defaultUrl;
         final JSArray targetKeysArr = call.getArray("targetCookieKeys");
 
@@ -250,6 +294,7 @@ public class PanlemaNativePlugin extends Plugin {
         activity.runOnUiThread(() -> {
             final AtomicBoolean resolved = new AtomicBoolean(false);
             final AtomicBoolean triggeredBaiduSsoHop = new AtomicBoolean(false);
+            final AtomicLong baiduSsoHopAtMs = new AtomicLong(0L);
             final Handler uiHandler = new Handler(Looper.getMainLooper());
             final Dialog dialog = new Dialog(activity, android.R.style.Theme_Light_NoTitleBar);
 
@@ -290,7 +335,13 @@ public class PanlemaNativePlugin extends Plugin {
             titleView.setTypeface(Typeface.DEFAULT_BOLD);
 
             TextView statusView = new TextView(activity);
-            statusView.setText("完成登录后，点击右侧「完成授权」");
+            if ("baidu".equals(provider) && autoJumpApp && baiduTarget != null && baiduTarget.canJump) {
+                statusView.setText("正在唤起" + baiduTarget.appName + "免密授权，点「授权登录」返回即自动绑好");
+            } else if ("baidu".equals(provider) && baiduTarget != null && baiduTarget.canJump) {
+                statusView.setText("可点下方「" + baiduTarget.buttonLabel + "」一键免密，或直接手机号登录");
+            } else {
+                statusView.setText("完成登录后将自动识别绑定，也可点右侧「完成授权」");
+            }
             statusView.setTextColor(Color.parseColor("#DBEAFE"));
             statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
 
@@ -339,16 +390,7 @@ public class PanlemaNativePlugin extends Plugin {
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
-
-            final Runnable destroyWebView = () -> {
-                uiHandler.removeCallbacksAndMessages(null);
-                try {
-                    webView.stopLoading();
-                    webView.loadUrl("about:blank");
-                    webView.destroy();
-                } catch (Exception ignored) {
-                }
-            };
+            clearStaleAuthCookies(cookieManager, provider);
 
             final Runnable checkCookieStatus = () -> {
                 if (resolved.get()) return;
@@ -360,12 +402,22 @@ public class PanlemaNativePlugin extends Plugin {
 
                 if ("baidu".equals(provider)
                         && hasNonEmpty(merged, "BDUSS")
-                        && !hasNonEmpty(merged, "STOKEN")
-                        && triggeredBaiduSsoHop.compareAndSet(false, true)) {
-                    statusView.setText("✅ 已识别百度账号，正在同步网盘授权...");
-                    statusView.setTextColor(Color.parseColor("#FEF08A"));
-                    webView.loadUrl("https://pan.baidu.com/disk/main");
-                    return;
+                        && !hasNonEmpty(merged, "STOKEN")) {
+                    if (triggeredBaiduSsoHop.compareAndSet(false, true)) {
+                        baiduSsoHopAtMs.set(System.currentTimeMillis());
+                        statusView.setText("✅ 已完成百度授权，正在同步网盘登录态...");
+                        statusView.setTextColor(Color.parseColor("#FEF08A"));
+                        webView.getSettings().setUserAgentString(DESKTOP_CHROME_UA);
+                        webView.loadUrl(
+                                "https://passport.baidu.com/v3/login/api/auth?return_type=3&tpl=netdisk&u="
+                                        + Uri.encode("https://pan.baidu.com/disk/main")
+                        );
+                        return;
+                    }
+                    long hopStart = baiduSsoHopAtMs.get();
+                    if (hopStart > 0L && System.currentTimeMillis() - hopStart >= 5500L) {
+                        complete = true;
+                    }
                 }
 
                 if (matched) {
@@ -385,7 +437,43 @@ public class PanlemaNativePlugin extends Plugin {
                     ret.put("provider", provider);
                     call.resolve(ret);
                     dialog.dismiss();
-                    destroyWebView.run();
+                }
+            };
+
+            final ViewTreeObserver.OnWindowFocusChangeListener focusListener = hasFocus -> {
+                if (!hasFocus || resolved.get() || !dialog.isShowing()) return;
+                if ("baidu".equals(provider)) {
+                    try {
+                        webView.evaluateJavascript(BAIDU_RESUME_NOTIFY_JS, null);
+                    } catch (Exception ignored) {
+                    }
+                    uiHandler.postDelayed(() -> {
+                        if (!resolved.get() && dialog.isShowing()) {
+                            try {
+                                webView.evaluateJavascript(BAIDU_RESUME_NOTIFY_JS, null);
+                            } catch (Exception ignored) {
+                            }
+                            checkCookieStatus.run();
+                        }
+                    }, 500);
+                }
+                checkCookieStatus.run();
+            };
+            root.getViewTreeObserver().addOnWindowFocusChangeListener(focusListener);
+
+            final Runnable destroyWebView = () -> {
+                uiHandler.removeCallbacksAndMessages(null);
+                try {
+                    if (root.getViewTreeObserver().isAlive()) {
+                        root.getViewTreeObserver().removeOnWindowFocusChangeListener(focusListener);
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    webView.stopLoading();
+                    webView.loadUrl("about:blank");
+                    webView.destroy();
+                } catch (Exception ignored) {
                 }
             };
 
@@ -395,7 +483,7 @@ public class PanlemaNativePlugin extends Plugin {
                     if (resolved.get() || !dialog.isShowing()) return;
                     checkCookieStatus.run();
                     if (!resolved.get()) {
-                        uiHandler.postDelayed(this, 1200);
+                        uiHandler.postDelayed(this, 1000);
                     }
                 }
             };
@@ -416,7 +504,7 @@ public class PanlemaNativePlugin extends Plugin {
                     if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
                         return false;
                     }
-                    // Allow official App-jump SSO schemes triggered from login pages or user tap
+                    // Allow official App-jump SSO schemes (including Baidu SAPI openapp://.../passport/grantweb)
                     if (uri != null && isAllowedAuthScheme(scheme)) {
                         String pageUrl = view.getUrl();
                         boolean userTap = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && request.hasGesture();
@@ -427,10 +515,21 @@ public class PanlemaNativePlugin extends Plugin {
                                     extIntent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
                                 } else {
                                     extIntent = new Intent(Intent.ACTION_VIEW, uri);
+                                    extIntent.addCategory(Intent.CATEGORY_BROWSABLE);
                                 }
                                 extIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 activity.startActivity(extIntent);
-                            } catch (Exception ignored) {
+                            } catch (Exception e) {
+                                if ("baidu".equals(provider)) {
+                                    statusView.setText("当前百度客户端暂不支持一键唤起，请直接在下方输入手机号或密码登录");
+                                    try {
+                                        view.evaluateJavascript(
+                                                "try{var h=document.querySelector('.top-hint');if(h)h.style.display='none';}catch(e){}",
+                                                null
+                                        );
+                                    } catch (Exception ignored) {
+                                    }
+                                }
                             }
                         }
                     }
@@ -440,6 +539,17 @@ public class PanlemaNativePlugin extends Plugin {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
+                    if ("baidu".equals(provider)
+                            && autoJumpApp
+                            && baiduTarget != null
+                            && baiduTarget.canJump
+                            && url != null
+                            && url.toLowerCase(Locale.US).contains("wappass.baidu.com")) {
+                        try {
+                            view.evaluateJavascript(BAIDU_AUTO_JUMP_JS, null);
+                        } catch (Exception ignored) {
+                        }
+                    }
                     checkCookieStatus.run();
                 }
             });
@@ -470,7 +580,6 @@ public class PanlemaNativePlugin extends Plugin {
                     call.resolve(ret);
                 }
                 dialog.dismiss();
-                destroyWebView.run();
             });
 
             closeBtn.setOnClickListener(v -> {
@@ -483,7 +592,6 @@ public class PanlemaNativePlugin extends Plugin {
                     call.resolve(ret);
                 }
                 dialog.dismiss();
-                destroyWebView.run();
             });
 
             dialog.setOnKeyListener((d, keyCode, event) -> {
@@ -666,6 +774,7 @@ public class PanlemaNativePlugin extends Plugin {
                 }
 
                 // Baidu provider
+                BaiduGrantWebTarget baiduTarget = resolveBaiduGrantWebTarget(pm);
                 boolean hasBaiduApp = isPackageInstalled(pm, "com.baidu.searchbox")
                         || isPackageInstalled(pm, "com.baidu.searchbox.lite");
                 boolean hasBaiduNetdisk = isPackageInstalled(pm, "com.baidu.netdisk");
@@ -674,41 +783,29 @@ public class PanlemaNativePlugin extends Plugin {
                     boolean opened = tryStartViewUri(activity, Uri.parse("bdnetdisk://"), null)
                             || tryStartLaunchPackage(activity, pm, "com.baidu.netdisk")
                             || tryStartViewUri(activity, Uri.parse("baiduboxapp://"), null)
-                            || tryStartLaunchPackage(activity, pm, "com.baidu.searchbox");
+                            || tryStartLaunchPackage(activity, pm, "com.baidu.searchbox")
+                            || tryStartLaunchPackage(activity, pm, "com.baidu.searchbox.lite");
+                    String scanApp = hasBaiduNetdisk ? "百度网盘 App" : "百度 App";
                     ret.put("launched", opened);
                     ret.put("installed", hasBaiduNetdisk || hasBaiduApp);
                     ret.put("savedToGallery", finalSavedToGallery);
                     ret.put("mode", opened ? "scan_gallery" : "not_installed");
-                    ret.put("appName", "百度网盘 App");
+                    ret.put("appName", scanApp);
                     ret.put("message", opened
-                            ? "二维码已存到相册第 1 张并拉起百度网盘，点右上角「扫一扫 → 相册」确认后返回即可！"
-                            : "二维码已存到相册，未检测到本机安装百度网盘 App");
+                            ? "二维码已存到相册第 1 张并拉起" + scanApp + "，点「扫一扫 → 相册」确认后返回即可！"
+                            : "二维码已存到相册，未检测到本机安装百度网盘或百度 App");
                     call.resolve(ret);
                     return;
                 }
 
-                // Priority 1: If Baidu App is installed, baiduboxapp:// easybrowse opens wappass qrlogin directly in logged-in session!
-                if (hasBaiduApp) {
-                    Uri boxUri = Uri.parse("baiduboxapp://v1/easybrowse/open?url=" + Uri.encode(qrUrl.trim()) + "&upgrade=1");
-                    if (tryStartViewUri(activity, boxUri, null)) {
-                        ret.put("launched", true);
-                        ret.put("installed", true);
-                        ret.put("mode", "direct_confirm");
-                        ret.put("appName", "百度 App");
-                        ret.put("message", "已拉起百度 App 授权页，点击「确认登录」后切回盘了嘛即可自动绑好！");
-                        call.resolve(ret);
-                        return;
-                    }
-                }
-
-                // Priority 2: Baidu Netdisk App installed -> use upgraded official wappass SSO WebView with bdnetdisk:// deep-link passthrough
-                if (hasBaiduNetdisk) {
+                // Official Baidu SAPI GrantWebActivity (openapp://<pkg>/passport/grantweb) SSO via openLoginWebView
+                // Avoids baiduboxapp:// easybrowse opening /wp/?qrlogin without SAPI QR context ("系统错误")!
+                if (baiduTarget.canJump) {
                     ret.put("launched", false);
                     ret.put("installed", true);
-                    ret.put("hasBaiduNetdiskOnly", true);
                     ret.put("mode", "use_webview_sso");
-                    ret.put("appName", "百度网盘 App");
-                    ret.put("message", "检测到本机已安装百度网盘 App，点击登录页下方的「百度网盘登录」即可一键拉起授权");
+                    ret.put("appName", baiduTarget.appName);
+                    ret.put("message", "正在唤起" + baiduTarget.appName + "免密授权...");
                     call.resolve(ret);
                     return;
                 }
@@ -880,25 +977,183 @@ public class PanlemaNativePlugin extends Plugin {
         return cleaned;
     }
 
+    private static final class BaiduGrantWebTarget {
+        final boolean canJump;
+        final String authApp;
+        final String appScheme;
+        final String appName;
+        final String buttonLabel;
+
+        BaiduGrantWebTarget(boolean canJump, String authApp, String appScheme, String appName, String buttonLabel) {
+            this.canJump = canJump;
+            this.authApp = authApp;
+            this.appScheme = appScheme;
+            this.appName = appName;
+            this.buttonLabel = buttonLabel;
+        }
+    }
+
+    private static BaiduGrantWebTarget resolveBaiduGrantWebTarget(PackageManager pm) {
+        if (canResolveGrantWebHost(pm, "com.baidu.netdisk")) {
+            return new BaiduGrantWebTarget(true, "netDisk", "com.baidu.netdisk", "百度网盘 App", "百度网盘登录");
+        }
+        if (canResolveGrantWebHost(pm, "bdnetdisk")) {
+            return new BaiduGrantWebTarget(true, "netDisk", "bdnetdisk", "百度网盘 App", "百度网盘登录");
+        }
+        if (canResolveGrantWebHost(pm, "com.baidu.searchbox")) {
+            return new BaiduGrantWebTarget(true, "baidu", "com.baidu.searchbox", "百度 App", "百度登录");
+        }
+        if (canResolveGrantWebHost(pm, "baiduboxapp")) {
+            return new BaiduGrantWebTarget(true, "baidu", "baiduboxapp", "百度 App", "百度登录");
+        }
+        if (canResolveGrantWebHost(pm, "com.baidu.searchbox.lite")) {
+            return new BaiduGrantWebTarget(true, "baidu", "com.baidu.searchbox.lite", "百度极速版 App", "百度登录");
+        }
+        if (canResolveGrantWebHost(pm, "baiduboxlite")) {
+            return new BaiduGrantWebTarget(true, "baidu", "baiduboxlite", "百度极速版 App", "百度登录");
+        }
+        if (isPackageInstalled(pm, "com.baidu.netdisk")) {
+            return new BaiduGrantWebTarget(true, "netDisk", "com.baidu.netdisk", "百度网盘 App", "百度网盘登录");
+        }
+        if (isPackageInstalled(pm, "com.baidu.searchbox")) {
+            return new BaiduGrantWebTarget(true, "baidu", "com.baidu.searchbox", "百度 App", "百度登录");
+        }
+        if (isPackageInstalled(pm, "com.baidu.searchbox.lite")) {
+            return new BaiduGrantWebTarget(true, "baidu", "com.baidu.searchbox.lite", "百度极速版 App", "百度登录");
+        }
+        return new BaiduGrantWebTarget(false, "", "", "百度网盘", "");
+    }
+
+    private static boolean canResolveGrantWebHost(PackageManager pm, String host) {
+        if (pm == null || host == null || host.isEmpty()) return false;
+        try {
+            Intent intent = new Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("openapp://" + host + "/passport/grantweb")
+            );
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            return intent.resolveActivity(pm) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String buildBaiduWappassLoginUrl(BaiduGrantWebTarget target) {
+        String redirectU = Uri.encode("https://pan.baidu.com/disk/main");
+        if (target != null && target.canJump) {
+            return "https://wappass.baidu.com/passport/?login&tpl=netdisk"
+                    + "&authApp=" + Uri.encode(target.authApp)
+                    + "&appScheme=" + Uri.encode(target.appScheme)
+                    + "&force=true&authsite=1&overseas=1&smsLoginLink=1&display=mobile"
+                    + "&u=" + redirectU;
+        }
+        return "https://wappass.baidu.com/passport/?login&tpl=netdisk"
+                + "&authsite=1&overseas=1&smsLoginLink=1&display=mobile"
+                + "&u=" + redirectU;
+    }
+
+    private static void clearStaleAuthCookies(CookieManager cm, String provider) {
+        if (cm == null) return;
+        try {
+            if ("baidu".equals(provider)) {
+                String[] keys = new String[]{"BDUSS", "BDUSS_BFESS", "STOKEN", "PTOKEN"};
+                cm.setCookie("https://baidu.com", "BDUSS=; Domain=.baidu.com; Path=/; Max-Age=0");
+                cm.setCookie("https://baidu.com", "BDUSS_BFESS=; Domain=.baidu.com; Path=/; Max-Age=0");
+                String[] hosts = new String[]{
+                        "https://baidu.com",
+                        "https://passport.baidu.com",
+                        "https://wappass.baidu.com",
+                        "https://pan.baidu.com",
+                        "https://yun.baidu.com"
+                };
+                for (String h : hosts) {
+                    String hostOnly = Uri.parse(h).getHost();
+                    for (String k : keys) {
+                        cm.setCookie(h, k + "=; Path=/; Max-Age=0");
+                        if (hostOnly != null) {
+                            cm.setCookie(h, k + "=; Domain=" + hostOnly + "; Path=/; Max-Age=0");
+                            cm.setCookie(h, k + "=; Domain=." + hostOnly + "; Path=/; Max-Age=0");
+                        }
+                    }
+                }
+            } else {
+                String[] keys = new String[]{"__pus", "__puus", "__kps"};
+                cm.setCookie("https://quark.cn", "__pus=; Domain=.quark.cn; Path=/; Max-Age=0");
+                cm.setCookie("https://quark.cn", "__puus=; Domain=.quark.cn; Path=/; Max-Age=0");
+                cm.setCookie("https://quark.cn", "__kps=; Domain=.quark.cn; Path=/; Max-Age=0");
+                String[] hosts = new String[]{
+                        "https://quark.cn",
+                        "https://uop.quark.cn",
+                        "https://pan.quark.cn",
+                        "https://drive-pc.quark.cn"
+                };
+                for (String h : hosts) {
+                    String hostOnly = Uri.parse(h).getHost();
+                    for (String k : keys) {
+                        cm.setCookie(h, k + "=; Path=/; Max-Age=0");
+                        if (hostOnly != null) {
+                            cm.setCookie(h, k + "=; Domain=" + hostOnly + "; Path=/; Max-Age=0");
+                            cm.setCookie(h, k + "=; Domain=." + hostOnly + "; Path=/; Max-Age=0");
+                        }
+                    }
+                }
+            }
+            cm.flush();
+        } catch (Exception ignored) {
+        }
+    }
+
     private static Map<String, String> collectProviderCookies(String provider, String currentUrl) {
         CookieManager cm = CookieManager.getInstance();
         Map<String, String> merged = new LinkedHashMap<>();
-        List<String> urls = new ArrayList<>();
         if ("baidu".equals(provider)) {
-            urls.add("https://baidu.com");
-            urls.add("https://passport.baidu.com");
-            urls.add("https://yun.baidu.com");
-            urls.add("https://pan.baidu.com");
-            urls.add("https://pan.baidu.com/disk/main");
-        } else {
-            urls.add("https://quark.cn");
-            urls.add("https://uop.quark.cn");
-            urls.add("https://pan.quark.cn");
-            urls.add("https://drive-pc.quark.cn");
+            // Read root & passport cookies WITHOUT accepting passport/wappass host-scoped STOKEN
+            List<String> passportUrls = new ArrayList<>();
+            passportUrls.add("https://baidu.com");
+            passportUrls.add("https://passport.baidu.com");
+            passportUrls.add("https://wappass.baidu.com");
+            if (currentUrl != null && currentUrl.startsWith("http")) {
+                String lower = currentUrl.toLowerCase(Locale.US);
+                if (!lower.contains("pan.baidu.com") && !lower.contains("yun.baidu.com")) {
+                    passportUrls.add(currentUrl);
+                }
+            }
+            readCookiesFromUrls(cm, passportUrls, merged, true);
+
+            // Read pan.baidu.com / yun.baidu.com cookies INCLUDING pan.baidu.com's own STOKEN
+            List<String> panUrls = new ArrayList<>();
+            panUrls.add("https://yun.baidu.com");
+            panUrls.add("https://pan.baidu.com");
+            panUrls.add("https://pan.baidu.com/disk/home");
+            panUrls.add("https://pan.baidu.com/disk/main");
+            if (currentUrl != null && currentUrl.startsWith("http")) {
+                String lower = currentUrl.toLowerCase(Locale.US);
+                if (lower.contains("pan.baidu.com") || lower.contains("yun.baidu.com")) {
+                    panUrls.add(currentUrl);
+                }
+            }
+            readCookiesFromUrls(cm, panUrls, merged, false);
+            return merged;
         }
+
+        List<String> urls = new ArrayList<>();
+        urls.add("https://quark.cn");
+        urls.add("https://uop.quark.cn");
+        urls.add("https://pan.quark.cn");
+        urls.add("https://drive-pc.quark.cn");
         if (currentUrl != null && currentUrl.startsWith("http")) {
             urls.add(currentUrl);
         }
+        readCookiesFromUrls(cm, urls, merged, false);
+        return merged;
+    }
+
+    private static void readCookiesFromUrls(
+            CookieManager cm,
+            List<String> urls,
+            Map<String, String> merged,
+            boolean skipStoken
+    ) {
         for (String u : urls) {
             String raw = cm.getCookie(u);
             if (raw == null || raw.trim().isEmpty()) continue;
@@ -908,12 +1163,11 @@ public class PanlemaNativePlugin extends Plugin {
                 if (eq <= 0) continue;
                 String k = p.substring(0, eq).trim();
                 String v = p.substring(eq + 1).trim();
-                if (!k.isEmpty() && !v.isEmpty()) {
-                    merged.put(k, v);
-                }
+                if (k.isEmpty() || v.isEmpty()) continue;
+                if (skipStoken && "STOKEN".equalsIgnoreCase(k)) continue;
+                merged.put(k, v);
             }
         }
-        return merged;
     }
 
     private static boolean hasTargetCookie(Map<String, String> cookies, List<String> targetKeys) {
@@ -942,10 +1196,12 @@ public class PanlemaNativePlugin extends Plugin {
         if (scheme == null) return false;
         String s = scheme.toLowerCase(Locale.US);
         return "intent".equals(s)
+                || "openapp".equals(s)
                 || "qklink".equals(s)
                 || "qkcloudlink".equals(s)
                 || "uclink".equals(s)
                 || "bdnetdisk".equals(s)
+                || "baiduyun".equals(s)
                 || "baidunetdisk".equals(s)
                 || "baiduboxapp".equals(s)
                 || "quark".equals(s)

@@ -24,6 +24,7 @@ export interface NativeLoginWebViewOptions {
   provider: 'quark' | 'baidu';
   url?: string;
   targetCookieKeys?: string[];
+  autoJumpApp?: boolean;
 }
 
 export interface NativeLoginWebViewResult {
