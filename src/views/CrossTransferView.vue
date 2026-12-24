@@ -28,6 +28,10 @@ import {
   RefreshCw,
 } from 'lucide-vue-next';
 
+const emit = defineEmits<{
+  (e: 'open-drive-dir', payload: { accountId: string; dirPath: string }): void;
+}>();
+
 const toast = useToast();
 const { requireVipAction } = useLicense();
 const { visibleAccounts, filterDemoList, refreshWorkspaceMode, pickPreferredAccount } = useWorkspaceMode();
@@ -307,6 +311,12 @@ async function handleDeleteJob(id: string) {
   await api.deleteCrossTransferJob(id);
   if (detailJob.value?.id === id) detailJob.value = null;
   await loadData();
+}
+
+function handleOpenJobTargetDir(job: CrossTransferJob) {
+  const payload = { accountId: job.targetAccountId, dirPath: job.targetDirPath };
+  detailJob.value = null;
+  emit('open-drive-dir', payload);
 }
 
 function statusBadgeClass(status: CrossTransferJob['status']): string {
@@ -641,7 +651,16 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              v-if="job.status === 'success' || job.status === 'partial'"
+              type="button"
+              class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-xs inline-flex items-center gap-1"
+              @click="emit('open-drive-dir', { accountId: job.targetAccountId, dirPath: job.targetDirPath })"
+            >
+              <Folder class="w-3.5 h-3.5" />
+              去目标目录查看
+            </button>
             <button
               type="button"
               class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs inline-flex items-center gap-1"
@@ -761,7 +780,17 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">
+        <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex items-center justify-between gap-2">
+          <button
+            v-if="detailJob.status === 'success' || detailJob.status === 'partial'"
+            type="button"
+            class="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            @click="handleOpenJobTargetDir(detailJob)"
+          >
+            <Folder class="w-4 h-4" />
+            去目标网盘目录查看
+          </button>
+          <span v-else />
           <button type="button" class="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold" @click="detailJob = null">关闭</button>
         </div>
       </div>

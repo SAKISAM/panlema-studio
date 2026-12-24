@@ -711,13 +711,17 @@ public class PanlemaNativePlugin extends Plugin {
         final String rawProvider = call.getString("provider", "quark");
         final String provider = (rawProvider != null ? rawProvider : "quark").toLowerCase(Locale.US);
         final boolean autoJumpApp = Boolean.TRUE.equals(call.getBoolean("autoJumpApp", false));
+        final boolean verifyMode = Boolean.TRUE.equals(call.getBoolean("verifyMode", false));
+        final String seedCookie = call.getString("seedCookie", "");
         final Context ctx = getContext();
         final PackageManager pm = ctx != null ? ctx.getPackageManager() : null;
         final BaiduGrantWebTarget baiduTarget = "baidu".equals(provider) ? resolveBaiduGrantWebTarget(pm) : null;
 
-        final String defaultUrl = "baidu".equals(provider)
-                ? buildBaiduWappassLoginUrl(baiduTarget)
-                : "https://pan.quark.cn/";
+        final String defaultUrl = verifyMode
+                ? "https://pan.baidu.com/disk/main"
+                : ("baidu".equals(provider)
+                        ? buildBaiduWappassLoginUrl(baiduTarget)
+                        : "https://pan.quark.cn/");
         final String rawUrl = call.getString("url", null);
         final String targetUrl = (rawUrl != null && !rawUrl.trim().isEmpty()) ? rawUrl.trim() : defaultUrl;
         final JSArray targetKeysArr = call.getArray("targetCookieKeys");
@@ -789,13 +793,17 @@ public class PanlemaNativePlugin extends Plugin {
             titleBox.setLayoutParams(titleParams);
 
             TextView titleView = new TextView(activity);
-            titleView.setText("baidu".equals(provider) ? "登录百度网盘" : "登录夸克网盘");
+            titleView.setText(verifyMode
+                    ? "百度网盘删除安全验证"
+                    : ("baidu".equals(provider) ? "登录百度网盘" : "登录夸克网盘"));
             titleView.setTextColor(Color.WHITE);
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             titleView.setTypeface(Typeface.DEFAULT_BOLD);
 
             TextView statusView = new TextView(activity);
-            if ("baidu".equals(provider) && autoJumpApp && baiduTarget != null && baiduTarget.canJump) {
+            if (verifyMode) {
+                statusView.setText("请在下方网页勾任意文件点一次「删除」并完成百度验证码，完成后点右侧「已完成验证」");
+            } else if ("baidu".equals(provider) && autoJumpApp && baiduTarget != null && baiduTarget.canJump) {
                 statusView.setText("正在唤起" + baiduTarget.appName + "免密授权，点「授权登录」返回即自动绑好");
             } else if ("baidu".equals(provider) && baiduTarget != null && baiduTarget.canJump) {
                 statusView.setText("可点下方「" + baiduTarget.buttonLabel + "」一键免密，或直接手机号登录");
@@ -809,7 +817,7 @@ public class PanlemaNativePlugin extends Plugin {
             titleBox.addView(statusView);
 
             Button saveBtn = new Button(activity);
-            saveBtn.setText("完成授权");
+            saveBtn.setText(verifyMode ? "已完成验证 ✓" : "完成授权");
             saveBtn.setAllCaps(false);
             saveBtn.setTextColor(Color.parseColor("#1F2437"));
             saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
@@ -843,20 +851,28 @@ public class PanlemaNativePlugin extends Plugin {
             settings.setDisplayZoomControls(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             String defaultUa = settings.getUserAgentString();
-            if (defaultUa != null && defaultUa.contains("; wv")) {
+            if (verifyMode) {
+                settings.setUserAgentString(DESKTOP_CHROME_UA);
+            } else if (defaultUa != null && defaultUa.contains("; wv")) {
                 settings.setUserAgentString(defaultUa.replace("; wv", ""));
             }
 
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
-            clearStaleAuthCookies(cookieManager, provider);
-            final Map<String, String> initialResidualCookies = collectProviderCookies(provider, null);
+            if (verifyMode) {
+                seedProviderCookies(cookieManager, provider, seedCookie);
+            } else {
+                clearStaleAuthCookies(cookieManager, provider);
+            }
+            final Map<String, String> initialResidualCookies = verifyMode
+                    ? new LinkedHashMap<>()
+                    : collectProviderCookies(provider, null);
             final String initialResidualBduss = initialResidualCookies.get("BDUSS");
             final String initialResidualPus = initialResidualCookies.get("__pus");
 
             final Runnable checkCookieStatus = () -> {
-                if (resolved.get()) return;
+                if (resolved.get() || verifyMode) return;
                 cookieManager.flush();
                 String currentUrl = webView.getUrl();
                 Map<String, String> merged = collectProviderCookies(provider, currentUrl);
@@ -1644,6 +1660,32 @@ public class PanlemaNativePlugin extends Plugin {
         return "https://wappass.baidu.com/passport/?login&tpl=netdisk"
                 + "&authsite=1&overseas=1&smsLoginLink=1&display=mobile"
                 + "&u=" + redirectU;
+    }
+
+    private static void seedProviderCookies(CookieManager cm, String provider, String rawCookie) {
+        if (cm == null || rawCookie == null || rawCookie.trim().isEmpty()) return;
+        try {
+            for (String seg : rawCookie.split(";")) {
+                int eq = seg.indexOf('=');
+                if (eq <= 0) continue;
+                String k = seg.substring(0, eq).trim();
+                String v = seg.substring(eq + 1).trim();
+                if (k.isEmpty() || v.isEmpty()) continue;
+                if ("baidu".equals(provider)) {
+                    if ("STOKEN".equalsIgnoreCase(k) || "PANPSC".equalsIgnoreCase(k) || "csrfToken".equalsIgnoreCase(k)) {
+                        cm.setCookie("https://pan.baidu.com", k + "=" + v + "; Domain=pan.baidu.com; Path=/; Secure");
+                    } else {
+                        cm.setCookie("https://baidu.com", k + "=" + v + "; Domain=.baidu.com; Path=/; Secure");
+                        cm.setCookie("https://pan.baidu.com", k + "=" + v + "; Path=/; Secure");
+                    }
+                } else {
+                    cm.setCookie("https://quark.cn", k + "=" + v + "; Domain=.quark.cn; Path=/; Secure");
+                    cm.setCookie("https://pan.quark.cn", k + "=" + v + "; Path=/; Secure");
+                }
+            }
+            cm.flush();
+        } catch (Exception ignored) {
+        }
     }
 
     private static void clearStaleAuthCookies(CookieManager cm, String provider) {

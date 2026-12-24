@@ -197,6 +197,13 @@ export const api = {
     );
   },
 
+  openBaiduSecurityVerify(accountId: string) {
+    return request<{ ok: boolean; cancelled?: boolean; account?: DriveAccount; message: string }>(
+      `/api/accounts/${accountId}/baidu-security-verify`,
+      { method: 'POST' }
+    );
+  },
+
   deleteAccount(accountId: string) {
     return request<{ ok: boolean }>(`/api/accounts/${accountId}`, { method: 'DELETE' });
   },

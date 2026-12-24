@@ -23,7 +23,7 @@ import {
   isMobileVipActivated,
 } from './licenseService';
 import { checkMobileRealShareLink } from './linkCheckClient';
-import { nativeHttpRequest } from './nativeBridge';
+import { nativeHttpRequest, nativeOpenLoginWebView } from './nativeBridge';
 import { APP_VERSION } from '../utils/appUpdater';
 import { resolveMobilePromoItems, runMobilePipeline } from './pipelineEngine';
 import { handleMobilePushRoute, type MobileRouteResponse } from './pushRouter';
@@ -332,6 +332,44 @@ export async function handleMobileApiRequest(
       acc.updatedAt = now;
       persistMobileStore();
       return ok({ ok: check.ok, account: toPublicDriveAccount(acc), message: check.message });
+    }
+
+    const bdVerifyWebMatch = path.match(/^\/api\/accounts\/([^/]+)\/baidu-security-verify$/);
+    if (method === 'POST' && bdVerifyWebMatch) {
+      const acc = findAccount(bdVerifyWebMatch[1]);
+      if (acc.driveType !== 'baidu' || acc.mode !== 'real') {
+        throw new MobileFriendlyError('仅真实百度网盘账号需要执行百度安全验证', 400);
+      }
+      const webRes = await nativeOpenLoginWebView({
+        provider: 'baidu',
+        url: 'https://pan.baidu.com/disk/main',
+        verifyMode: true,
+        seedCookie: acc.cookie,
+      });
+      if (webRes.cancelled || !webRes.cookie) {
+        return ok({ ok: false, cancelled: true, message: '已关闭验证窗口，如已完成验证可直接再次点击删除' });
+      }
+      // Merge updated cookies back into acc.cookie while preserving existing BDUSS/STOKEN if not overwritten
+      const jar = new Map<string, string>();
+      for (const raw of [acc.cookie, webRes.cookie]) {
+        for (const seg of (raw || '').split(';')) {
+          const eq = seg.indexOf('=');
+          if (eq <= 0) continue;
+          const k = seg.slice(0, eq).trim();
+          const v = seg.slice(eq + 1).trim();
+          if (k && v) jar.set(k, v);
+        }
+      }
+      acc.cookie = Array.from(jar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+      acc.updatedAt = now;
+      persistMobileStore();
+      return ok({
+        ok: true,
+        account: toPublicDriveAccount(acc),
+        message: '已同步百度网盘安全验证会话，现在可以重新点击删除或清理广告了！',
+      });
     }
 
     const accDelMatch = path.match(/^\/api\/accounts\/([^/]+)$/);

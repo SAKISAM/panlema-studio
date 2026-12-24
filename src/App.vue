@@ -130,6 +130,7 @@ const incomingTextConvert = ref('');
 const incomingPushDraft = ref<PushDraftPayload | null>(null);
 const incomingMobileExpressDraft = ref<PushDraftPayload | null>(null);
 const incomingQqDraft = ref<PushDraftPayload | null>(null);
+const pendingDriveOpenTarget = ref<{ accountId: string; dirPath: string; nonce: number } | null>(null);
 const showOnboarding = ref(false);
 const showPwaInstall = ref(false);
 const unreadNotifications = ref(0);
@@ -427,6 +428,15 @@ function handleSendToMobileExpress(draft: PushDraftPayload) {
 function handleSendToQqGroups(draft: PushDraftPayload) {
   incomingQqDraft.value = draft;
   navigate('push_qq_groups');
+}
+
+function handleOpenDriveDir(payload: { accountId: string; dirPath: string }) {
+  pendingDriveOpenTarget.value = {
+    accountId: payload.accountId,
+    dirPath: payload.dirPath || '/',
+    nonce: Date.now(),
+  };
+  navigate('drives');
 }
 
 function syncRouteFromUrl() {
@@ -825,7 +835,11 @@ onUnmounted(() => {
             @navigate="navigate"
             @open-pwa-install="showPwaInstall = true"
           />
-          <DrivesView v-else-if="activePage === 'drives'" />
+          <DrivesView
+            v-else-if="activePage === 'drives'"
+            :initial-open-target="pendingDriveOpenTarget"
+            @consumed-target="pendingDriveOpenTarget = null"
+          />
           <UploadView v-else-if="activePage === 'upload'" />
           <TransferBatchView v-else-if="activePage === 'transfer_batch'" />
           <TextConvertView
@@ -835,7 +849,10 @@ onUnmounted(() => {
             @send-to-push="handleSendToPush"
             @send-to-mobile-express="handleSendToMobileExpress"
           />
-          <CrossTransferView v-else-if="activePage === 'cross_transfer'" />
+          <CrossTransferView
+            v-else-if="activePage === 'cross_transfer'"
+            @open-drive-dir="handleOpenDriveDir"
+          />
           <AdRemoveView v-else-if="activePage === 'ad_remove'" />
           <AdAddView v-else-if="activePage === 'ad_add'" />
           <BatchRenameView v-else-if="activePage === 'batch_rename'" />

@@ -369,43 +369,53 @@ export async function verifyBaiduAccount(cookie: string): Promise<{
 export async function listBaiduFiles(
   cookie: string,
   accountId: string,
-  dir = '/'
+  dir = '/',
+  maxPages = 10
 ): Promise<DriveFileItem[]> {
   const targetDir = normalizeBaiduDir(dir);
-  const res = await nativeHttpRequest({
-    url: `https://pan.baidu.com/api/list?dir=${encodeURIComponent(targetDir)}&order=name&desc=0&showempty=0&web=1&page=1&num=100`,
-    method: 'GET',
-    headers: buildBaiduHeaders(cookie),
-    timeoutMs: 10000,
-  });
+  const pageSize = 200;
+  const allItems: DriveFileItem[] = [];
 
-  const data = parseJsonSafe(res.data || '');
-  if (!data || data.errno !== 0) {
-    throw new MobileFriendlyError(
-      mapBaiduError(data?.errno, '读取百度网盘目录失败，请确认账号在线', data?.show_msg),
-      400
-    );
+  for (let page = 1; page <= maxPages; page++) {
+    const res = await nativeHttpRequest({
+      url: `https://pan.baidu.com/api/list?dir=${encodeURIComponent(targetDir)}&order=time&desc=1&showempty=0&web=1&page=${page}&num=${pageSize}&_=${Date.now()}`,
+      method: 'GET',
+      headers: buildBaiduHeaders(cookie, { 'Cache-Control': 'no-cache' }),
+      timeoutMs: 12000,
+    });
+
+    const data = parseJsonSafe(res.data || '');
+    if (!data || data.errno !== 0) {
+      throw new MobileFriendlyError(
+        mapBaiduError(data?.errno, '读取百度网盘目录失败，请确认账号在线', data?.show_msg),
+        400
+      );
+    }
+
+    const list: any[] = Array.isArray(data.list) ? data.list : [];
+    for (const item of list) {
+      const isDir = Number(item.isdir) === 1;
+      const name = String(item.server_filename || '未命名文件');
+      const fallbackPath = targetDir === '/' ? `/${name}` : `${targetDir}/${name}`;
+      allItems.push({
+        id: String(item.fs_id || item.path || fallbackPath),
+        accountId,
+        parentId: targetDir,
+        name,
+        path: String(item.path || fallbackPath),
+        isDir,
+        sizeBytes: Number(item.size || 0),
+        mimeType: isDir ? 'inode/directory' : 'application/octet-stream',
+        updatedAt: item.server_mtime
+          ? new Date(Number(item.server_mtime) * 1000).toISOString()
+          : new Date().toISOString(),
+      });
+    }
+
+    if (list.length < pageSize) break;
   }
 
-  const list: any[] = data.list || [];
-  return list.map((item) => {
-    const isDir = Number(item.isdir) === 1;
-    const name = String(item.server_filename || '未命名文件');
-    const fallbackPath = targetDir === '/' ? `/${name}` : `${targetDir}/${name}`;
-    return {
-      id: String(item.fs_id || item.path || fallbackPath),
-      accountId,
-      parentId: targetDir,
-      name,
-      path: String(item.path || fallbackPath),
-      isDir,
-      sizeBytes: Number(item.size || 0),
-      mimeType: isDir ? 'inode/directory' : 'application/octet-stream',
-      updatedAt: item.server_mtime
-        ? new Date(Number(item.server_mtime) * 1000).toISOString()
-        : new Date().toISOString(),
-    };
-  });
+  return allItems;
 }
 
 export async function listBaiduFilesRecursive(

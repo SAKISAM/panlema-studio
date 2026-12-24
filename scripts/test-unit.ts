@@ -2907,6 +2907,109 @@ async function runUnitTests() {
       assert.equal(syncRes.data.account.nickname, 'Simon_Mobile');
     });
 
+    // ── 25. Baidu Time-Desc Pagination & In-App Security Verification Session Sync ──
+    await test('Android 百度目录按最新时间倒序分页拉取（防新传输文件被名称排序沉底）与应用内删除安全验证会话写回', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      const requestedUrls: string[] = [];
+      let capturedVerifyWebOpts: any = null;
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          requestedUrls.push(opts.url);
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ errno: 0, used: 100, total: 999999 }),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ netdisk_name: 'Simon_L' }),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            const isPage1 = opts.url.includes('page=1');
+            const list = isPage1
+              ? Array.from({ length: 200 }, (_, i) => ({
+                  fs_id: 10000 + i,
+                  server_filename: i === 0 ? '盘了嘛浏览器插件' : `旧文件夹_${i}`,
+                  path: i === 0 ? '/盘了嘛浏览器插件' : `/旧文件夹_${i}`,
+                  isdir: 1,
+                  size: 0,
+                  server_mtime: 1798102746 - i * 60,
+                }))
+              : [
+                  {
+                    fs_id: 20001,
+                    server_filename: '第201个文件.zip',
+                    path: '/第201个文件.zip',
+                    isdir: 0,
+                    size: 4096,
+                    server_mtime: 1790000000,
+                  },
+                ];
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ errno: 0, list }),
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView(opts) {
+          capturedVerifyWebOpts = opts;
+          return {
+            success: true,
+            cookie: 'BDUSS=bd1; STOKEN=st1; PANPSC=verified_panpsc_token_999',
+            provider: 'baidu',
+          };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const accRes = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=bd1; STOKEN=st1' }),
+      });
+      const accId = accRes.data.account.id;
+
+      const listRes = await handleMobileApiRequest(`/api/accounts/${accId}/files?parentId=root&path=/`);
+      assert.equal(listRes.ok, true);
+      assert.equal(listRes.data.files.length, 201, 'Should paginate past 200 items');
+      assert.equal(listRes.data.files[0].name, '盘了嘛浏览器插件', 'Newest transferred folder must appear at index 0');
+      assert.ok(
+        requestedUrls.some((u) => u.includes('order=time&desc=1') && u.includes('_=')),
+        'Baidu list query must request order=time&desc=1 with cache-buster'
+      );
+
+      const verifyRes = await handleMobileApiRequest(`/api/accounts/${accId}/baidu-security-verify`, {
+        method: 'POST',
+      });
+      assert.equal(verifyRes.ok, true);
+      assert.equal(verifyRes.data.ok, true);
+      assert.equal(capturedVerifyWebOpts?.verifyMode, true);
+      assert.ok(String(capturedVerifyWebOpts?.seedCookie || '').includes('BDUSS=bd1'));
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

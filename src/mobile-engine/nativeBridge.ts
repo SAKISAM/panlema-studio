@@ -26,6 +26,8 @@ export interface NativeLoginWebViewOptions {
   url?: string;
   targetCookieKeys?: string[];
   autoJumpApp?: boolean;
+  verifyMode?: boolean;
+  seedCookie?: string;
 }
 
 export interface NativeLoginWebViewResult {

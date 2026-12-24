@@ -187,8 +187,8 @@ export async function listQuarkFiles(
   const allItems: DriveFileItem[] = [];
 
   for (let page = 1; page <= maxPages; page++) {
-    const url = `${QUARK_BASE}/file/sort?pr=ucpro&fr=pc&pdir_fid=${encodeURIComponent(targetFid)}&_page=${page}&_size=${pageSize}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc`;
-    const res = await nativeJson(url, { method: 'GET', headers: buildHeaders(cookie) });
+    const url = `${QUARK_BASE}/file/sort?pr=ucpro&fr=pc&pdir_fid=${encodeURIComponent(targetFid)}&_page=${page}&_size=${pageSize}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc&_t=${Date.now()}`;
+    const res = await nativeJson(url, { method: 'GET', headers: buildHeaders(cookie, { 'Cache-Control': 'no-cache' }) });
     if (res.status === 401 || res.data?.code !== 0) {
       throw new MobileFriendlyError(mapQuarkError(res.data?.code, '读取夸克目录失败，请重新登录授权'), 400);
     }

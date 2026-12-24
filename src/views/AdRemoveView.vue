@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import type { DriveAccount, DriveFileItem } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_MAP, formatBytes } from '@/constants/drives';
+import { isRealCapacitorAndroid } from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -39,6 +40,9 @@ const scannedCount = ref(0);
 const adFiles = ref<DriveFileItem[]>([]);
 const checkedIds = ref<string[]>([]);
 const showSafetyConfirm = ref(false);
+const needsBaiduDeleteVerify = ref(false);
+const verifyingBaiduSecurity = ref(false);
+const isNativeAndroid = isRealCapacitorAndroid();
 
 const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
 const selectedDir = computed(() => checkedTargetDir.value || currentCrumb.value);
@@ -146,12 +150,36 @@ async function handleConfirmDelete() {
       path: selectedDir.value.path,
     });
     toast.success(res.message);
+    needsBaiduDeleteVerify.value = false;
     showSafetyConfirm.value = false;
     await handleScan();
   } catch (err: any) {
-    toast.error(err.message);
+    const msg = String(err?.message || '');
+    if (currentAccount.value?.driveType === 'baidu' && (msg.includes('132') || msg.includes('安全验证'))) {
+      needsBaiduDeleteVerify.value = true;
+      showSafetyConfirm.value = false;
+    }
+    toast.error(msg);
   } finally {
     executing.value = false;
+  }
+}
+
+async function handleBaiduSecurityVerify() {
+  if (!accountId.value) return;
+  verifyingBaiduSecurity.value = true;
+  try {
+    const res = await api.openBaiduSecurityVerify(accountId.value);
+    if (res.ok) {
+      needsBaiduDeleteVerify.value = false;
+      toast.success(res.message);
+    } else if (res.message) {
+      toast.info(res.message);
+    }
+  } catch (err: any) {
+    toast.error(err.message);
+  } finally {
+    verifyingBaiduSecurity.value = false;
   }
 }
 
@@ -288,6 +316,22 @@ onMounted(async () => {
             </button>
           </div>
         </div>
+      </div>
+
+      <div
+        v-if="needsBaiduDeleteVerify && currentAccount?.driveType === 'baidu'"
+        class="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+      >
+        <span>百度网盘要求在当前工作台会话内完成一次官方删除安全验证，完成后即可直接一键清理百度广告文件。</span>
+        <button
+          v-if="isNativeAndroid"
+          type="button"
+          :disabled="verifyingBaiduSecurity"
+          class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0"
+          @click="handleBaiduSecurityVerify"
+        >
+          {{ verifyingBaiduSecurity ? '正在打开...' : '在应用内完成百度删除验证' }}
+        </button>
       </div>
 
       <div v-if="currentAccount?.mode === 'real'" class="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900 flex items-center gap-2">

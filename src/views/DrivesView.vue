@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DriveAccount, DriveFileItem, OriginalDirBookmark, RenamePreviewItem } from '@shared/types';
 import { api } from '@/api/client';
 import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
+import { isRealCapacitorAndroid } from '@/mobile-engine/nativeBridge';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -37,7 +38,16 @@ import {
   Bookmark,
   X,
   Edit3,
+  ShieldCheck,
 } from 'lucide-vue-next';
+
+const props = defineProps<{
+  initialOpenTarget?: { accountId: string; dirPath: string; nonce: number } | null;
+}>();
+
+const emit = defineEmits<{
+  (e: 'consumed-target'): void;
+}>();
 
 const toast = useToast();
 const {
@@ -65,9 +75,31 @@ const breadcrumbs = ref<Array<{ id: string; name: string; path: string }>>([
   { id: 'root', name: '全部文件', path: '/' },
 ]);
 const files = ref<DriveFileItem[]>([]);
+const sortMode = ref<'time_desc' | 'folder_first' | 'name_asc'>('time_desc');
+const sortedFiles = computed(() => {
+  const arr = [...files.value];
+  const parseTs = (iso: string) => {
+    const t = Date.parse(iso || '');
+    return Number.isNaN(t) ? 0 : t;
+  };
+  if (sortMode.value === 'name_asc') {
+    return arr.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  }
+  if (sortMode.value === 'folder_first') {
+    return arr.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return parseTs(b.updatedAt) - parseTs(a.updatedAt);
+    });
+  }
+  // Default 'time_desc': newest modified/transferred items ALWAYS at the very top (matches Baidu/Quark mobile apps!)
+  return arr.sort((a, b) => parseTs(b.updatedAt) - parseTs(a.updatedAt));
+});
 const adCount = ref(0);
 const loadingFiles = ref(false);
 const selectedFileIds = ref<string[]>([]);
+const needsBaiduDeleteVerify = ref(false);
+const verifyingBaiduSecurity = ref(false);
+const isNativeAndroid = isRealCapacitorAndroid();
 
 // FileInfo & FilePreview Drawer/Modal State
 const previewInfo = ref<{
@@ -124,15 +156,57 @@ async function loadAccounts() {
 async function openAccount(acc: DriveAccount, startPath = '/', startId = 'root') {
   topTab.value = 'accounts';
   activeAccount.value = acc;
-  breadcrumbs.value =
-    startId === 'root'
-      ? [{ id: 'root', name: '全部文件', path: '/' }]
-      : [
-          { id: 'root', name: '全部文件', path: '/' },
-          { id: startId, name: startPath.split('/').filter(Boolean).pop() || startPath, path: startPath },
-        ];
+  needsBaiduDeleteVerify.value = false;
+  const normPath = !startPath || startPath === '/' ? '/' : startPath.replace(/\/+$/, '');
+  if (normPath === '/') {
+    breadcrumbs.value = [{ id: 'root', name: '全部文件', path: '/' }];
+    selectedFileIds.value = [];
+    await loadFiles('root', '/');
+    return;
+  }
+
+  // For Baidu path-based folders or bookmarked folders, walk or open target path cleanly
+  if (acc.driveType === 'baidu' && startId === 'root') {
+    const segs = normPath.split('/').filter(Boolean);
+    const crumbs = [{ id: 'root', name: '全部文件', path: '/' }];
+    let cur = '';
+    for (const s of segs) {
+      cur = `${cur}/${s}`;
+      crumbs.push({ id: cur, name: s, path: cur });
+    }
+    breadcrumbs.value = crumbs;
+    selectedFileIds.value = [];
+    await loadFiles(normPath, normPath);
+    return;
+  }
+
+  if (acc.driveType === 'quark' && startId === 'root' && normPath !== '/') {
+    // Walk Quark segments to resolve real folder fids so drill-down works accurately
+    const segs = normPath.split('/').filter(Boolean);
+    const crumbs = [{ id: 'root', name: '全部文件', path: '/' }];
+    let curFid = 'root';
+    let curPath = '/';
+    for (const seg of segs) {
+      const listRes = await api.listFiles(acc.id, curFid, curPath).catch(() => ({ files: [], adCount: 0 }));
+      const hit = listRes.files.find((f) => f.isDir && f.name === seg);
+      if (!hit) break;
+      curFid = hit.id;
+      curPath = hit.path;
+      crumbs.push({ id: hit.id, name: hit.name, path: hit.path });
+    }
+    breadcrumbs.value = crumbs;
+    selectedFileIds.value = [];
+    const last = crumbs[crumbs.length - 1];
+    await loadFiles(last.id, last.path);
+    return;
+  }
+
+  breadcrumbs.value = [
+    { id: 'root', name: '全部文件', path: '/' },
+    { id: startId, name: normPath.split('/').filter(Boolean).pop() || normPath, path: normPath },
+  ];
   selectedFileIds.value = [];
-  await loadFiles(startId, startPath);
+  await loadFiles(startId, normPath);
 }
 
 async function switchAccountInBrowser(ev: Event) {
@@ -201,10 +275,34 @@ async function handleBatchDelete() {
       .filter((f) => selectedFileIds.value.includes(f.id))
       .map((f) => f.path);
     const res = await api.deleteFiles(activeAccount.value.id, selectedFileIds.value, selectedPaths);
+    needsBaiduDeleteVerify.value = false;
     toast.success(res.message);
     await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
   } catch (err: any) {
+    const msg = String(err?.message || '');
+    if (activeAccount.value.driveType === 'baidu' && (msg.includes('132') || msg.includes('安全验证'))) {
+      needsBaiduDeleteVerify.value = true;
+    }
+    toast.error(msg);
+  }
+}
+
+async function handleBaiduSecurityVerify() {
+  if (!activeAccount.value) return;
+  verifyingBaiduSecurity.value = true;
+  try {
+    const res = await api.openBaiduSecurityVerify(activeAccount.value.id);
+    if (res.ok) {
+      needsBaiduDeleteVerify.value = false;
+      toast.success(res.message);
+      await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+    } else if (res.message) {
+      toast.info(res.message);
+    }
+  } catch (err: any) {
     toast.error(err.message);
+  } finally {
+    verifyingBaiduSecurity.value = false;
   }
 }
 
@@ -332,11 +430,16 @@ async function handleCleanAds() {
       currentCrumb.value.path,
       currentCrumb.value.id === 'root'
     );
+    needsBaiduDeleteVerify.value = false;
     toast.success(res.message);
     await loadFiles(currentCrumb.value.id, currentCrumb.value.path);
     await loadAccounts();
   } catch (err: any) {
-    toast.error(err.message);
+    const msg = String(err?.message || '');
+    if (activeAccount.value.driveType === 'baidu' && (msg.includes('132') || msg.includes('安全验证'))) {
+      needsBaiduDeleteVerify.value = true;
+    }
+    toast.error(msg);
   } finally {
     busyAction.value = '';
   }
@@ -492,8 +595,48 @@ function fileIcon(file: DriveFileItem) {
   return FileText;
 }
 
-onMounted(() => {
-  void loadAccounts();
+async function consumeInitialTargetIfPresent() {
+  const target = props.initialOpenTarget;
+  if (!target?.accountId) return;
+  const acc = allAccounts.value.find((a) => a.id === target.accountId);
+  if (acc) {
+    emit('consumed-target');
+    await openAccount(acc, target.dirPath || '/', 'root');
+  }
+}
+
+watch(
+  () => props.initialOpenTarget?.nonce,
+  () => {
+    void consumeInitialTargetIfPresent();
+  }
+);
+
+function handleWindowFocusRefresh() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (activeAccount.value && !loadingFiles.value && busyAction.value === '') {
+    void loadFiles(currentCrumb.value.id, currentCrumb.value.path);
+  }
+}
+
+onMounted(async () => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleWindowFocusRefresh);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleWindowFocusRefresh);
+  }
+  await loadAccounts();
+  await consumeInitialTargetIfPresent();
+});
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', handleWindowFocusRefresh);
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleWindowFocusRefresh);
+  }
 });
 </script>
 
@@ -719,11 +862,45 @@ onMounted(() => {
             </select>
             <button
               type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-[11px] font-bold"
+              :disabled="loadingFiles"
+              @click="loadFiles(currentCrumb.id, currentCrumb.path)"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="loadingFiles ? 'animate-spin' : ''" /> 刷新目录
+            </button>
+            <button
+              type="button"
               class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold"
               @click="bookmarkCurrentDir"
             >
               <Bookmark class="w-3.5 h-3.5" /> 收藏此目录
             </button>
+            <div class="inline-flex p-0.5 rounded-xl bg-white border border-[#DFDBD2] text-[11px] font-bold">
+              <button
+                type="button"
+                class="px-2 py-1 rounded-lg transition"
+                :class="sortMode === 'time_desc' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+                @click="sortMode = 'time_desc'"
+              >
+                最新优先
+              </button>
+              <button
+                type="button"
+                class="px-2 py-1 rounded-lg transition"
+                :class="sortMode === 'folder_first' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+                @click="sortMode = 'folder_first'"
+              >
+                文件夹优先
+              </button>
+              <button
+                type="button"
+                class="px-2 py-1 rounded-lg transition"
+                :class="sortMode === 'name_asc' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+                @click="sortMode = 'name_asc'"
+              >
+                按名称
+              </button>
+            </div>
           </div>
 
           <div class="flex items-center gap-1 text-xs font-semibold text-slate-600 flex-wrap">
@@ -806,6 +983,32 @@ onMounted(() => {
           </button>
         </div>
 
+        <div
+          v-if="needsBaiduDeleteVerify && activeAccount?.driveType === 'baidu'"
+          class="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950"
+        >
+          <div class="space-y-0.5">
+            <div class="font-extrabold flex items-center gap-1.5">
+              <ShieldCheck class="w-4 h-4 text-amber-700 shrink-0" />
+              百度网盘要求在当前登录会话内完成一次「删除安全验证」
+            </div>
+            <p class="text-[11px] text-amber-800">
+              在百度网盘 App 内删除不会同步解除网页接口保护；在应用内打开百度官方页完成一次验证后，即可在工作台直接批量删除与清广告。
+            </p>
+          </div>
+          <button
+            v-if="isNativeAndroid"
+            type="button"
+            :disabled="verifyingBaiduSecurity"
+            class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 inline-flex items-center justify-center gap-1.5"
+            @click="handleBaiduSecurityVerify"
+          >
+            <Loader2 v-if="verifyingBaiduSecurity" class="w-3.5 h-3.5 animate-spin" />
+            <ShieldCheck v-else class="w-3.5 h-3.5" />
+            在应用内完成百度删除验证
+          </button>
+        </div>
+
         <div v-if="adCount > 0" class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2 flex items-center justify-between gap-2 text-xs text-rose-800">
           <span class="flex items-center gap-2 font-semibold">
             <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0" />
@@ -822,7 +1025,7 @@ onMounted(() => {
         </div>
         <div v-else-if="files.length === 0" class="py-12 text-center text-slate-400 text-sm">这个文件夹目前是空的</div>
 
-        <div v-for="file in files" :key="file.id" class="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FAF9F6] transition">
+        <div v-for="file in sortedFiles" :key="file.id" class="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FAF9F6] transition">
           <div class="flex items-center gap-3 min-w-0 flex-1">
             <input type="checkbox" :checked="selectedFileIds.includes(file.id)" class="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer" @change="toggleSelect(file.id)" />
             <div

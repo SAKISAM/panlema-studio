@@ -214,10 +214,10 @@ export async function listFiles(
   const allItems: DriveFileItem[] = [];
 
   for (let page = 1; page <= maxPages; page++) {
-    const url = `${QUARK_BASE}/file/sort?pr=ucpro&fr=pc&pdir_fid=${encodeURIComponent(targetFid)}&_page=${page}&_size=${pageSize}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc`;
+    const url = `${QUARK_BASE}/file/sort?pr=ucpro&fr=pc&pdir_fid=${encodeURIComponent(targetFid)}&_page=${page}&_size=${pageSize}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc&_t=${Date.now()}`;
     const res = await fetchJson(url, {
       method: 'GET',
-      headers: buildHeaders(cookie),
+      headers: buildHeaders(cookie, { 'Cache-Control': 'no-cache' }),
     });
 
     if (res.status === 401 || res.data?.code !== 0) {
