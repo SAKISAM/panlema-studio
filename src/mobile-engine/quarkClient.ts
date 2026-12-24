@@ -1,6 +1,6 @@
 import type { DriveFileItem, ShareStatus } from '@shared/types';
 import { md5Base64, md5Hex, sha1Hex, uint8ToBase64, utf8ToUint8 } from './cryptoUtils';
-import { nativeHttpRequest } from './nativeBridge';
+import { nativeHttpRequest, nativeUploadTempFileChunk } from './nativeBridge';
 import { MobileFriendlyError } from './utils';
 
 const QUARK_BASE = 'https://drive-pc.quark.cn/1/clouddrive';
@@ -752,4 +752,321 @@ export function lookupMobileQuarkShareStat(
   const pwdId = extractQuarkPwdId(shareUrl);
   if (pwdId && statsMap.has(`pwd:${pwdId}`)) return statsMap.get(`pwd:${pwdId}`)!;
   return null;
+}
+
+const QUARK_PC_DOWNLOAD_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch';
+
+function mergeQuarkCookieWithSetCookies(
+  baseCookie: string,
+  setCookies: string[] | undefined
+): { cookie: string; changed: boolean } {
+  if (!Array.isArray(setCookies) || setCookies.length === 0) {
+    return { cookie: baseCookie.trim(), changed: false };
+  }
+  const jar = new Map<string, string>();
+  for (const seg of (baseCookie || '').split(';')) {
+    const idx = seg.indexOf('=');
+    if (idx > 0) {
+      const k = seg.slice(0, idx).trim();
+      const v = seg.slice(idx + 1).trim();
+      if (k) jar.set(k, v);
+    }
+  }
+  let changed = false;
+  for (const line of setCookies) {
+    const first = String(line || '').split(';', 1)[0] || '';
+    const idx = first.indexOf('=');
+    if (idx > 0) {
+      const k = first.slice(0, idx).trim();
+      const v = first.slice(idx + 1).trim();
+      if (k && v && jar.get(k) !== v) {
+        jar.set(k, v);
+        changed = true;
+      }
+    }
+  }
+  const merged = Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+  return { cookie: merged || baseCookie.trim(), changed };
+}
+
+export async function getQuarkDownloadUrl(
+  cookie: string,
+  fid: string
+): Promise<{
+  downloadUrl: string;
+  headers: Record<string, string>;
+  fileName?: string;
+  sizeBytes?: number;
+  md5?: string;
+  refreshedCookie?: string;
+}> {
+  let activeCookie = cookie.trim();
+  let cookieChanged = false;
+
+  try {
+    const cfgRes = await nativeHttpRequest({
+      url: `${QUARK_BASE}/config?pr=ucpro&fr=pc`,
+      method: 'GET',
+      headers: buildHeaders(activeCookie, { 'User-Agent': QUARK_PC_DOWNLOAD_UA }),
+      timeoutMs: 6000,
+    });
+    if (cfgRes.setCookies && cfgRes.setCookies.length > 0) {
+      const merged = mergeQuarkCookieWithSetCookies(activeCookie, cfgRes.setCookies);
+      activeCookie = merged.cookie;
+      cookieChanged = cookieChanged || merged.changed;
+    }
+  } catch {
+    // Non-fatal probe failure
+  }
+
+  const rawRes = await nativeHttpRequest({
+    url: `${QUARK_BASE}/file/download?pr=ucpro&fr=pc`,
+    method: 'POST',
+    headers: buildHeaders(activeCookie, {
+      'Content-Type': 'application/json',
+      'User-Agent': QUARK_PC_DOWNLOAD_UA,
+    }),
+    body: JSON.stringify({ fids: [fid] }),
+    timeoutMs: 12000,
+  });
+
+  if (rawRes.setCookies && rawRes.setCookies.length > 0) {
+    const merged2 = mergeQuarkCookieWithSetCookies(activeCookie, rawRes.setCookies);
+    activeCookie = merged2.cookie;
+    cookieChanged = cookieChanged || merged2.changed;
+  }
+
+  let data: any = null;
+  try {
+    data = JSON.parse(rawRes.data || '');
+  } catch {
+    data = null;
+  }
+
+  if (rawRes.status === 401 || data?.code !== 0) {
+    throw new MobileFriendlyError(
+      mapQuarkError(data?.code, '获取夸克文件下载直链失败，请检查账号登录态或文件权限', data?.message),
+      400
+    );
+  }
+
+  const list = Array.isArray(data?.data) ? data.data : [];
+  const first = list[0];
+  if (!first?.download_url) {
+    throw new MobileFriendlyError('夸克网盘未返回可用的文件下载直链（可能是目录或受限文件）', 400);
+  }
+
+  return {
+    downloadUrl: String(first.download_url),
+    headers: {
+      Cookie: activeCookie,
+      Referer: 'https://pan.quark.cn/',
+      Origin: 'https://pan.quark.cn',
+      'User-Agent': QUARK_PC_DOWNLOAD_UA,
+    },
+    fileName: first.file_name ? String(first.file_name) : undefined,
+    sizeBytes: first.size !== undefined ? Number(first.size) : undefined,
+    md5: first.md5 ? String(first.md5) : undefined,
+    ...(cookieChanged ? { refreshedCookie: activeCookie } : {}),
+  };
+}
+
+export async function uploadQuarkTempFile(
+  cookie: string,
+  parentFid: string,
+  fileName: string,
+  source: { tempPath: string; sizeBytes: number; md5: string; sha1: string },
+  opts: {
+    mimeType?: string;
+    accountId?: string;
+    parentPath?: string;
+    streamIdPrefix?: string;
+    isAborted?: () => boolean;
+    onProgress?: (info: { uploadedBytes: number; totalBytes: number; chunksDone: number; chunksTotal: number }) => void;
+  } = {}
+): Promise<DriveFileItem> {
+  const mimeType = opts.mimeType || 'application/octet-stream';
+  const accountId = opts.accountId || '';
+  const parentPath = opts.parentPath || '/';
+  const targetFid = parentFid === 'root' || !parentFid ? '0' : parentFid;
+  const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+  const totalSize = Number(source.sizeBytes || 0);
+
+  if (totalSize <= 0) {
+    throw new MobileFriendlyError(`文件「${fileName}」大小为 0 字节，夸克网盘不支持上传空文件`, 400);
+  }
+
+  const now = Date.now();
+  const preRes = await nativeJson(`${QUARK_BASE}/file/upload/pre?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      ccp_hash_update: true,
+      parallel_upload: true,
+      pdir_fid: targetFid,
+      dir_name: '',
+      size: totalSize,
+      file_name: fileName,
+      format_type: mimeType,
+      l_updated_at: now,
+      l_created_at: now,
+    }),
+  });
+
+  if (preRes.data?.code !== 0 || !preRes.data?.data?.task_id) {
+    throw new MobileFriendlyError(
+      mapQuarkError(preRes.data?.code, `上传「${fileName}」初始化失败`, preRes.data?.message),
+      400
+    );
+  }
+
+  const preData = preRes.data.data;
+  const taskId = String(preData.task_id);
+  const partSize = Math.max(
+    1024 * 1024,
+    Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
+  );
+  const chunksTotal = Math.max(1, Math.ceil(totalSize / partSize));
+
+  const hashRes = await nativeJson(`${QUARK_BASE}/file/update/hash?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ md5: source.md5, sha1: source.sha1, task_id: taskId }),
+  });
+
+  if (hashRes.data?.code !== 0) {
+    throw new MobileFriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
+  }
+
+  if (!hashRes.data?.data?.finish) {
+    const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
+    const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
+    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
+
+    let offset = 0;
+    let partNumber = 1;
+    while (offset < totalSize) {
+      if (opts.isAborted?.()) {
+        throw new MobileFriendlyError('跨盘上传已暂停', 499);
+      }
+      const chunkLen = Math.min(partSize, totalSize - offset);
+      const gmtDate = new Date().toUTCString();
+      const authMeta = `PUT\n\n${mimeType}\n${gmtDate}\nx-oss-date:${gmtDate}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+
+      const authRes = await nativeJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+        method: 'POST',
+        headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ auth_info, auth_meta: authMeta, task_id: taskId }),
+      });
+      if (authRes.data?.code !== 0 || !authRes.data?.data?.auth_key) {
+        throw new MobileFriendlyError(`获取夸克分片 #${partNumber} 上传签名失败`, 400);
+      }
+
+      const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+      const putRes = await nativeUploadTempFileChunk({
+        tempPath: source.tempPath,
+        offset,
+        length: chunkLen,
+        url: putUrl,
+        method: 'PUT',
+        mode: 'raw',
+        mimeType,
+        streamId: opts.streamIdPrefix ? `${opts.streamIdPrefix}_p${partNumber}` : undefined,
+        headers: {
+          Authorization: String(authRes.data.data.auth_key),
+          'Content-Type': mimeType,
+          'x-oss-date': gmtDate,
+          'x-oss-user-agent': OSS_UA,
+        },
+        timeoutMs: 90000,
+      });
+
+      const etag = putRes.headers?.etag || putRes.headers?.ETag;
+      if (!putRes.ok || !etag) {
+        throw new MobileFriendlyError(
+          `上传「${fileName}」分片 #${partNumber} 到夸克存储节点失败 (HTTP ${putRes.status})`,
+          502
+        );
+      }
+      uploadedParts.push({ partNumber, etag });
+      offset += chunkLen;
+      opts.onProgress?.({
+        uploadedBytes: offset,
+        totalBytes: totalSize,
+        chunksDone: partNumber,
+        chunksTotal,
+      });
+      partNumber++;
+    }
+
+    const partsXml = uploadedParts
+      .map((p) => `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${p.etag}</ETag></Part>`)
+      .join('');
+    const xmlBody = `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>${partsXml}</CompleteMultipartUpload>`;
+    const md5Xml = md5Base64(utf8ToUint8(xmlBody));
+    const callbackB64 = uint8ToBase64(utf8ToUint8(JSON.stringify(callback || {})));
+    const gmtDate2 = new Date().toUTCString();
+    const commitMeta = `POST\n${md5Xml}\napplication/xml\n${gmtDate2}\nx-oss-callback:${callbackB64}\nx-oss-date:${gmtDate2}\nx-oss-user-agent:${OSS_UA}\n/${bucket}/${obj_key}?uploadId=${upload_id}`;
+
+    const commitAuthRes = await nativeJson(`${QUARK_BASE}/file/upload/auth?pr=ucpro&fr=pc`, {
+      method: 'POST',
+      headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ auth_info, auth_meta: commitMeta, task_id: taskId }),
+    });
+    if (commitAuthRes.data?.code !== 0 || !commitAuthRes.data?.data?.auth_key) {
+      throw new MobileFriendlyError('获取夸克上传合并签名失败', 400);
+    }
+
+    const commitUrl = `https://${bucket}.${ossHost}/${obj_key}?uploadId=${upload_id}`;
+    const commitRes = await nativeHttpRequest({
+      url: commitUrl,
+      method: 'POST',
+      headers: {
+        Authorization: String(commitAuthRes.data.data.auth_key),
+        'Content-MD5': md5Xml,
+        'Content-Type': 'application/xml',
+        'x-oss-callback': callbackB64,
+        'x-oss-date': gmtDate2,
+        'x-oss-user-agent': OSS_UA,
+      },
+      body: xmlBody,
+    });
+    if (!commitRes.ok) {
+      throw new MobileFriendlyError(`夸克分片合并失败 (HTTP ${commitRes.status})`, 502);
+    }
+  } else {
+    opts.onProgress?.({
+      uploadedBytes: totalSize,
+      totalBytes: totalSize,
+      chunksDone: chunksTotal,
+      chunksTotal,
+    });
+  }
+
+  const finishRes = await nativeJson(`${QUARK_BASE}/file/upload/finish?pr=ucpro&fr=pc`, {
+    method: 'POST',
+    headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ obj_key: preData.obj_key, task_id: taskId }),
+  });
+
+  if (finishRes.data?.code !== 0 || !finishRes.data?.data?.fid) {
+    throw new MobileFriendlyError(mapQuarkError(finishRes.data?.code, `完成上传「${fileName}」失败`), 400);
+  }
+
+  const fin = finishRes.data.data;
+  const finalName = String(fin.file_name || fileName);
+  return {
+    id: String(fin.fid),
+    accountId,
+    parentId: targetFid,
+    name: finalName,
+    path: `${normalizedBase}/${finalName}`,
+    isDir: false,
+    sizeBytes: Number(fin.size || totalSize),
+    mimeType: String(fin.format_type || mimeType),
+    updatedAt: new Date().toISOString(),
+  };
 }

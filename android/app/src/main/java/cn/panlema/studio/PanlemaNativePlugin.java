@@ -53,15 +53,19 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -109,9 +113,17 @@ public class PanlemaNativePlugin extends Plugin {
                     + "})();";
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final ConcurrentHashMap<String, HttpURLConnection> activeStreams = new ConcurrentHashMap<>();
 
     @Override
     protected void handleOnDestroy() {
+        for (HttpURLConnection conn : activeStreams.values()) {
+            try {
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+        }
+        activeStreams.clear();
         executor.shutdownNow();
         super.handleOnDestroy();
     }
@@ -240,6 +252,406 @@ public class PanlemaNativePlugin extends Plugin {
                 }
             }
         });
+    }
+
+    /**
+     * Streams a cloud drive file download directly to Android cache disk in 64 KB chunks
+     * (zero Base64 across the WebView bridge, 64 KB constant RAM regardless of file size),
+     * preserving auth cookies across same-drive redirects and computing full MD5, SHA-1,
+     * and per-block MD5 slices in a single streaming pass.
+     */
+    @PluginMethod
+    public void downloadToTempFile(PluginCall call) {
+        final String startUrl = call.getString("url", "");
+        if (startUrl == null || startUrl.trim().isEmpty()) {
+            call.reject("Missing url parameter");
+            return;
+        }
+        final Context context = getContext();
+        if (context == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+
+        final JSObject headersObj = call.getObject("headers", new JSObject());
+        final String rawDrive = call.getString("driveType", "quark");
+        final String driveType = (rawDrive != null ? rawDrive : "quark").toLowerCase(Locale.US);
+        final String streamId = call.getString("streamId", "");
+        final Integer rawBlockSize = call.getInt("blockSize", 4 * 1024 * 1024);
+        final int blockSize = (rawBlockSize != null && rawBlockSize >= 256 * 1024) ? rawBlockSize : (4 * 1024 * 1024);
+        final Integer rawTimeout = call.getInt("timeoutMs", 180000);
+        final int timeoutMs = (rawTimeout != null && rawTimeout >= 5000) ? rawTimeout : 180000;
+
+        executor.execute(() -> {
+            File outFile = null;
+            HttpURLConnection conn = null;
+            boolean success = false;
+            try {
+                File transferDir = getCrossTransferTempDir(context);
+                sweepStaleTransferFiles(transferDir);
+
+                String baseUa = "";
+                String baseReferer = "";
+                String baseOrigin = "";
+                String activeCookie = "";
+                Map<String, String> extraHeaders = new LinkedHashMap<>();
+
+                if (headersObj != null) {
+                    Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        Object vObj = headersObj.opt(k);
+                        if (k == null || vObj == null) continue;
+                        String v = String.valueOf(vObj);
+                        if ("user-agent".equalsIgnoreCase(k)) {
+                            baseUa = v;
+                        } else if ("referer".equalsIgnoreCase(k)) {
+                            baseReferer = v;
+                        } else if ("origin".equalsIgnoreCase(k)) {
+                            baseOrigin = v;
+                        } else if ("cookie".equalsIgnoreCase(k)) {
+                            activeCookie = v;
+                        } else {
+                            extraHeaders.put(k, v);
+                        }
+                    }
+                }
+
+                String currentUrl = startUrl.trim();
+                int status = 0;
+
+                for (int hop = 0; hop <= 6; hop++) {
+                    URL parsed = new URL(currentUrl);
+                    conn = (HttpURLConnection) parsed.openConnection();
+                    if (streamId != null && !streamId.isEmpty()) {
+                        activeStreams.put(streamId, conn);
+                    }
+                    conn.setRequestMethod("GET");
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(timeoutMs);
+                    conn.setUseCaches(false);
+
+                    if (!baseUa.isEmpty()) {
+                        conn.setRequestProperty("User-Agent", baseUa);
+                    }
+                    for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
+                        conn.setRequestProperty(entry.getKey(), entry.getValue());
+                    }
+                    if (hop == 0 || isDriveCookieHost(driveType, parsed.getHost())) {
+                        if (!activeCookie.isEmpty()) {
+                            conn.setRequestProperty("Cookie", activeCookie);
+                        }
+                        if (!baseReferer.isEmpty()) {
+                            conn.setRequestProperty("Referer", baseReferer);
+                        }
+                        if (!baseOrigin.isEmpty()) {
+                            conn.setRequestProperty("Origin", baseOrigin);
+                        }
+                    }
+
+                    status = conn.getResponseCode();
+                    activeCookie = mergeSetCookiesHeader(activeCookie, conn.getHeaderFields());
+
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.trim().isEmpty()) {
+                            break;
+                        }
+                        currentUrl = new URL(parsed, loc.trim()).toString();
+                        continue;
+                    }
+                    break;
+                }
+
+                if (conn == null || status < 200 || status >= 300) {
+                    JSObject errRet = new JSObject();
+                    errRet.put("ok", false);
+                    errRet.put("status", status);
+                    errRet.put("error", "HTTP " + status);
+                    call.resolve(errRet);
+                    return;
+                }
+
+                outFile = new File(
+                        transferDir,
+                        "ct_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().replace("-", "") + ".part"
+                );
+
+                MessageDigest fullMd5 = MessageDigest.getInstance("MD5");
+                MessageDigest fullSha1 = MessageDigest.getInstance("SHA-1");
+                MessageDigest blockMd5 = MessageDigest.getInstance("MD5");
+                JSArray blockMd5List = new JSArray();
+
+                long totalDownloaded = 0L;
+                int currentBlockBytes = 0;
+
+                InputStream rawIn = conn.getInputStream();
+                String encoding = conn.getContentEncoding();
+                InputStream in = (encoding != null && encoding.toLowerCase(Locale.US).contains("gzip"))
+                        ? new GZIPInputStream(rawIn)
+                        : rawIn;
+
+                try (InputStream stream = in; FileOutputStream fos = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = stream.read(buf)) != -1) {
+                        if (n == 0) continue;
+                        fos.write(buf, 0, n);
+                        fullMd5.update(buf, 0, n);
+                        fullSha1.update(buf, 0, n);
+                        totalDownloaded += n;
+
+                        int pos = 0;
+                        while (pos < n) {
+                            int spaceInBlock = blockSize - currentBlockBytes;
+                            int take = Math.min(spaceInBlock, n - pos);
+                            blockMd5.update(buf, pos, take);
+                            currentBlockBytes += take;
+                            pos += take;
+                            if (currentBlockBytes == blockSize) {
+                                blockMd5List.put(bytesToHex(blockMd5.digest()));
+                                blockMd5.reset();
+                                currentBlockBytes = 0;
+                            }
+                        }
+                    }
+                    fos.flush();
+                }
+
+                if (currentBlockBytes > 0 || totalDownloaded == 0L) {
+                    blockMd5List.put(bytesToHex(blockMd5.digest()));
+                }
+
+                success = true;
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("status", status);
+                ret.put("tempPath", outFile.getAbsolutePath());
+                ret.put("sizeBytes", totalDownloaded);
+                ret.put("md5", bytesToHex(fullMd5.digest()));
+                ret.put("sha1", bytesToHex(fullSha1.digest()));
+                ret.put("blockMd5List", blockMd5List);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Native stream download failed: " + e.getMessage(), e);
+            } finally {
+                if (streamId != null && !streamId.isEmpty()) {
+                    activeStreams.remove(streamId);
+                }
+                if (conn != null) {
+                    conn.disconnect();
+                }
+                if (!success && outFile != null && outFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                }
+            }
+        });
+    }
+
+    /**
+     * Streams a byte range [offset, offset + length) directly from the temporary file on disk
+     * to a target cloud storage endpoint (raw binary PUT for Quark/UC OSS, or streaming
+     * multipart/form-data POST for Baidu PCS superfile2) with fixed-length streaming (64 KB RAM).
+     */
+    @PluginMethod
+    public void uploadTempFileChunk(PluginCall call) {
+        final String tempPath = call.getString("tempPath", "");
+        final String urlStr = call.getString("url", "");
+        if (tempPath == null || tempPath.trim().isEmpty() || urlStr == null || urlStr.trim().isEmpty()) {
+            call.reject("Missing tempPath or url parameter");
+            return;
+        }
+        final Context context = getContext();
+        if (context == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+
+        final long offset = call.getData().optLong("offset", 0L);
+        final Integer rawLen = call.getInt("length", 0);
+        final int requestedLen = rawLen != null ? rawLen : 0;
+        final String rawMethod = call.getString("method", "PUT");
+        final String method = (rawMethod != null && !rawMethod.trim().isEmpty() ? rawMethod : "PUT").toUpperCase(Locale.US);
+        final String rawMode = call.getString("mode", "raw");
+        final String mode = (rawMode != null ? rawMode : "raw").toLowerCase(Locale.US);
+        final String rawFileName = call.getString("fileName", "chunk.bin");
+        final String safeHeaderFileName = (rawFileName != null ? rawFileName : "chunk.bin")
+                .replace("\"", "_")
+                .replace("\r", "")
+                .replace("\n", "");
+        final String rawMime = call.getString("mimeType", "application/octet-stream");
+        final String mimeType = (rawMime != null && !rawMime.trim().isEmpty()) ? rawMime.trim() : "application/octet-stream";
+        final JSObject headersObj = call.getObject("headers", new JSObject());
+        final String streamId = call.getString("streamId", "");
+        final Integer rawTimeout = call.getInt("timeoutMs", 90000);
+        final int timeoutMs = (rawTimeout != null && rawTimeout >= 5000) ? rawTimeout : 90000;
+
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                File safeFile = resolveSafeTransferTempFile(context, tempPath);
+                if (safeFile == null || !safeFile.isFile()) {
+                    call.reject("Temp file not found or invalid path");
+                    return;
+                }
+                long fileLen = safeFile.length();
+                if (offset < 0L || offset > fileLen) {
+                    call.reject("Invalid chunk offset");
+                    return;
+                }
+                int actualLen = (int) Math.min((long) Math.max(0, requestedLen), fileLen - offset);
+
+                URL url = new URL(urlStr.trim());
+                conn = (HttpURLConnection) url.openConnection();
+                if (streamId != null && !streamId.isEmpty()) {
+                    activeStreams.put(streamId, conn);
+                }
+                conn.setRequestMethod(method);
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(timeoutMs);
+                conn.setUseCaches(false);
+                conn.setDoOutput(true);
+
+                if (headersObj != null) {
+                    Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        Object v = headersObj.opt(k);
+                        if (k == null || v == null) continue;
+                        if ("multipart".equals(mode) && "content-type".equalsIgnoreCase(k)) {
+                            continue;
+                        }
+                        conn.setRequestProperty(k, String.valueOf(v));
+                    }
+                }
+
+                byte[] multipartPrefix = null;
+                byte[] multipartSuffix = null;
+                if ("multipart".equals(mode)) {
+                    String boundary = "----PanlemaBoundary" + System.currentTimeMillis() + UUID.randomUUID().toString().substring(0, 8);
+                    conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                    String preStr = "--" + boundary + "\r\n"
+                            + "Content-Disposition: form-data; name=\"file\"; filename=\"" + safeHeaderFileName + "\"\r\n"
+                            + "Content-Type: " + mimeType + "\r\n\r\n";
+                    String sufStr = "\r\n--" + boundary + "--\r\n";
+                    multipartPrefix = preStr.getBytes(StandardCharsets.UTF_8);
+                    multipartSuffix = sufStr.getBytes(StandardCharsets.UTF_8);
+                    long totalBodyLen = (long) multipartPrefix.length + (long) actualLen + (long) multipartSuffix.length;
+                    conn.setFixedLengthStreamingMode(totalBodyLen);
+                } else {
+                    conn.setFixedLengthStreamingMode((long) actualLen);
+                }
+
+                try (RandomAccessFile raf = new RandomAccessFile(safeFile, "r");
+                     OutputStream os = conn.getOutputStream()) {
+                    if (multipartPrefix != null) {
+                        os.write(multipartPrefix);
+                    }
+                    raf.seek(offset);
+                    byte[] buf = new byte[65536];
+                    int remaining = actualLen;
+                    while (remaining > 0) {
+                        int read = raf.read(buf, 0, Math.min(buf.length, remaining));
+                        if (read <= 0) break;
+                        os.write(buf, 0, read);
+                        remaining -= read;
+                    }
+                    if (multipartSuffix != null) {
+                        os.write(multipartSuffix);
+                    }
+                    os.flush();
+                }
+
+                int status = conn.getResponseCode();
+                InputStream respStream = (status >= 200 && status < 400)
+                        ? conn.getInputStream()
+                        : conn.getErrorStream();
+                byte[] respBytes = readAllBytes(respStream, conn.getContentEncoding());
+
+                JSObject respHeaders = new JSObject();
+                Map<String, List<String>> headerFields = conn.getHeaderFields();
+                if (headerFields != null) {
+                    for (Map.Entry<String, List<String>> entry : headerFields.entrySet()) {
+                        String hKey = entry.getKey();
+                        List<String> hVals = entry.getValue();
+                        if (hKey == null || hVals == null || hVals.isEmpty()) continue;
+                        String lowerKey = hKey.toLowerCase(Locale.US);
+                        if (hVals.size() == 1) {
+                            respHeaders.put(lowerKey, hVals.get(0));
+                        } else {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < hVals.size(); i++) {
+                                if (i > 0) sb.append(", ");
+                                sb.append(hVals.get(i));
+                            }
+                            respHeaders.put(lowerKey, sb.toString());
+                        }
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("ok", status >= 200 && status < 300);
+                ret.put("status", status);
+                ret.put("headers", respHeaders);
+                ret.put("data", new String(respBytes, StandardCharsets.UTF_8));
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Native chunk upload failed: " + e.getMessage(), e);
+            } finally {
+                if (streamId != null && !streamId.isEmpty()) {
+                    activeStreams.remove(streamId);
+                }
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
+    }
+
+    /**
+     * Deletes a temporary cross-transfer file inside cacheDir/cross_transfer.
+     */
+    @PluginMethod
+    public void deleteTempFile(PluginCall call) {
+        final String tempPath = call.getString("tempPath", "");
+        final Context context = getContext();
+        boolean deleted = false;
+        if (context != null && tempPath != null && !tempPath.trim().isEmpty()) {
+            File safeFile = resolveSafeTransferTempFile(context, tempPath);
+            if (safeFile != null && safeFile.exists()) {
+                deleted = safeFile.delete();
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("deleted", deleted);
+        call.resolve(ret);
+    }
+
+    /**
+     * Immediately disconnects an active native download/upload HttpURLConnection on pause/cancel.
+     */
+    @PluginMethod
+    public void abortStream(PluginCall call) {
+        final String streamId = call.getString("streamId", "");
+        boolean aborted = false;
+        if (streamId != null && !streamId.isEmpty()) {
+            HttpURLConnection conn = activeStreams.remove(streamId);
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+                aborted = true;
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("aborted", aborted);
+        call.resolve(ret);
     }
 
     /**
@@ -938,6 +1350,108 @@ public class PanlemaNativePlugin extends Plugin {
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static File getCrossTransferTempDir(Context context) {
+        File dir = new File(context.getCacheDir(), "cross_transfer");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static File resolveSafeTransferTempFile(Context context, String rawPath) {
+        try {
+            File baseDir = getCrossTransferTempDir(context).getCanonicalFile();
+            File candidate = new File(rawPath.trim()).getCanonicalFile();
+            String basePrefix = baseDir.getPath() + File.separator;
+            if (candidate.getPath().startsWith(basePrefix)) {
+                return candidate;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static void sweepStaleTransferFiles(File transferDir) {
+        try {
+            File[] files = transferDir.listFiles();
+            if (files == null) return;
+            long cutoff = System.currentTimeMillis() - 2L * 3600L * 1000L;
+            for (File f : files) {
+                if (f != null && f.isFile() && f.lastModified() < cutoff) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static boolean isDriveCookieHost(String driveType, String rawHost) {
+        if (rawHost == null || rawHost.isEmpty()) return false;
+        String host = rawHost.toLowerCase(Locale.US);
+        if ("quark".equals(driveType)) {
+            return "quark.cn".equals(host) || host.endsWith(".quark.cn");
+        }
+        if ("uc".equals(driveType)) {
+            return "uc.cn".equals(host) || host.endsWith(".uc.cn");
+        }
+        if ("baidu".equals(driveType)) {
+            return "baidu.com".equals(host)
+                    || host.endsWith(".baidu.com")
+                    || "baidupcs.com".equals(host)
+                    || host.endsWith(".baidupcs.com");
+        }
+        return false;
+    }
+
+    private static String mergeSetCookiesHeader(String baseCookie, Map<String, List<String>> headerFields) {
+        if (headerFields == null || headerFields.isEmpty()) return baseCookie;
+        List<String> lines = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : headerFields.entrySet()) {
+            if ("set-cookie".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) {
+                lines.addAll(entry.getValue());
+            }
+        }
+        if (lines.isEmpty()) return baseCookie;
+
+        Map<String, String> jar = new LinkedHashMap<>();
+        if (baseCookie != null && !baseCookie.isEmpty()) {
+            for (String seg : baseCookie.split(";")) {
+                int idx = seg.indexOf('=');
+                if (idx > 0) {
+                    String k = seg.substring(0, idx).trim();
+                    String v = seg.substring(idx + 1).trim();
+                    if (!k.isEmpty()) jar.put(k, v);
+                }
+            }
+        }
+        for (String line : lines) {
+            if (line == null || line.isEmpty()) continue;
+            String first = line.split(";", 2)[0];
+            int idx = first.indexOf('=');
+            if (idx > 0) {
+                String k = first.substring(0, idx).trim();
+                String v = first.substring(idx + 1).trim();
+                if (!k.isEmpty() && !v.isEmpty()) {
+                    jar.put(k, v);
+                }
+            }
+        }
+        return serializeCookieMap(jar);
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        char[] hexChars = "0123456789abcdef".toCharArray();
+        char[] out = new char[bytes.length * 2];
+        for (int j = 0; j < bytes.length; j++) {
+            int v = bytes[j] & 0xFF;
+            out[j * 2] = hexChars[v >>> 4];
+            out[j * 2 + 1] = hexChars[v & 0x0F];
+        }
+        return new String(out);
+    }
 
     private static byte[] readAllBytes(InputStream rawStream, String contentEncoding) throws IOException {
         if (rawStream == null) {

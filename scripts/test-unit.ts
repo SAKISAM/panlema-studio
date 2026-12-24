@@ -762,7 +762,83 @@ async function runUnitTests() {
             return jsonResp({ errno: 0, result: { bdstoken: 'mob_bdstoken' } });
           }
           if (opts.url.includes('pan.baidu.com/api/create')) {
-            return jsonResp({ errno: 0, fs_id: 999, path: '/来自：分享' });
+            if (String(opts.body || '').includes('isdir=1')) {
+              const pMatch = decodeURIComponent(String(opts.body || '')).match(/path=([^&]+)/);
+              const createdPath = pMatch ? pMatch[1] : '/来自：分享';
+              return jsonResp({ errno: 0, fs_id: 999, path: createdPath });
+            }
+            const pMatch = decodeURIComponent(String(opts.body || '')).match(/path=([^&]+)/);
+            const filePath = pMatch ? pMatch[1] : '/手机跨盘/提示词优化文字版.docx';
+            return jsonResp({ errno: 0, fs_id: 1888, path: filePath, size: 11264 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            return jsonResp({ errno: 0, uploadid: 'mob_bd_upload_1', return_type: 1, block_list: [0] });
+          }
+          if (opts.url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return jsonResp({ servers: [{ server: 'https://nj02ct01.pcs.baidu.com' }] });
+          }
+          if (opts.url.includes('nj02ct01.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+            return jsonResp({ md5: 'mob_pcs_slice_md5_01' });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+            return jsonResp({ code: 0, data: {} }, 200, ['__puus=mob_refreshed_puus; Domain=.quark.cn; Path=/']);
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+            if (opts.url.includes('pdir_fid=q_mob_folder_test')) {
+              return jsonResp({
+                code: 0,
+                metadata: { _total: 1 },
+                data: {
+                  list: [
+                    {
+                      fid: 'q_mob_docx_1',
+                      file_name: '提示词优化文字版.docx',
+                      dir: false,
+                      file_type: 1,
+                      size: 24,
+                    },
+                  ],
+                },
+              });
+            }
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            return jsonResp({
+              code: 0,
+              data: [
+                {
+                  fid: 'q_mob_docx_1',
+                  file_name: '提示词优化文字版.docx',
+                  size: 24,
+                  download_url: 'https://dl-mob.quark.cn/redirect_file_1',
+                },
+              ],
+            });
+          }
+          if (opts.url === 'https://dl-mob.quark.cn/redirect_file_1') {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://cdn-mob.pds.quark.cn/real_docx_bytes' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url === 'https://cdn-mob.pds.quark.cn/real_docx_bytes') {
+            const cookieHdr = opts.headers?.Cookie || opts.headers?.cookie || '';
+            if (!cookieHdr.includes('__puus=mob_refreshed_puus')) {
+              return { status: 403, ok: false, finalUrl: opts.url, headers: {}, setCookies: [], data: '' };
+            }
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: { 'content-type': 'application/octet-stream' },
+              setCookies: [],
+              data: Buffer.from('Panlema Mobile Cross Doc').toString('base64'),
+            };
           }
           if (opts.url.includes('pan.baidu.com/api/list')) {
             return jsonResp({
@@ -807,32 +883,48 @@ async function runUnitTests() {
       assert.equal(quarkBind.status, 201);
       const mobQuarkId = quarkBind.data.account.id;
 
-      // 1) Real cross-transfer on Android MUST NOT fake success!
-      const fakeCheckJob = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+      // 1) Real streaming cross-transfer on Android (Quark folder -> Baidu dynamic PCS multipart upload)
+      const realMobJobRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
         method: 'POST',
         body: JSON.stringify({
           sourceAccountId: mobQuarkId,
           targetAccountId: mobBaiduId,
-          targetDirPath: '/跨盘',
-          fileIds: ['any_file_1'],
+          targetDirPath: '/手机跨盘接收',
+          fileIds: ['q_mob_folder_test'],
+          sourceItems: [
+            {
+              id: 'q_mob_folder_test',
+              name: '盘了嘛测试',
+              path: '/来自：分享/盘了嘛测试',
+              isDir: true,
+              sizeBytes: 0,
+            },
+          ],
+          waitForCompletion: true,
         }),
       });
-      assert.equal(fakeCheckJob.ok, false, 'Mobile router MUST NOT fake success for real cross-transfer');
-      assert.equal(fakeCheckJob.status, 400);
-      assert.ok(String(fakeCheckJob.data.error).includes('移动端'));
-      assert.equal(getMobileStore().crossTransferJobs.length, 0, 'Must not insert fake crossTransferJob');
+      assert.equal(realMobJobRes.ok, true, 'Android real Quark -> Baidu streaming cross-transfer should succeed');
+      assert.equal(realMobJobRes.status, 201);
+      assert.equal(realMobJobRes.data.job.status, 'success');
+      assert.equal(realMobJobRes.data.job.completedFiles, 1);
+      assert.equal(realMobJobRes.data.job.items[0].targetPath, '/手机跨盘接收/盘了嘛测试/提示词优化文字版.docx');
 
-      const fakeCheckDirect = await handleMobileApiRequest('/api/cross-transfer', {
+      // Unsupported drive (e.g. alipan) on Android MUST still reject honestly without fake job
+      const aliBind = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'alipan', mode: 'real', name: '手机阿里号', cookie: 'ali_token_1234567890123456' }),
+      });
+      const unsupportedRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
         method: 'POST',
         body: JSON.stringify({
-          sourceAccountId: mobQuarkId,
+          sourceAccountId: aliBind.data.account.id,
           targetAccountId: mobBaiduId,
           targetDirPath: '/跨盘',
           fileIds: ['any_file_1'],
         }),
       });
-      assert.equal(fakeCheckDirect.ok, false);
-      assert.equal(fakeCheckDirect.status, 400);
+      assert.equal(unsupportedRes.ok, false);
+      assert.equal(unsupportedRes.status, 400);
 
       // 2) Sandbox -> Sandbox on Android DOES perform real recursive copy
       const nestedDir = mobileSandbox.ensureSandboxFolderPath('acc_sandbox_quark', '/手机多层/子层');

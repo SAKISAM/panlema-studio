@@ -7,6 +7,14 @@ import type {
 } from '@shared/types';
 import * as baiduClient from './baiduClient';
 import {
+  controlMobileCrossTransferJob,
+  createMobileUcFolder,
+  deleteMobileCrossTransferJob,
+  listMobileUcFiles,
+  startMobileCrossTransferJob,
+  verifyMobileUcAccount,
+} from './crossTransferClient';
+import {
   activateMobileLicense,
   assertMobileVip,
   deactivateMobileLicense,
@@ -256,6 +264,7 @@ export async function handleMobileApiRequest(
       let check = { ok: acc.cookie.length >= 20, nickname: acc.nickname, usedBytes: acc.usedBytes, totalBytes: acc.totalBytes, message: '凭证已保存' };
       if (acc.driveType === 'quark') check = await quarkClient.verifyQuarkAccount(acc.cookie);
       else if (acc.driveType === 'baidu') check = await baiduClient.verifyBaiduAccount(acc.cookie);
+      else if (acc.driveType === 'uc') check = await verifyMobileUcAccount(acc.cookie);
       acc.status = check.ok ? 'online' : 'expired';
       acc.statusMessage = check.message;
       if (check.ok) {
@@ -286,10 +295,12 @@ export async function handleMobileApiRequest(
         files = sandbox.listSandboxFiles(acc.id, parentId);
       } else if (acc.driveType === 'quark') {
         files = await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath);
+      } else if (acc.driveType === 'uc') {
+        files = await listMobileUcFiles(acc.cookie, acc.id, parentId, dirPath);
       } else if (acc.driveType === 'baidu') {
         files = await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath);
       } else {
-        throw new MobileFriendlyError(`${DRIVE_NAMES[acc.driveType]}暂不支持实时目录浏览，请使用夸克或百度网盘`, 400);
+        throw new MobileFriendlyError(`${DRIVE_NAMES[acc.driveType]}暂不支持实时目录浏览，请使用夸克、百度或 UC 网盘`, 400);
       }
       const annotated = files.map((f) => {
         const ad = detectAdFile(f, store.settings);
@@ -313,6 +324,10 @@ export async function handleMobileApiRequest(
         const qParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
         const qPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
         files = (await quarkClient.listQuarkFiles(acc.cookie, acc.id, qParent, qPath)).filter((f) => f.isDir);
+      } else if (acc.driveType === 'uc') {
+        const uParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
+        const uPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
+        files = (await listMobileUcFiles(acc.cookie, acc.id, uParent, uPath)).filter((f) => f.isDir);
       } else if (acc.driveType === 'baidu') {
         const bdPath = rawParentPath
           ? rawParentPath === 'root'
@@ -373,6 +388,27 @@ export async function handleMobileApiRequest(
               updatedAt: now,
             },
             message: `已在夸克云端创建文件夹「${name}」`,
+          },
+          201
+        );
+      }
+      if (acc.driveType === 'uc') {
+        const created = await createMobileUcFolder(acc.cookie, parentId, name);
+        const base = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+        return ok(
+          {
+            folder: {
+              id: created.fid,
+              accountId: acc.id,
+              parentId,
+              name,
+              path: `${base}/${name}`,
+              isDir: true,
+              sizeBytes: 0,
+              mimeType: 'inode/directory',
+              updatedAt: now,
+            },
+            message: `已在 UC 网盘创建文件夹「${name}」`,
           },
           201
         );
@@ -842,29 +878,24 @@ export async function handleMobileApiRequest(
     }
 
     if (method === 'POST' && path === '/api/cross-transfer') {
-      const src = findAccount(String(body?.sourceAccountId || ''));
-      const dst = findAccount(String(body?.targetAccountId || ''));
-      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
-      const targetDirPath = String(body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
-      if (src.id === dst.id) throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
-      if (fileIds.length === 0) throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
-      if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-        throw new MobileFriendlyError(
-          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘中转（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端跨网盘搬运中心执行真实跨盘搬运，或在体验沙盒账号间测试`,
-          400
-        );
-      }
-      const res = sandbox.sandboxCopyCrossDrive({
-        sourceAccountId: src.id,
-        fileIds,
-        targetAccountId: dst.id,
-        targetDirPath,
+      assertMobileVip('跨网盘搬运');
+      const started = await startMobileCrossTransferJob({
+        sourceAccountId: String(body?.sourceAccountId || ''),
+        targetAccountId: String(body?.targetAccountId || ''),
+        targetDirPath: String(body?.targetDirPath || '/我的推广资源/跨盘搬运'),
+        fileIds: Array.isArray(body?.fileIds) ? body.fileIds : [],
+        sourceItems: Array.isArray(body?.sourceItems) ? body.sourceItems : undefined,
+        concurrency: Number(body?.concurrency || 2),
+        waitForCompletion: true,
       });
-      const summary = `已将 ${res.copiedFiles.length} 个文件${res.copiedDirs.length > 0 ? `（含 ${res.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${res.targetFolderPath}`;
+      if (started.job.status === 'failed') {
+        throw new MobileFriendlyError(started.message, 502);
+      }
       return ok({
-        copiedCount: res.copiedFiles.length,
-        targetFolderPath: res.targetFolderPath,
-        message: summary,
+        copiedCount: started.job.completedFiles,
+        targetFolderPath: started.job.targetDirPath,
+        job: started.job,
+        message: started.message,
       });
     }
 
@@ -873,105 +904,32 @@ export async function handleMobileApiRequest(
     }
     if (method === 'POST' && path === '/api/cross-transfer-jobs') {
       assertMobileVip('跨网盘搬运');
-      const src = findAccount(String(body?.sourceAccountId || ''));
-      const dst = findAccount(String(body?.targetAccountId || ''));
-      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
-      const targetDirPath = String(body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
-      const concurrency = Math.min(8, Math.max(1, Number(body?.concurrency || 2)));
-
-      if (src.id === dst.id) {
-        throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
-      }
-      if (fileIds.length === 0) {
-        throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
-      }
-      if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-        throw new MobileFriendlyError(
-          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘流式搬运（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端（macOS/Windows）执行真实跨盘搬运，或在体验沙盒账号间测试`,
-          400
-        );
-      }
-
-      const copied = sandbox.sandboxCopyCrossDrive({
-        sourceAccountId: src.id,
-        fileIds,
-        targetAccountId: dst.id,
-        targetDirPath,
+      const started = await startMobileCrossTransferJob({
+        sourceAccountId: String(body?.sourceAccountId || ''),
+        targetAccountId: String(body?.targetAccountId || ''),
+        targetDirPath: String(body?.targetDirPath || '/我的推广资源/跨盘搬运'),
+        fileIds: Array.isArray(body?.fileIds) ? body.fileIds : [],
+        sourceItems: Array.isArray(body?.sourceItems) ? body.sourceItems : undefined,
+        concurrency: Number(body?.concurrency || 2),
+        waitForCompletion: Boolean(body?.waitForCompletion),
       });
-      if (copied.copiedFiles.length === 0 && copied.copiedDirs.length === 0) {
-        throw new MobileFriendlyError('未在来源沙盒账号中找到选中的文件或目录，请刷新后重新选择', 400);
-      }
-
-      const items = copied.copiedFiles.map((f) => ({
-        fileId: f.id,
-        sourceFileId: f.id,
-        sourcePath: f.path,
-        relativePath: f.path.startsWith(copied.targetFolderPath)
-          ? f.path.slice(copied.targetFolderPath.length).replace(/^\/+/, '') || f.name
-          : f.name,
-        targetPath: f.path,
-        fileName: f.name,
-        sizeBytes: f.sizeBytes,
-        mimeType: f.mimeType,
-        chunksTotal: 1,
-        chunksDone: 1,
-        progress: 100,
-        status: 'done' as const,
-        message: '沙盒递归搬运完成',
-      }));
-      const totalBytes = items.reduce((s, it) => s + it.sizeBytes, 0);
-      const summary = `已将 ${items.length} 个文件${copied.copiedDirs.length > 0 ? `（含 ${copied.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${copied.targetFolderPath}`;
-
-      const job = {
-        id: genId('ctj'),
-        sourceAccountId: src.id,
-        sourceAccountName: src.name,
-        sourceDrive: src.driveType,
-        targetAccountId: dst.id,
-        targetAccountName: dst.name,
-        targetDrive: dst.driveType,
-        targetDirPath: copied.targetFolderPath,
-        status: 'success' as const,
-        totalFiles: items.length,
-        completedFiles: items.length,
-        totalBytes,
-        transferredBytes: totalBytes,
-        concurrency,
-        items,
-        summary,
-        createdAt: now,
-        updatedAt: now,
-      };
-      store.crossTransferJobs.unshift(job);
-      persistMobileStore();
-      return ok({ job, message: summary }, 201);
+      return ok({ job: started.job, message: started.message }, 201);
     }
 
     const crossJobMatch = path.match(/^\/api\/cross-transfer-jobs\/([^/]+)$/);
     if (method === 'PATCH' && crossJobMatch) {
       assertMobileVip('跨网盘搬运');
-      const job = store.crossTransferJobs.find((j) => j.id === crossJobMatch[1]);
-      if (!job) throw new MobileFriendlyError('找不到该跨盘搬运任务', 404);
-      const action = String(body?.action || '');
-      if (action === 'pause') {
-        job.status = 'paused';
-        job.summary = '任务已手动暂停';
-      } else if (action === 'resume' || action === 'retry') {
-        const src = store.accounts.find((a) => a.id === job.sourceAccountId);
-        const dst = store.accounts.find((a) => a.id === job.targetAccountId);
-        if (src?.mode !== 'sandbox' || dst?.mode !== 'sandbox') {
-          throw new MobileFriendlyError('移动端不支持恢复/重试真实网盘跨盘流式搬运，请使用桌面端', 400);
-        }
-        job.status = 'success';
-        job.summary = `沙盒任务已${action === 'retry' ? '重试校验' : '恢复完成'}`;
+      const action = String(body?.action || '') as 'pause' | 'resume' | 'retry';
+      if (!['pause', 'resume', 'retry'].includes(action)) {
+        throw new MobileFriendlyError('无效的跨盘任务控制指令', 400);
       }
-      job.updatedAt = now;
-      persistMobileStore();
-      return ok({ job, message: job.summary });
+      const controlled = await controlMobileCrossTransferJob(crossJobMatch[1], action, {
+        waitForCompletion: Boolean(body?.waitForCompletion),
+      });
+      return ok({ job: controlled.job, message: controlled.message });
     }
     if (method === 'DELETE' && crossJobMatch) {
-      store.crossTransferJobs = store.crossTransferJobs.filter((j) => j.id !== crossJobMatch[1]);
-      persistMobileStore();
+      deleteMobileCrossTransferJob(crossJobMatch[1]);
       return ok({ ok: true });
     }
 
