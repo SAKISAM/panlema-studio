@@ -8,7 +8,7 @@ import type {
 } from '@shared/types';
 import { assertMobileVip } from './licenseService';
 import { getMobileStore, persistMobileStore } from './storage';
-import { genId, MobileFriendlyError } from './utils';
+import { cloneMobilePayload, genId, MobileFriendlyError } from './utils';
 
 export interface MobileRouteResponse {
   status: number;
@@ -17,7 +17,7 @@ export interface MobileRouteResponse {
 }
 
 function ok(data: any, status = 200): MobileRouteResponse {
-  return { status, ok: true, data };
+  return { status, ok: true, data: cloneMobilePayload(data) };
 }
 
 export async function handleMobilePushRoute(

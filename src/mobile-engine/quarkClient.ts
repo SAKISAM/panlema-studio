@@ -5,7 +5,7 @@ import { MobileFriendlyError } from './utils';
 
 const QUARK_BASE = 'https://drive-pc.quark.cn/1/clouddrive';
 const DEFAULT_UA =
-  'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const OSS_UA = 'aliyun-sdk-js/6.6.1 Chrome 98.0.4758.80 on Windows 10 64-bit';
 
 function buildHeaders(cookie?: string, extra?: Record<string, string>): Record<string, string> {
@@ -966,6 +966,8 @@ export async function uploadQuarkTempFile(
       }
 
       const putUrl = `https://${bucket}.${ossHost}/${obj_key}?partNumber=${partNumber}&uploadId=${upload_id}`;
+      const chunkBaseOffset = offset;
+      const currentPartIdx = partNumber - 1;
       const putRes = await nativeUploadTempFileChunk({
         tempPath: source.tempPath,
         offset,
@@ -981,7 +983,15 @@ export async function uploadQuarkTempFile(
           'x-oss-date': gmtDate,
           'x-oss-user-agent': OSS_UA,
         },
-        timeoutMs: 90000,
+        timeoutMs: 60000,
+        onProgress: (evt) => {
+          opts.onProgress?.({
+            uploadedBytes: Math.min(totalSize, chunkBaseOffset + Math.max(0, evt.loadedBytes)),
+            totalBytes: totalSize,
+            chunksDone: currentPartIdx,
+            chunksTotal,
+          });
+        },
       });
 
       const etag = putRes.headers?.etag || putRes.headers?.ETag;

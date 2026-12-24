@@ -23,7 +23,7 @@ import {
   writeMobileLog,
   type StoredAccountRecord,
 } from './storage';
-import { DRIVE_NAMES, genId, MobileFriendlyError } from './utils';
+import { DRIVE_NAMES, formatMobileBytes, genId, MobileFriendlyError } from './utils';
 
 export const MOBILE_REAL_CROSS_DRIVES = new Set<DriveType>(['quark', 'baidu', 'uc']);
 
@@ -664,12 +664,13 @@ function updateMobileJobSnapshot(
   const job = store.crossTransferJobs.find((j) => j.id === jobId);
   if (!job) return undefined;
 
+  const snapshotItems = items.map((it) => ({ ...it }));
   job.status = status;
-  job.items = items;
-  job.totalFiles = items.length;
-  job.completedFiles = items.filter((i) => i.status === 'done').length;
-  job.totalBytes = items.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
-  job.transferredBytes = items.reduce((s, it) => {
+  job.items = snapshotItems;
+  job.totalFiles = snapshotItems.length;
+  job.completedFiles = snapshotItems.filter((i) => i.status === 'done').length;
+  job.totalBytes = snapshotItems.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+  job.transferredBytes = snapshotItems.reduce((s, it) => {
     if (it.status === 'done') return s + Number(it.sizeBytes || 0);
     if (it.status === 'transferring') {
       return s + Math.round((Number(it.sizeBytes || 0) * Number(it.progress || 0)) / 100);
@@ -749,6 +750,24 @@ function launchMobileJobExecution(
             let dlInfo = await resolveDownloadInfo(src, sourceId, sourcePath);
 
             const dlStreamId = `${streamBaseId}_dl`;
+            const onDlProgress = (evt: { loadedBytes: number; totalBytes: number }) => {
+              const knownTotal = evt.totalBytes > 0 ? evt.totalBytes : Number(item.sizeBytes || 0);
+              if (knownTotal > 0) {
+                item.sizeBytes = Math.max(item.sizeBytes, knownTotal);
+                const dlPct = Math.min(44, Math.round((evt.loadedBytes / knownTotal) * 44));
+                item.progress = Math.max(item.progress, 5 + dlPct);
+                item.message = `正在从「${DRIVE_NAMES[src.driveType]}」流式拉取 (${formatMobileBytes(evt.loadedBytes)} / ${formatMobileBytes(knownTotal)})...`;
+              } else {
+                item.message = `正在从「${DRIVE_NAMES[src.driveType]}」流式拉取 (已接收 ${formatMobileBytes(evt.loadedBytes)})...`;
+              }
+              updateMobileJobSnapshot(
+                jobId,
+                'running',
+                items,
+                `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`
+              );
+            };
+
             runtime.activeStreamIds.add(dlStreamId);
             let dlRes = await nativeDownloadToTempFile({
               url: dlInfo.downloadUrl,
@@ -756,7 +775,8 @@ function launchMobileJobExecution(
               driveType: src.driveType as 'quark' | 'uc' | 'baidu',
               streamId: dlStreamId,
               blockSize: 4 * 1024 * 1024,
-              timeoutMs: 180000,
+              timeoutMs: 45000,
+              onProgress: onDlProgress,
             }).finally(() => {
               runtime.activeStreamIds.delete(dlStreamId);
             });
@@ -772,7 +792,8 @@ function launchMobileJobExecution(
                 driveType: src.driveType as 'quark' | 'uc',
                 streamId: retryId,
                 blockSize: 4 * 1024 * 1024,
-                timeoutMs: 180000,
+                timeoutMs: 45000,
+                onProgress: onDlProgress,
               }).finally(() => {
                 runtime.activeStreamIds.delete(retryId);
               });
@@ -784,8 +805,9 @@ function launchMobileJobExecution(
             }
 
             if (!dlRes.ok || !dlRes.tempPath) {
+              const detail = dlRes.error ? `：${dlRes.error}` : '';
               throw new MobileFriendlyError(
-                `从「${DRIVE_NAMES[src.driveType]}」下载「${item.fileName}」失败 (HTTP ${dlRes.status}，可能受网盘直链鉴权限制)`,
+                `从「${DRIVE_NAMES[src.driveType]}」下载「${item.fileName}」失败 (HTTP ${dlRes.status}${detail})`,
                 502
               );
             }
@@ -830,10 +852,10 @@ function launchMobileJobExecution(
             chunksTotal: number;
           }) => {
             const upPct = info.totalBytes > 0 ? Math.round((info.uploadedBytes / info.totalBytes) * 50) : 50;
-            item.progress = Math.min(99, 50 + upPct);
+            item.progress = Math.min(99, Math.max(item.progress, 50 + upPct));
             item.chunksTotal = Math.max(1, info.chunksTotal);
             item.chunksDone = info.chunksDone;
-            item.message = `正在分片直传至「${DRIVE_NAMES[dst.driveType]}」(${info.chunksDone}/${info.chunksTotal})...`;
+            item.message = `正在分片直传至「${DRIVE_NAMES[dst.driveType]}」(${info.chunksDone}/${info.chunksTotal} 分片 · ${formatMobileBytes(info.uploadedBytes)} / ${formatMobileBytes(info.totalBytes)})...`;
             updateMobileJobSnapshot(
               jobId,
               'running',

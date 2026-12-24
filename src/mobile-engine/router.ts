@@ -45,6 +45,7 @@ import {
   applyAdvancedRename,
   buildRenamePreview,
   cleanFileName,
+  cloneMobilePayload,
   detectAdFile,
   detectDriveFromUrl,
   DRIVE_NAMES,
@@ -55,7 +56,7 @@ import {
 } from './utils';
 
 function ok(data: any, status = 200): MobileRouteResponse {
-  return { status, ok: true, data };
+  return { status, ok: true, data: cloneMobilePayload(data) };
 }
 
 function findAccount(id: string): StoredAccountRecord {

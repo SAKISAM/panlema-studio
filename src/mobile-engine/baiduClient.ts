@@ -4,7 +4,7 @@ import { nativeHttpRequest, nativeUploadTempFileChunk } from './nativeBridge';
 import { MobileFriendlyError } from './utils';
 
 const DEFAULT_UA =
-  'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BAIDU_APP_ID = '250528';
 
 function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Record<string, string> {
@@ -1237,6 +1237,8 @@ export async function uploadBaiduTempFile(
       const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
       const partUrl = `${pcsHost}/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
 
+      const chunkBaseUploaded = uploadedBytes;
+      const chunkDoneBefore = doneCount;
       const partRes = await nativeUploadTempFileChunk({
         tempPath: source.tempPath,
         offset: start,
@@ -1248,7 +1250,15 @@ export async function uploadBaiduTempFile(
         mimeType,
         streamId: opts.streamIdPrefix ? `${opts.streamIdPrefix}_b${partSeq}` : undefined,
         headers: buildBaiduHeaders(cookie),
-        timeoutMs: 90000,
+        timeoutMs: 60000,
+        onProgress: (evt) => {
+          opts.onProgress?.({
+            uploadedBytes: Math.min(totalSize, chunkBaseUploaded + Math.max(0, evt.loadedBytes)),
+            totalBytes: totalSize,
+            chunksDone: chunkDoneBefore,
+            chunksTotal: blockIndices.length,
+          });
+        },
       });
 
       const partData = parseJsonSafe(partRes.data || '');

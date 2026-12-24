@@ -148,9 +148,8 @@ public class PanlemaNativePlugin extends Plugin {
         final String bodyBase64 = call.getString("bodyBase64", null);
         final String rawRespType = call.getString("responseType", "text");
         final String responseType = (rawRespType != null ? rawRespType : "text").toLowerCase(Locale.US);
-        final boolean followRedirects = Boolean.TRUE.equals(call.getBoolean("followRedirects", true));
-        final Integer rawTimeout = call.getInt("timeoutMs", 15000);
-        final int timeoutMs = rawTimeout != null ? rawTimeout : 15000;
+        final boolean followRedirects = call.getData().optBoolean("followRedirects", true);
+        final int timeoutMs = Math.max(2000, call.getData().optInt("timeoutMs", 15000));
 
         executor.execute(() -> {
             HttpURLConnection conn = null;
@@ -159,8 +158,8 @@ public class PanlemaNativePlugin extends Plugin {
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod(method);
                 conn.setInstanceFollowRedirects(followRedirects);
-                conn.setConnectTimeout(Math.max(2000, timeoutMs));
-                conn.setReadTimeout(Math.max(2000, timeoutMs));
+                conn.setConnectTimeout(Math.min(15000, timeoutMs));
+                conn.setReadTimeout(timeoutMs);
                 conn.setUseCaches(false);
 
                 if (headersObj != null) {
@@ -244,8 +243,9 @@ public class PanlemaNativePlugin extends Plugin {
                 ret.put("setCookies", setCookies);
                 ret.put("data", dataOut);
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject("Native HTTP request failed: " + e.getMessage(), e);
+            } catch (Throwable t) {
+                Exception err = (t instanceof Exception) ? (Exception) t : new RuntimeException(t);
+                call.reject("Native HTTP request failed: " + t.getMessage(), err);
             } finally {
                 if (conn != null) {
                     conn.disconnect();
@@ -277,10 +277,10 @@ public class PanlemaNativePlugin extends Plugin {
         final String rawDrive = call.getString("driveType", "quark");
         final String driveType = (rawDrive != null ? rawDrive : "quark").toLowerCase(Locale.US);
         final String streamId = call.getString("streamId", "");
-        final Integer rawBlockSize = call.getInt("blockSize", 4 * 1024 * 1024);
-        final int blockSize = (rawBlockSize != null && rawBlockSize >= 256 * 1024) ? rawBlockSize : (4 * 1024 * 1024);
-        final Integer rawTimeout = call.getInt("timeoutMs", 180000);
-        final int timeoutMs = (rawTimeout != null && rawTimeout >= 5000) ? rawTimeout : 180000;
+        final int rawBlockSize = call.getData().optInt("blockSize", 4 * 1024 * 1024);
+        final int blockSize = rawBlockSize >= 256 * 1024 ? rawBlockSize : (4 * 1024 * 1024);
+        final int rawTimeout = call.getData().optInt("timeoutMs", 60000);
+        final int readTimeoutMs = Math.min(Math.max(15000, rawTimeout), 45000);
 
         executor.execute(() -> {
             File outFile = null;
@@ -328,9 +328,10 @@ public class PanlemaNativePlugin extends Plugin {
                     }
                     conn.setRequestMethod("GET");
                     conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(timeoutMs);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(readTimeoutMs);
                     conn.setUseCaches(false);
+                    conn.setRequestProperty("Accept-Encoding", "identity");
 
                     if (!baseUa.isEmpty()) {
                         conn.setRequestProperty("User-Agent", baseUa);
@@ -367,12 +368,36 @@ public class PanlemaNativePlugin extends Plugin {
                 }
 
                 if (conn == null || status < 200 || status >= 300) {
+                    String errSnippet = "";
+                    if (conn != null) {
+                        try {
+                            byte[] errBytes = readAllBytes(conn.getErrorStream(), conn.getContentEncoding());
+                            if (errBytes.length > 0) {
+                                String txt = new String(errBytes, StandardCharsets.UTF_8).trim();
+                                errSnippet = txt.length() > 180 ? txt.substring(0, 180) : txt;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
                     JSObject errRet = new JSObject();
                     errRet.put("ok", false);
                     errRet.put("status", status);
-                    errRet.put("error", "HTTP " + status);
+                    errRet.put("error", errSnippet.isEmpty() ? ("HTTP " + status) : ("HTTP " + status + ": " + errSnippet));
                     call.resolve(errRet);
                     return;
+                }
+
+                long expectedTotalBytes = -1L;
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        expectedTotalBytes = conn.getContentLengthLong();
+                    } else {
+                        String cl = conn.getHeaderField("Content-Length");
+                        if (cl != null && !cl.trim().isEmpty()) {
+                            expectedTotalBytes = Long.parseLong(cl.trim());
+                        }
+                    }
+                } catch (Exception ignored) {
                 }
 
                 outFile = new File(
@@ -387,6 +412,7 @@ public class PanlemaNativePlugin extends Plugin {
 
                 long totalDownloaded = 0L;
                 int currentBlockBytes = 0;
+                long lastProgressEmitMs = 0L;
 
                 InputStream rawIn = conn.getInputStream();
                 String encoding = conn.getContentEncoding();
@@ -417,8 +443,20 @@ public class PanlemaNativePlugin extends Plugin {
                                 currentBlockBytes = 0;
                             }
                         }
+
+                        if (streamId != null && !streamId.isEmpty()) {
+                            long nowMs = System.nanoTime() / 1_000_000L;
+                            if (nowMs - lastProgressEmitMs >= 380L) {
+                                lastProgressEmitMs = nowMs;
+                                emitStreamProgress(streamId, "download", totalDownloaded, expectedTotalBytes);
+                            }
+                        }
                     }
                     fos.flush();
+                }
+
+                if (streamId != null && !streamId.isEmpty()) {
+                    emitStreamProgress(streamId, "download", totalDownloaded, totalDownloaded);
                 }
 
                 if (currentBlockBytes > 0 || totalDownloaded == 0L) {
@@ -435,8 +473,9 @@ public class PanlemaNativePlugin extends Plugin {
                 ret.put("sha1", bytesToHex(fullSha1.digest()));
                 ret.put("blockMd5List", blockMd5List);
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject("Native stream download failed: " + e.getMessage(), e);
+            } catch (Throwable t) {
+                Exception err = (t instanceof Exception) ? (Exception) t : new RuntimeException(t);
+                call.reject("Native stream download failed: " + t.getMessage(), err);
             } finally {
                 if (streamId != null && !streamId.isEmpty()) {
                     activeStreams.remove(streamId);
@@ -472,8 +511,7 @@ public class PanlemaNativePlugin extends Plugin {
         }
 
         final long offset = call.getData().optLong("offset", 0L);
-        final Integer rawLen = call.getInt("length", 0);
-        final int requestedLen = rawLen != null ? rawLen : 0;
+        final int requestedLen = Math.max(0, call.getData().optInt("length", 0));
         final String rawMethod = call.getString("method", "PUT");
         final String method = (rawMethod != null && !rawMethod.trim().isEmpty() ? rawMethod : "PUT").toUpperCase(Locale.US);
         final String rawMode = call.getString("mode", "raw");
@@ -487,8 +525,8 @@ public class PanlemaNativePlugin extends Plugin {
         final String mimeType = (rawMime != null && !rawMime.trim().isEmpty()) ? rawMime.trim() : "application/octet-stream";
         final JSObject headersObj = call.getObject("headers", new JSObject());
         final String streamId = call.getString("streamId", "");
-        final Integer rawTimeout = call.getInt("timeoutMs", 90000);
-        final int timeoutMs = (rawTimeout != null && rawTimeout >= 5000) ? rawTimeout : 90000;
+        final int rawTimeout = call.getData().optInt("timeoutMs", 60000);
+        final int readTimeoutMs = Math.min(Math.max(15000, rawTimeout), 60000);
 
         executor.execute(() -> {
             HttpURLConnection conn = null;
@@ -503,7 +541,7 @@ public class PanlemaNativePlugin extends Plugin {
                     call.reject("Invalid chunk offset");
                     return;
                 }
-                int actualLen = (int) Math.min((long) Math.max(0, requestedLen), fileLen - offset);
+                int actualLen = (int) Math.min((long) requestedLen, fileLen - offset);
 
                 URL url = new URL(urlStr.trim());
                 conn = (HttpURLConnection) url.openConnection();
@@ -512,8 +550,8 @@ public class PanlemaNativePlugin extends Plugin {
                 }
                 conn.setRequestMethod(method);
                 conn.setInstanceFollowRedirects(true);
-                conn.setConnectTimeout(20000);
-                conn.setReadTimeout(timeoutMs);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(readTimeoutMs);
                 conn.setUseCaches(false);
                 conn.setDoOutput(true);
 
@@ -555,11 +593,20 @@ public class PanlemaNativePlugin extends Plugin {
                     raf.seek(offset);
                     byte[] buf = new byte[65536];
                     int remaining = actualLen;
+                    long lastProgressEmitMs = 0L;
                     while (remaining > 0) {
                         int read = raf.read(buf, 0, Math.min(buf.length, remaining));
                         if (read <= 0) break;
                         os.write(buf, 0, read);
                         remaining -= read;
+
+                        if (streamId != null && !streamId.isEmpty()) {
+                            long nowMs = System.nanoTime() / 1_000_000L;
+                            if (nowMs - lastProgressEmitMs >= 380L) {
+                                lastProgressEmitMs = nowMs;
+                                emitStreamProgress(streamId, "upload", (long) (actualLen - remaining), (long) actualLen);
+                            }
+                        }
                     }
                     if (multipartSuffix != null) {
                         os.write(multipartSuffix);
@@ -600,8 +647,9 @@ public class PanlemaNativePlugin extends Plugin {
                 ret.put("headers", respHeaders);
                 ret.put("data", new String(respBytes, StandardCharsets.UTF_8));
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject("Native chunk upload failed: " + e.getMessage(), e);
+            } catch (Throwable t) {
+                Exception err = (t instanceof Exception) ? (Exception) t : new RuntimeException(t);
+                call.reject("Native chunk upload failed: " + t.getMessage(), err);
             } finally {
                 if (streamId != null && !streamId.isEmpty()) {
                     activeStreams.remove(streamId);
@@ -1350,6 +1398,18 @@ public class PanlemaNativePlugin extends Plugin {
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private void emitStreamProgress(String streamId, String phase, long loadedBytes, long totalBytes) {
+        try {
+            JSObject prog = new JSObject();
+            prog.put("streamId", streamId);
+            prog.put("phase", phase);
+            prog.put("loadedBytes", loadedBytes);
+            prog.put("totalBytes", totalBytes);
+            notifyListeners("streamProgress", prog);
+        } catch (Throwable ignored) {
+        }
+    }
 
     private static File getCrossTransferTempDir(Context context) {
         File dir = new File(context.getCacheDir(), "cross_transfer");

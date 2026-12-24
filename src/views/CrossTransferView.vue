@@ -111,7 +111,8 @@ watch(targetDirPath, (val) => {
 });
 
 function ensurePollingIfRunning() {
-  const hasRunning = rawJobs.value.some((j) => j.status === 'running');
+  const hasRunning =
+    rawJobs.value.some((j) => j.status === 'running') || detailJob.value?.status === 'running';
   if (hasRunning && !pollTimer) {
     pollTimer = setInterval(async () => {
       try {
@@ -121,14 +122,16 @@ function ensurePollingIfRunning() {
           const updated = jobRes.jobs.find((j) => j.id === detailJob.value!.id);
           if (updated) detailJob.value = updated;
         }
-        if (!jobRes.jobs.some((j) => j.status === 'running') && pollTimer) {
+        const stillRunning =
+          jobRes.jobs.some((j) => j.status === 'running') || detailJob.value?.status === 'running';
+        if (!stillRunning && pollTimer) {
           clearInterval(pollTimer);
           pollTimer = null;
         }
       } catch {
         // ignore transient poll error
       }
-    }, 1500);
+    }, 900);
   } else if (!hasRunning && pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
@@ -261,8 +264,13 @@ async function handleCreateJob() {
       toast.success(res.message);
     }
     selectedItems.value = [];
-    await loadData();
     detailJob.value = res.job;
+    await loadData();
+    const latest = rawJobs.value.find((j) => j.id === res.job.id);
+    if (latest) {
+      detailJob.value = latest;
+    }
+    ensurePollingIfRunning();
   } catch (err: any) {
     if (!isVipRequiredError(err)) {
       toast.error(err.message);
@@ -279,8 +287,15 @@ async function handleJobAction(job: CrossTransferJob, action: 'pause' | 'resume'
     if (res.job.status === 'failed') toast.error(res.message);
     else if (res.job.status === 'partial') toast.warning(res.message);
     else toast.info(res.message);
+    if (detailJob.value?.id === job.id) {
+      detailJob.value = res.job;
+    }
     await loadData();
-    if (detailJob.value?.id === job.id) detailJob.value = res.job;
+    if (detailJob.value?.id === job.id) {
+      const latest = rawJobs.value.find((j) => j.id === job.id);
+      if (latest) detailJob.value = latest;
+    }
+    ensurePollingIfRunning();
   } catch (err: any) {
     if (!isVipRequiredError(err)) {
       toast.error(err.message);

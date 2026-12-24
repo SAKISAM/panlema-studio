@@ -2641,6 +2641,185 @@ async function runUnitTests() {
       assert.equal(browseRes.data.files[0].name, '正片第01集.mp4');
     });
 
+    // ── 23. Android Cross-Transfer Vue 3 Reactivity Detached Snapshot & Async Poll Regression ──
+    await test('Android 跨盘搬运 Vue 3 响应式快照隔离（禁止返回同一数组/对象引用导致队列(0)与 5% 假死）', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any, status = 200): NativeHttpResponse => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/member')) {
+            return jsonResp({ code: 0, data: { nickname: '有气质的大雁', total_capacity: 1e12, use_capacity: 1e9 } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 1000, total: 2e12 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+            if (opts.url.includes('pdir_fid=q_ext_dir')) {
+              return jsonResp({
+                code: 0,
+                metadata: { _total: 1 },
+                data: {
+                  list: [
+                    {
+                      fid: 'q_ext_zip',
+                      file_name: 'panlema-assistant-extension.zip',
+                      dir: false,
+                      file_type: 1,
+                      size: 40652,
+                    },
+                  ],
+                },
+              });
+            }
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+            return jsonResp({ code: 0, data: {} });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            await new Promise((r) => setTimeout(r, 40));
+            return jsonResp({
+              code: 0,
+              data: [
+                {
+                  fid: 'q_ext_zip',
+                  file_name: 'panlema-assistant-extension.zip',
+                  size: 40652,
+                  download_url: 'https://dl-test.quark.cn/panlema-assistant-extension.zip',
+                },
+              ],
+            });
+          }
+          if (opts.url === 'https://dl-test.quark.cn/panlema-assistant-extension.zip') {
+            await new Promise((r) => setTimeout(r, 40));
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: Buffer.from('PK\x03\x04panlema-extension-payload-39.7kb').toString('base64'),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({ errno: 0, list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'bd_tok_999' } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            return jsonResp({ errno: 0, uploadid: 'bd_up_999', return_type: 1, block_list: [0] });
+          }
+          if (opts.url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return jsonResp({ servers: [{ server: 'https://c3.pcs.baidu.com' }] });
+          }
+          if (opts.url.includes('c3.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+            return jsonResp({ md5: 'bd_chunk_md5_999' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            const pMatch = decodeURIComponent(String(opts.body || '')).match(/path=([^&]+)/);
+            const pathStr = pMatch ? pMatch[1] : '/跨盘搬运/盘了嘛浏览器插件/panlema-assistant-extension.zip';
+            return jsonResp({ errno: 0, fs_id: 889900, path: pathStr, size: 40652 });
+          }
+          return jsonResp({ code: 0, errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'quark' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // 1) Initial mount loadData() before creating job
+      const initialJobsRes = await handleMobileApiRequest('/api/cross-transfer-jobs');
+      assert.equal(initialJobsRes.data.jobs.length, 0);
+
+      const qAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'quark', mode: 'real', cookie: '__pus=q1; __puus=q2' }),
+      });
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=b1; STOKEN=b2' }),
+      });
+
+      // 2) Fire-and-poll (waitForCompletion omitted = false, identical to CrossTransferView.vue!)
+      const createRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: qAcc.data.account.id,
+          targetAccountId: bAcc.data.account.id,
+          targetDirPath: '/我的推广资源/跨盘搬运',
+          fileIds: ['q_ext_dir'],
+          sourceItems: [{ id: 'q_ext_dir', name: '盘了嘛浏览器插件', path: '/盘了嘛浏览器插件', isDir: true }],
+          concurrency: 2,
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      assert.equal(createRes.data.job.status, 'running');
+      assert.equal(createRes.data.job.items[0].progress, 5);
+
+      // 3) Immediately call GET /api/cross-transfer-jobs (simulating loadData() right after create)
+      const afterCreateListRes = await handleMobileApiRequest('/api/cross-transfer-jobs');
+      assert.notStrictEqual(
+        initialJobsRes.data.jobs,
+        afterCreateListRes.data.jobs,
+        'GET /api/cross-transfer-jobs MUST return a fresh array reference so Vue 3 ref triggers reactivity'
+      );
+      assert.equal(initialJobsRes.data.jobs.length, 0, 'Previous snapshot must remain immutable at length 0');
+      assert.equal(afterCreateListRes.data.jobs.length, 1, 'New snapshot must show 1 queued job immediately');
+
+      // 4) Poll until completion and assert each poll returns a distinct job object reference advancing 5% -> 100%
+      let finalJob: any = null;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        await new Promise((r) => setTimeout(r, 25));
+        const pollRes = await handleMobileApiRequest('/api/cross-transfer-jobs');
+        const currentJob = pollRes.data.jobs[0];
+        assert.notStrictEqual(
+          createRes.data.job,
+          currentJob,
+          'Polled job MUST be a distinct object reference from createRes.data.job so detailJob modal re-renders'
+        );
+        if (currentJob.status === 'success' || currentJob.status === 'failed') {
+          finalJob = currentJob;
+          break;
+        }
+      }
+
+      assert.ok(finalJob, 'Async cross-transfer job should finish within poll window');
+      assert.equal(finalJob.status, 'success');
+      assert.equal(finalJob.completedFiles, 1);
+      assert.equal(finalJob.items[0].progress, 100);
+      assert.equal(finalJob.items[0].chunksDone, 1);
+      assert.equal(
+        finalJob.items[0].targetPath,
+        '/我的推广资源/跨盘搬运/盘了嘛浏览器插件/panlema-assistant-extension.zip'
+      );
+      // And the initial snapshot returned by POST must still have its original 5% snapshot (proving zero shared mutation!)
+      assert.equal(createRes.data.job.items[0].progress, 5);
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

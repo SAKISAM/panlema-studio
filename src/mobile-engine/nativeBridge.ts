@@ -82,6 +82,13 @@ export interface NativeOpenAppForAuthResult {
   message: string;
 }
 
+export interface NativeStreamProgressEvent {
+  streamId: string;
+  phase: 'download' | 'upload';
+  loadedBytes: number;
+  totalBytes: number;
+}
+
 export interface NativeDownloadTempOptions {
   url: string;
   headers?: Record<string, string>;
@@ -89,6 +96,7 @@ export interface NativeDownloadTempOptions {
   streamId?: string;
   blockSize?: number;
   timeoutMs?: number;
+  onProgress?: (event: NativeStreamProgressEvent) => void;
 }
 
 export interface NativeDownloadTempResult {
@@ -114,6 +122,7 @@ export interface NativeUploadChunkOptions {
   headers?: Record<string, string>;
   streamId?: string;
   timeoutMs?: number;
+  onProgress?: (event: NativeStreamProgressEvent) => void;
 }
 
 export interface NativeUploadChunkResult {
@@ -134,9 +143,61 @@ export interface PanlemaNativePluginInterface {
   checkInstalledAuthApps?(): Promise<NativeInstalledAuthApps>;
   saveImageToGallery(options: NativeSaveImageOptions): Promise<NativeSaveImageResult>;
   shareContent(options: NativeShareContentOptions): Promise<NativeShareContentResult>;
+  addListener?(
+    eventName: 'streamProgress',
+    listenerFunc: (event: NativeStreamProgressEvent) => void
+  ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
 }
 
 const CapacitorPanlemaNative = registerPlugin<PanlemaNativePluginInterface>('PanlemaNative');
+
+const streamProgressSubscribers = new Map<string, (event: NativeStreamProgressEvent) => void>();
+let nativeStreamListenerAttached = false;
+
+function ensureNativeStreamProgressListener(): void {
+  if (nativeStreamListenerAttached) return;
+  try {
+    if (Capacitor.isNativePlatform() && typeof CapacitorPanlemaNative.addListener === 'function') {
+      nativeStreamListenerAttached = true;
+      void Promise.resolve(
+        CapacitorPanlemaNative.addListener('streamProgress', (evt) => {
+          if (!evt?.streamId) return;
+          const cb = streamProgressSubscribers.get(evt.streamId);
+          if (cb) {
+            try {
+              cb(evt);
+            } catch {
+              // ignore callback error
+            }
+          }
+        })
+      ).catch(() => {
+        nativeStreamListenerAttached = false;
+      });
+    }
+  } catch {
+    nativeStreamListenerAttached = false;
+  }
+}
+
+function withBridgeTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  const guardMs = Math.max(8000, timeoutMs);
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timeout after ${guardMs}ms`));
+    }, guardMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 let mockPlugin: PanlemaNativePluginInterface | null = null;
 let forcedAndroidNative: boolean | null = null;
@@ -190,7 +251,12 @@ export async function nativeHttpRequest(
     return getPanlemaNative().httpRequest(options);
   }
   if (Capacitor.isNativePlatform()) {
-    return CapacitorPanlemaNative.httpRequest(options);
+    const reqTimeout = Math.max(5000, options.timeoutMs ?? 15000);
+    return withBridgeTimeout(
+      CapacitorPanlemaNative.httpRequest(options),
+      reqTimeout + 8000,
+      'Native HTTP request'
+    );
   }
   // Fallback when running Android preview mode inside a desktop browser
   const controller = new AbortController();
@@ -325,13 +391,24 @@ function base64ToUint8(b64: string): Uint8Array {
 export async function nativeDownloadToTempFile(
   options: NativeDownloadTempOptions
 ): Promise<NativeDownloadTempResult> {
+  const { onProgress, ...nativeOptions } = options;
   if (mockPlugin || (typeof window !== 'undefined' && (window as any).__PANLEMA_NATIVE_MOCK__)) {
     const plugin = getPanlemaNative();
     if (typeof plugin.downloadToTempFile === 'function') {
       return plugin.downloadToTempFile(options);
     }
   } else if (Capacitor.isNativePlatform() && typeof CapacitorPanlemaNative.downloadToTempFile === 'function') {
-    return CapacitorPanlemaNative.downloadToTempFile(options);
+    if (onProgress && nativeOptions.streamId) {
+      ensureNativeStreamProgressListener();
+      streamProgressSubscribers.set(nativeOptions.streamId, onProgress);
+    }
+    try {
+      return await CapacitorPanlemaNative.downloadToTempFile(nativeOptions);
+    } finally {
+      if (nativeOptions.streamId) {
+        streamProgressSubscribers.delete(nativeOptions.streamId);
+      }
+    }
   }
 
   // Fallback for Node unit tests / browser preview
@@ -416,6 +493,12 @@ export async function nativeDownloadToTempFile(
 
   const tempPath = `/virtual-cache/cross_transfer/ct_${Date.now()}_${Math.random().toString(36).slice(2, 10)}.part`;
   virtualTempFiles.set(tempPath, bytes);
+  onProgress?.({
+    streamId: options.streamId || '',
+    phase: 'download',
+    loadedBytes: bytes.length,
+    totalBytes: bytes.length,
+  });
   return {
     ok: true,
     status: finalRes.status,
@@ -430,13 +513,24 @@ export async function nativeDownloadToTempFile(
 export async function nativeUploadTempFileChunk(
   options: NativeUploadChunkOptions
 ): Promise<NativeUploadChunkResult> {
+  const { onProgress, ...nativeOptions } = options;
   if (mockPlugin || (typeof window !== 'undefined' && (window as any).__PANLEMA_NATIVE_MOCK__)) {
     const plugin = getPanlemaNative();
     if (typeof plugin.uploadTempFileChunk === 'function') {
       return plugin.uploadTempFileChunk(options);
     }
   } else if (Capacitor.isNativePlatform() && typeof CapacitorPanlemaNative.uploadTempFileChunk === 'function') {
-    return CapacitorPanlemaNative.uploadTempFileChunk(options);
+    if (onProgress && nativeOptions.streamId) {
+      ensureNativeStreamProgressListener();
+      streamProgressSubscribers.set(nativeOptions.streamId, onProgress);
+    }
+    try {
+      return await CapacitorPanlemaNative.uploadTempFileChunk(nativeOptions);
+    } finally {
+      if (nativeOptions.streamId) {
+        streamProgressSubscribers.delete(nativeOptions.streamId);
+      }
+    }
   }
 
   const full = virtualTempFiles.get(options.tempPath);
