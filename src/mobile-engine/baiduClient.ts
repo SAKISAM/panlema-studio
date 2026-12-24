@@ -1,4 +1,5 @@
 import type { DriveFileItem, ShareStatus } from '@shared/types';
+import { md5Hex, uint8ToBase64, utf8ToUint8 } from './cryptoUtils';
 import { nativeHttpRequest, nativeUploadTempFileChunk } from './nativeBridge';
 import { MobileFriendlyError } from './utils';
 
@@ -425,6 +426,273 @@ export async function renameBaiduFile(cookie: string, filePath: string, newName:
   if (!data || data.errno !== 0) {
     throw new MobileFriendlyError(mapBaiduError(data?.errno, `重命名百度文件「${newName}」失败`, data?.show_msg), 400);
   }
+}
+
+export async function moveBaiduFiles(
+  cookie: string,
+  paths: string[],
+  destDirPath: string,
+  opera: 'move' | 'copy' = 'move'
+): Promise<number> {
+  const cleaned = paths.map((p) => String(p || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return 0;
+  const dest = normalizeBaiduDir(destDirPath);
+  const bdstoken = await getBaiduBdstoken(cookie);
+  const filelist = cleaned.map((filePath) => {
+    const newname = filePath.split('/').filter(Boolean).pop() || 'file';
+    return { path: filePath, dest, newname, ondup: 'newcopy' };
+  });
+
+  const res = await nativeHttpRequest({
+    url: `https://pan.baidu.com/api/filemanager?opera=${opera}&async=2&onnest=fail&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    method: 'POST',
+    headers: buildBaiduHeaders(cookie, {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    }),
+    body: new URLSearchParams({ filelist: JSON.stringify(filelist) }).toString(),
+    timeoutMs: 12000,
+  });
+  const data = parseJsonSafe(res.data || '');
+  if (!data || data.errno !== 0) {
+    throw new MobileFriendlyError(
+      mapBaiduError(data?.errno, `${opera === 'copy' ? '复制' : '移动'}百度网盘文件到 ${dest} 失败`, data?.show_msg),
+      400
+    );
+  }
+  return cleaned.length;
+}
+
+export async function listBaiduShareFiles(
+  cookie: string,
+  shareUrl: string,
+  passcode = ''
+): Promise<{
+  title: string;
+  files: Array<{ fid: string; name: string; isDir: boolean; sizeBytes: number; path: string }>;
+}> {
+  const { surl, embeddedPwd } = extractBaiduShareCode(shareUrl);
+  if (!surl) {
+    throw new MobileFriendlyError('这不是有效的百度网盘分享链接格式', 400);
+  }
+  const effectivePasscode = (passcode || embeddedPwd || '').trim();
+  let mergedCookie = (cookie || '').trim();
+
+  if (effectivePasscode) {
+    const verifyRes = await nativeHttpRequest({
+      url: `https://pan.baidu.com/share/verify?surl=${encodeURIComponent(surl)}&t=${Date.now()}&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&clienttype=0`,
+      method: 'POST',
+      headers: buildBaiduHeaders(mergedCookie, {
+        Referer: `https://pan.baidu.com/share/init?surl=${encodeURIComponent(surl)}`,
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      }),
+      body: new URLSearchParams({ pwd: effectivePasscode, vcode: '', vcode_str: '' }).toString(),
+      timeoutMs: 10000,
+    });
+    const verifyData = parseJsonSafe(verifyRes.data || '');
+    if (!verifyData || verifyData.errno !== 0) {
+      throw new MobileFriendlyError(
+        mapBaiduError(verifyData?.errno, '验证百度分享提取码失败', verifyData?.err_msg || verifyData?.show_msg),
+        400
+      );
+    }
+    const hasSetCookieBdclnd = (verifyRes.setCookies || []).some((sc) => /^\s*BDCLND=[^;\s]+/i.test(sc));
+    const extraPairs: Record<string, string> = {};
+    if (!hasSetCookieBdclnd && verifyData.randsk) {
+      const rawRandsk = String(verifyData.randsk).trim();
+      extraPairs.BDCLND = /%[0-9A-Fa-f]{2}/.test(rawRandsk) ? rawRandsk : encodeURIComponent(rawRandsk);
+    }
+    mergedCookie = mergeCookieHeader(mergedCookie, verifyRes.setCookies || [], extraPairs);
+  }
+
+  const listRes = await nativeHttpRequest({
+    url: `https://pan.baidu.com/share/list?shorturl=${encodeURIComponent(surl)}&root=1&web=1&app_id=${BAIDU_APP_ID}&channel=chunlei&clienttype=0&page=1&num=100`,
+    method: 'GET',
+    headers: buildBaiduHeaders(mergedCookie, {
+      Referer: `https://pan.baidu.com/s/1${encodeURIComponent(surl)}`,
+    }),
+    timeoutMs: 10000,
+  });
+  const listData = parseJsonSafe(listRes.data || '');
+  if (listData?.errno !== 0 || !Array.isArray(listData?.list)) {
+    throw new MobileFriendlyError(mapBaiduError(listData?.errno, '读取百度分享文件列表失败'), 400);
+  }
+  return {
+    title: String(listData.title || '百度分享资源'),
+    files: listData.list.map((f: any) => ({
+      fid: String(f.fs_id),
+      name: String(f.server_filename || '百度分享文件'),
+      isDir: Number(f.isdir) === 1,
+      sizeBytes: Number(f.size || 0),
+      path: String(f.path || `/${f.server_filename || ''}`),
+    })),
+  };
+}
+
+export async function uploadBaiduBytes(
+  cookie: string,
+  targetDirPath: string,
+  fileName: string,
+  bytes: Uint8Array,
+  mimeType = 'application/octet-stream',
+  opts: { accountId?: string } = {}
+): Promise<DriveFileItem> {
+  if (bytes.length === 0) throw new MobileFriendlyError('百度网盘上传文件内容不能为空', 400);
+  if (bytes.length > 10 * 1024 * 1024) {
+    throw new MobileFriendlyError('内存直传单文件最大支持 10 MB', 400);
+  }
+
+  const accountId = opts.accountId || '';
+  const normalizedDir = normalizeBaiduDir(targetDirPath);
+  const fullPath = normalizedDir === '/' ? `/${fileName}` : `${normalizedDir}/${fileName}`;
+  const bdstoken = await getBaiduBdstoken(cookie);
+
+  const chunksTotal = Math.max(1, Math.ceil(bytes.length / BAIDU_PCS_BLOCK_SIZE));
+  const blockMd5List: string[] = [];
+  for (let i = 0; i < chunksTotal; i++) {
+    const start = i * BAIDU_PCS_BLOCK_SIZE;
+    const end = Math.min(bytes.length, start + BAIDU_PCS_BLOCK_SIZE);
+    blockMd5List.push(md5Hex(bytes.subarray(start, end)));
+  }
+
+  const preBody = new URLSearchParams({
+    path: fullPath,
+    size: String(bytes.length),
+    isdir: '0',
+    autoinit: '1',
+    rtype: '3',
+    block_list: JSON.stringify(blockMd5List),
+  }).toString();
+
+  const preRes = await nativeHttpRequest({
+    url: `https://pan.baidu.com/api/precreate?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    method: 'POST',
+    headers: buildBaiduHeaders(cookie, {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    }),
+    body: preBody,
+    timeoutMs: 12000,
+  });
+
+  const preData = parseJsonSafe(preRes.data || '');
+  if (!preData || preData.errno !== 0) {
+    throw new MobileFriendlyError(
+      mapBaiduError(preData?.errno, `百度网盘预上传「${fileName}」失败`, preData?.show_msg),
+      400
+    );
+  }
+
+  const uploadId = String(preData.uploadid || '');
+  const uploadedBlockMd5s: string[] = [...blockMd5List];
+
+  if (preData.return_type !== 2) {
+    if (!uploadId) {
+      throw new MobileFriendlyError('百度网盘预上传未返回 uploadid', 400);
+    }
+
+    const blockIndices: number[] =
+      Array.isArray(preData.block_list) && preData.block_list.length > 0
+        ? preData.block_list.map((n: any) => Number(n))
+        : Array.from({ length: chunksTotal }, (_, i) => i);
+
+    let pcsHost = 'https://c3.pcs.baidu.com';
+    try {
+      const locRes = await nativeHttpRequest({
+        url: `https://d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload&appid=${BAIDU_APP_ID}&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&upload_version=2.0`,
+        method: 'GET',
+        headers: buildBaiduHeaders(cookie),
+        timeoutMs: 6000,
+      });
+      const locData = parseJsonSafe(locRes.data || '');
+      const httpsServer = Array.isArray(locData?.servers)
+        ? locData.servers
+            .map((s: any) => String(s?.server || '').trim().replace(/\/+$/, ''))
+            .find((s: string) => s.startsWith('https://'))
+        : '';
+      if (httpsServer) pcsHost = httpsServer;
+    } catch {
+      // fallback
+    }
+
+    for (const partSeq of blockIndices) {
+      const start = partSeq * BAIDU_PCS_BLOCK_SIZE;
+      const chunk = bytes.subarray(start, Math.min(bytes.length, start + BAIDU_PCS_BLOCK_SIZE));
+      const boundary = `----PanlemaBdBytes${Date.now()}${partSeq}`;
+      const safeName = fileName.replace(/["\r\n]/g, '_');
+      const pre = utf8ToUint8(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: ${mimeType}\r\n\r\n`
+      );
+      const suf = utf8ToUint8(`\r\n--${boundary}--\r\n`);
+      const multipart = new Uint8Array(pre.length + chunk.length + suf.length);
+      multipart.set(pre, 0);
+      multipart.set(chunk, pre.length);
+      multipart.set(suf, pre.length + chunk.length);
+
+      const partUrl = `${pcsHost}/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
+      const partRes = await nativeHttpRequest({
+        url: partUrl,
+        method: 'POST',
+        headers: buildBaiduHeaders(cookie, {
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        }),
+        bodyBase64: uint8ToBase64(multipart),
+        timeoutMs: 30000,
+      });
+
+      const partData = parseJsonSafe(partRes.data || '');
+      if (!partRes.ok || !partData?.md5) {
+        throw new MobileFriendlyError(
+          mapBaiduError(
+            partData?.error_code ?? partData?.errno,
+            `上传「${fileName}」到百度 PCS 失败 (HTTP ${partRes.status})`,
+            partData?.error_msg
+          ),
+          502
+        );
+      }
+      uploadedBlockMd5s[partSeq] = String(partData.md5);
+    }
+  }
+
+  const createBody = new URLSearchParams({
+    path: fullPath,
+    size: String(bytes.length),
+    isdir: '0',
+    rtype: '3',
+    uploadid: uploadId,
+    block_list: JSON.stringify(uploadedBlockMd5s),
+  }).toString();
+
+  const createRes = await nativeHttpRequest({
+    url: `https://pan.baidu.com/api/create?isdir=0&rtype=3&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    method: 'POST',
+    headers: buildBaiduHeaders(cookie, {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    }),
+    body: createBody,
+    timeoutMs: 12000,
+  });
+
+  const createData = parseJsonSafe(createRes.data || '');
+  if (!createData || createData.errno !== 0) {
+    throw new MobileFriendlyError(
+      mapBaiduError(createData?.errno, `合并提交百度网盘文件「${fileName}」失败`, createData?.show_msg),
+      400
+    );
+  }
+
+  const finalPath = String(createData.path || fullPath);
+  const finalName = finalPath.split('/').filter(Boolean).pop() || fileName;
+  return {
+    id: String(createData.fs_id || finalPath),
+    accountId,
+    parentId: normalizedDir,
+    name: finalName,
+    path: finalPath,
+    isDir: false,
+    sizeBytes: Number(createData.size || bytes.length),
+    mimeType,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function transferBaiduShare(

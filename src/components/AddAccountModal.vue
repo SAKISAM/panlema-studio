@@ -48,7 +48,8 @@ const emit = defineEmits<{
 
 const toast = useToast();
 const { isVip, requireVipAction } = useLicense();
-const { hasRealAccounts } = useWorkspaceMode();
+const { realAccounts } = useWorkspaceMode();
+const hasOnlineRealAccounts = computed(() => realAccounts.value.some((a) => a.status === 'online'));
 
 const isAndroidApp = computed(() => isAndroidNative());
 
@@ -145,7 +146,7 @@ function stopQrTimers(cancelRemote = false) {
 
 async function startQrLogin() {
   stopQrTimers(true);
-  if (hasRealAccounts.value && !isVip.value) {
+  if (hasOnlineRealAccounts.value && !isVip.value) {
     qrLoading.value = false;
     qrStatus.value = 'error';
     qrError.value = '免费版已绑定 1 个真实网盘账号，绑定第 2 个及以上真实账号需输入 VIP 激活码解锁';
@@ -362,7 +363,7 @@ watch(
 );
 
 async function handleNativeWebViewLogin(provider: QrProvider, autoJumpApp = false) {
-  if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
+  if (hasOnlineRealAccounts.value && !requireVipAction('多网盘不限账号')) {
     return;
   }
   webviewProvider.value = provider;
@@ -402,7 +403,7 @@ async function handleNativeWebViewLogin(provider: QrProvider, autoJumpApp = fals
 }
 
 async function handleOneTapAppJump(provider: QrProvider, mode: 'auto' | 'scan_gallery' = 'auto') {
-  if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
+  if (hasOnlineRealAccounts.value && !requireVipAction('多网盘不限账号')) {
     return;
   }
   // Baidu official Android 1-tap SSO uses SAPI GrantWebActivity (openapp://<pkg>/passport/grantweb)
@@ -519,7 +520,7 @@ async function handleTestCookie() {
 }
 
 async function handleSaveReal() {
-  if (hasRealAccounts.value && !requireVipAction('多网盘不限账号')) {
+  if (hasOnlineRealAccounts.value && !requireVipAction('多网盘不限账号')) {
     return;
   }
   if (!cookieText.value.trim()) {

@@ -121,12 +121,39 @@ function persistVerifiedMobileAccount(params: {
   totalBytes: number;
   statusMessage: string;
 }): DriveAccount {
-  if (countRealMobileAccounts() >= 1) {
-    assertMobileVip('多网盘不限账号');
-  }
   const store = getMobileStore();
   const now = new Date().toISOString();
   const label = params.provider === 'quark' ? '夸克网盘' : '百度网盘';
+  const resolvedNick = params.nickname || `${label}用户`;
+
+  const existing = store.accounts.find(
+    (a) =>
+      a.mode === 'real' &&
+      a.driveType === params.provider &&
+      ((params.nickname && a.nickname === params.nickname) ||
+        (countRealMobileAccounts() === 1 && a.status === 'expired'))
+  );
+  if (existing) {
+    if (params.alias.trim()) existing.name = params.alias.trim();
+    existing.cookie = params.cookie;
+    existing.status = 'online';
+    existing.statusMessage = params.statusMessage;
+    existing.nickname = resolvedNick;
+    existing.usedBytes = params.usedBytes;
+    existing.totalBytes = params.totalBytes;
+    existing.hasCookie = true;
+    existing.updatedAt = now;
+    if (store.settings.hideDemoDataPreference !== 'show') {
+      store.settings.hideDemoData = true;
+    }
+    store.settings.lastTargetAccountId = existing.id;
+    persistMobileStore();
+    return toPublicDriveAccount(existing);
+  }
+
+  if (countRealMobileAccounts() >= 1) {
+    assertMobileVip('多网盘不限账号');
+  }
   const rec: StoredAccountRecord = {
     id: genId('acc'),
     name: params.alias.trim() || (params.nickname ? `${label}·${params.nickname}` : `我的${label}`),
@@ -135,7 +162,7 @@ function persistVerifiedMobileAccount(params: {
     cookie: params.cookie,
     status: 'online',
     statusMessage: params.statusMessage,
-    nickname: params.nickname || `${label}用户`,
+    nickname: resolvedNick,
     usedBytes: params.usedBytes,
     totalBytes: params.totalBytes,
     hasCookie: true,
@@ -146,6 +173,7 @@ function persistVerifiedMobileAccount(params: {
   if (store.settings.hideDemoDataPreference !== 'show') {
     store.settings.hideDemoData = true;
   }
+  store.settings.lastTargetAccountId = rec.id;
   persistMobileStore();
   return toPublicDriveAccount(rec);
 }
@@ -170,7 +198,8 @@ export async function createMobileQrSession(
   provider: QrProvider,
   alias = ''
 ): Promise<QrSessionCreateResponse> {
-  if (countRealMobileAccounts() >= 1) {
+  const hasActiveReal = getMobileStore().accounts.some((a) => a.mode === 'real' && a.status === 'online');
+  if (countRealMobileAccounts() >= 1 && hasActiveReal) {
     assertMobileVip('多网盘不限账号');
   }
 

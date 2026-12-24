@@ -414,6 +414,35 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
               makeStep('植入我的推广素材', 'skipped', `上传推广素材未完成（${upErr?.message || '接口受限'}）`)
             );
           }
+        } else if (effectiveAccount.driveType === 'baidu') {
+          try {
+            const singleDir = savedFiles.length === 1 && savedFiles[0].isDir ? savedFiles[0] : null;
+            const targetPath = singleDir ? singleDir.path : savedFolderPath;
+            const names: string[] = [];
+            for (const p of promoItems) {
+              const up = await baiduClient.uploadBaiduBytes(
+                effectiveAccount.cookie,
+                targetPath,
+                p.fileName,
+                p.bytes,
+                p.mimeType,
+                { accountId: effectiveAccount.id }
+              );
+              if (!singleDir) {
+                savedFiles.push(up);
+                savedTopFids.push(up.id);
+              }
+              allTransferred.push(up);
+              names.push(up.name);
+              insertedNames.add(up.name);
+            }
+            promoInsertedName = names.join(' + ');
+            itemSteps.push(makeStep('植入我的推广素材', 'done', `已真实上传「${promoInsertedName}」到百度网盘`));
+          } catch (upErr: any) {
+            itemSteps.push(
+              makeStep('植入我的推广素材', 'skipped', `上传推广素材未完成（${upErr?.message || '接口受限'}）`)
+            );
+          }
         }
       } else {
         itemSteps.push(makeStep('植入我的推广素材', 'skipped', '已按开关跳过'));

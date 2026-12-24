@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import type { DriveType, PushDraftPayload, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
+import { isAndroidNative, nativeShareContent } from '@/mobile-engine/nativeBridge';
 import { DRIVE_LIST, DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
@@ -124,6 +125,14 @@ async function handleBrowseShare(share: ShareRecord) {
 async function handleExport(format: 'csv' | 'txt') {
   try {
     const res = await api.exportShares(format, statusFilter.value);
+    if (isAndroidNative()) {
+      await nativeShareContent({
+        title: `导出 ${res.count} 条分享链接 (${format.toUpperCase()})`,
+        text: res.content,
+      });
+      toast.success(`已复制并拉起系统分享（共 ${res.count} 条 ${format.toUpperCase()}）！`);
+      return;
+    }
     const blob = new Blob([res.content], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

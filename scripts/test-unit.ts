@@ -2416,6 +2416,231 @@ async function runUnitTests() {
       }
     });
 
+    // ── 22. Android Mobile Baidu Full Tooling Parity & Same-Account Re-Auth Dedup ──
+    await test('Android 移动端百度全工具链对齐（清广告/图文广告植入/批量改名/批量建链/分享目录浏览/移动删除/重复授权去重）', async () => {
+      resetMobileStore();
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      const deletedPaths: string[] = [];
+      const renamedPairs: Array<{ path: string; newname: string }> = [];
+      const movedCalls: Array<{ path: string; dest: string }> = [];
+      const uploadedPaths: string[] = [];
+
+      setNativeBridgeMock({
+        async httpRequest(opts) {
+          const jsonResp = (payload: any, status = 200, setCookies: string[] = []) => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: { 'content-type': 'application/json' },
+            setCookies,
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 2048, total: 1099511627776 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'bd_tok_parity' } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({
+              errno: 0,
+              list: [
+                { fs_id: 3001, server_filename: '加微信领福利.url', isdir: 0, size: 128, path: '/来自：分享/加微信领福利.url' },
+                { fs_id: 3002, server_filename: '【公众号：某某】正片第01集.mp4', isdir: 0, size: 52428800, path: '/来自：分享/【公众号：某某】正片第01集.mp4' },
+              ],
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=delete')) {
+            const fl = JSON.parse(new URLSearchParams(String(opts.body || '')).get('filelist') || '[]');
+            deletedPaths.push(...fl);
+            return jsonResp({ errno: 0 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=rename')) {
+            const fl = JSON.parse(new URLSearchParams(String(opts.body || '')).get('filelist') || '[]');
+            renamedPairs.push(...fl);
+            return jsonResp({ errno: 0 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=move')) {
+            const fl = JSON.parse(new URLSearchParams(String(opts.body || '')).get('filelist') || '[]');
+            movedCalls.push(...fl);
+            return jsonResp({ errno: 0 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            return jsonResp({ errno: 0, uploadid: 'bd_up_doc_1', return_type: 1, block_list: [0] });
+          }
+          if (opts.url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return jsonResp({ servers: [{ server: 'https://nj02ct01.pcs.baidu.com' }] });
+          }
+          if (opts.url.includes('nj02ct01.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+            return jsonResp({ md5: 'bd_doc_slice_md5' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            const params = new URLSearchParams(String(opts.body || ''));
+            const p = params.get('path') || '/来自：分享/防失联.docx';
+            if (params.get('isdir') !== '1') {
+              uploadedPaths.push(p);
+            }
+            return jsonResp({ errno: 0, fs_id: 4001, path: p, size: Number(params.get('size') || 1024) });
+          }
+          if (opts.url.includes('pan.baidu.com/share/set')) {
+            return jsonResp({ errno: 0, shareid: 889900, link: 'https://pan.baidu.com/s/1BaiduBatchParity' });
+          }
+          if (opts.url.includes('pan.baidu.com/share/verify')) {
+            return jsonResp({ errno: 0, randsk: 'enc%2Frandsk%3D1' });
+          }
+          if (opts.url.includes('pan.baidu.com/share/list')) {
+            return jsonResp({
+              errno: 0,
+              title: '正片第01集',
+              list: [{ fs_id: 3002, server_filename: '正片第01集.mp4', isdir: 0, size: 52428800, path: '/正片第01集.mp4' }],
+            });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: true, matched: true, cookie: 'BDUSS=bd_1; STOKEN=st_1', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: '', path: '' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // 1) Bind Baidu via browser-sync, then re-sync same Simon_L account -> must update in place (no duplicate card!)
+      const sync1 = await handleMobileApiRequest('/api/accounts/browser-sync', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'baidu', cookie: 'BDUSS=bd_old_123456; STOKEN=st_old' }),
+      });
+      assert.equal(sync1.status, 201);
+      assert.equal(sync1.data.action, 'created');
+      const bdAccId = sync1.data.account.id;
+      const countAfterFirst = getMobileStore().accounts.filter((a) => a.mode === 'real').length;
+
+      const sync2 = await handleMobileApiRequest('/api/accounts/browser-sync', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'baidu', cookie: 'BDUSS=bd_new_654321; STOKEN=st_new' }),
+      });
+      assert.equal(sync2.ok, true);
+      assert.equal(sync2.data.action, 'updated');
+      assert.equal(sync2.data.account.id, bdAccId);
+      assert.equal(getMobileStore().accounts.filter((a) => a.mode === 'real').length, countAfterFirst);
+
+      // 2) Baidu Ad-Remove scan & execute
+      const scanRes = await handleMobileApiRequest('/api/tools/ad-remove/scan', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: bdAccId, parentId: '/来自：分享', path: '/来自：分享', recursive: false }),
+      });
+      assert.equal(scanRes.ok, true);
+      assert.equal(scanRes.data.adFiles.length, 1);
+      assert.equal(scanRes.data.adFiles[0].name, '加微信领福利.url');
+
+      const delAdRes = await handleMobileApiRequest('/api/tools/ad-remove/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          fileIds: [scanRes.data.adFiles[0].id],
+          filePaths: [scanRes.data.adFiles[0].path],
+        }),
+      });
+      assert.equal(delAdRes.ok, true);
+      assert.equal(delAdRes.data.removedCount, 1);
+      assert.deepEqual(deletedPaths, ['/来自：分享/加微信领福利.url']);
+
+      // 3) Baidu Ad-Add promo insertion (inline-image .docx uploaded to Baidu PCS)
+      const real1x1Png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=';
+      const upImg = await handleMobileApiRequest('/api/promo/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({ fileName: '群码.png', base64: real1x1Png, mimeType: 'image/png' }),
+      });
+      assert.equal(upImg.status, 201);
+
+      const adAddRes = await handleMobileApiRequest('/api/tools/ad-add/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          targetFolderIds: ['/来自：分享'],
+          targetFolderPaths: { '/来自：分享': '/来自：分享' },
+          mode: 'text',
+          fileName: '防失联说明.txt',
+          content: `扫码进群防失联\n[图片:群码.png|${upImg.data.assetId}]`,
+          recursive: false,
+        }),
+      });
+      assert.equal(adAddRes.ok, true);
+      assert.equal(adAddRes.data.insertedCount, 1);
+      assert.deepEqual(uploadedPaths, ['/来自：分享/防失联说明.docx']);
+
+      // 4) Baidu Batch Rename preview & execute
+      const renPrev = await handleMobileApiRequest('/api/tools/batch-rename/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          parentId: '/来自：分享',
+          path: '/来自：分享',
+          recursive: false,
+          applyCleanRules: false,
+          findText: '【公众号：某某】',
+          replaceText: '',
+        }),
+      });
+      assert.equal(renPrev.ok, true);
+      const changed = renPrev.data.preview.filter((p: any) => p.changed);
+      assert.equal(changed.length, 1);
+      assert.equal(changed[0].newName, '正片第01集.mp4');
+
+      const renExec = await handleMobileApiRequest('/api/tools/batch-rename/execute', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: bdAccId, items: changed }),
+      });
+      assert.equal(renExec.ok, true);
+      assert.equal(renExec.data.renamedCount, 1);
+      assert.equal(renamedPairs[0].path, '/来自：分享/【公众号：某某】正片第01集.mp4');
+      assert.equal(renamedPairs[0].newname, '正片第01集.mp4');
+
+      // 5) Baidu File Move
+      const moveRes = await handleMobileApiRequest(`/api/accounts/${bdAccId}/files/move`, {
+        method: 'POST',
+        body: JSON.stringify({
+          fileIds: ['3002'],
+          filePaths: ['/来自：分享/正片第01集.mp4'],
+          targetDirPath: '/影视归档',
+        }),
+      });
+      assert.equal(moveRes.ok, true);
+      assert.equal(moveRes.data.movedCount, 1);
+      assert.equal(movedCalls[0].dest, '/影视归档');
+
+      // 6) Baidu Batch Create Share + ShareDirBrowse
+      const batchShareRes = await handleMobileApiRequest('/api/shares/batch-create', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          items: [{ fileId: '3002', title: '正片第01集', path: '/影视归档' }],
+          expireDays: 0,
+          passcodeMode: 'custom',
+          customPasscode: '2026',
+        }),
+      });
+      assert.equal(batchShareRes.status, 201);
+      const createdShareId = batchShareRes.data.shares[0].id;
+      assert.ok(batchShareRes.data.shares[0].shareUrl.includes('pan.baidu.com/s/1BaiduBatchParity'));
+
+      const browseRes = await handleMobileApiRequest(`/api/shares/${createdShareId}/browse`);
+      assert.equal(browseRes.ok, true);
+      assert.equal(browseRes.data.files.length, 1);
+      assert.equal(browseRes.data.files[0].name, '正片第01集.mp4');
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();
