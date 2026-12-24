@@ -908,10 +908,11 @@ public class PanlemaNativePlugin extends Plugin {
                         );
                         return;
                     }
-                    // After 2.5s, resolve immediately with BDUSS — mobile-engine baiduClient
-                    // now exchanges BDUSS -> pan.baidu.com STOKEN directly via fast native HTTP!
+                    // Baidu's passport -> pan.baidu.com SSO exchange performs 6 HTTP redirects
+                    // (setting STOKEN@.pan.baidu.com on Hop 4). Wait up to 12s for STOKEN so
+                    // it finishes cleanly on mobile networks without premature cutoff.
                     long hopStart = baiduSsoHopAtMs.get();
-                    if (hopStart > 0L && System.currentTimeMillis() - hopStart >= 2500L) {
+                    if (hopStart > 0L && System.currentTimeMillis() - hopStart >= 12000L) {
                         complete = true;
                     }
                 }
@@ -1672,8 +1673,15 @@ public class PanlemaNativePlugin extends Plugin {
                 String v = seg.substring(eq + 1).trim();
                 if (k.isEmpty() || v.isEmpty()) continue;
                 if ("baidu".equals(provider)) {
-                    if ("STOKEN".equalsIgnoreCase(k) || "PANPSC".equalsIgnoreCase(k) || "csrfToken".equalsIgnoreCase(k)) {
+                    if ("STOKEN".equalsIgnoreCase(k) || "STOKEN_BFESS".equalsIgnoreCase(k)
+                            || "PANPSC".equalsIgnoreCase(k) || "csrfToken".equalsIgnoreCase(k)) {
+                        cm.setCookie("https://pan.baidu.com", k + "=" + v + "; Domain=.pan.baidu.com; Path=/; Secure");
                         cm.setCookie("https://pan.baidu.com", k + "=" + v + "; Domain=pan.baidu.com; Path=/; Secure");
+                    } else if ("PTOKEN".equalsIgnoreCase(k) || "PTOKEN_BFESS".equalsIgnoreCase(k)) {
+                        cm.setCookie("https://passport.baidu.com", k + "=" + v + "; Domain=.passport.baidu.com; Path=/; Secure");
+                        cm.setCookie("https://passport.baidu.com", k + "=" + v + "; Domain=passport.baidu.com; Path=/; Secure");
+                        cm.setCookie("https://wappass.baidu.com", k + "=" + v + "; Domain=.wappass.baidu.com; Path=/; Secure");
+                        cm.setCookie("https://baidu.com", k + "=" + v + "; Domain=.baidu.com; Path=/; Secure");
                     } else {
                         cm.setCookie("https://baidu.com", k + "=" + v + "; Domain=.baidu.com; Path=/; Secure");
                         cm.setCookie("https://pan.baidu.com", k + "=" + v + "; Path=/; Secure");
@@ -1753,7 +1761,11 @@ public class PanlemaNativePlugin extends Plugin {
             List<String> passportUrls = new ArrayList<>();
             passportUrls.add("https://baidu.com");
             passportUrls.add("https://passport.baidu.com");
+            passportUrls.add("https://passport.baidu.com/v2/");
+            passportUrls.add("https://passport.baidu.com/v3/login/api/auth");
             passportUrls.add("https://wappass.baidu.com");
+            passportUrls.add("https://wappass.baidu.com/passport/");
+            passportUrls.add("https://wappass.baidu.com/v3/login/api/auth");
             if (currentUrl != null && currentUrl.startsWith("http")) {
                 String lower = currentUrl.toLowerCase(Locale.US);
                 if (!lower.contains("pan.baidu.com") && !lower.contains("yun.baidu.com")) {

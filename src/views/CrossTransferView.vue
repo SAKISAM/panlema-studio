@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { CrossTransferJob, CrossTransferSourceItem, DriveFileItem } from '@shared/types';
+import type {
+  CrossTransferFileProgress,
+  CrossTransferJob,
+  CrossTransferSourceItem,
+  DriveFileItem,
+  QrProvider,
+} from '@shared/types';
 import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
 import { DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
@@ -9,6 +15,7 @@ import { useLicense } from '@/composables/useLicense';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
 import DirectoryPicker from '@/components/DirectoryPicker.vue';
+import AddAccountModal from '@/components/AddAccountModal.vue';
 import {
   ArrowLeftRight,
   Folder,
@@ -24,8 +31,10 @@ import {
   Clock,
   Loader2,
   ChevronRight,
+  ChevronDown,
   ArrowLeft,
   RefreshCw,
+  KeyRound,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -55,7 +64,161 @@ const selectedItems = ref<CrossTransferSourceItem[]>([]);
 
 const creating = ref(false);
 const detailJob = ref<CrossTransferJob | null>(null);
+const expandedFolders = ref<Record<string, boolean>>({});
+const showReauthModal = ref(false);
+const reauthProvider = ref<QrProvider>('baidu');
+const preflightAuthNeedProvider = ref<QrProvider | null>(null);
+const pendingRetryAfterReauth = ref<'create' | string | null>(null);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+interface GroupedDetailEntry {
+  key: string;
+  isDir: boolean;
+  displayName: string;
+  items: CrossTransferFileProgress[];
+  totalFiles: number;
+  doneFiles: number;
+  failedFiles: number;
+  chunksDone: number;
+  chunksTotal: number;
+  sizeBytes: number;
+  progress: number;
+  status: 'pending' | 'transferring' | 'done' | 'failed';
+  summaryMessage: string;
+}
+
+const groupedDetailEntries = computed<GroupedDetailEntry[]>(() => {
+  const job = detailJob.value;
+  if (!job || !Array.isArray(job.items)) return [];
+
+  const groupMap = new Map<string, { isDir: boolean; displayName: string; items: CrossTransferFileProgress[] }>();
+  job.items.forEach((item, idx) => {
+    const rel = String(item.relativePath || item.fileName || '').replace(/^\/+/, '');
+    const slashIdx = rel.indexOf('/');
+    if (slashIdx > 0) {
+      const topFolder = rel.slice(0, slashIdx);
+      const gKey = `dir:${topFolder}`;
+      let g = groupMap.get(gKey);
+      if (!g) {
+        g = { isDir: true, displayName: topFolder, items: [] };
+        groupMap.set(gKey, g);
+      }
+      g.items.push(item);
+    } else {
+      const gKey = `file:${idx}:${item.fileId}`;
+      groupMap.set(gKey, { isDir: false, displayName: rel || item.fileName, items: [item] });
+    }
+  });
+
+  const out: GroupedDetailEntry[] = [];
+  for (const [key, g] of groupMap.entries()) {
+    const totalFiles = g.items.length;
+    const doneFiles = g.items.filter((i) => i.status === 'done').length;
+    const failedFiles = g.items.filter((i) => i.status === 'failed').length;
+    const transferringItem = g.items.find((i) => i.status === 'transferring');
+    const chunksTotal = g.items.reduce((s, i) => s + Math.max(1, Number(i.chunksTotal || 1)), 0);
+    const chunksDone = g.items.reduce((s, i) => s + Number(i.chunksDone || 0), 0);
+    const sizeBytes = g.items.reduce((s, i) => s + Number(i.sizeBytes || 0), 0);
+
+    let progress = 0;
+    if (doneFiles === totalFiles && totalFiles > 0) {
+      progress = 100;
+    } else if (sizeBytes > 0) {
+      const movedBytes = g.items.reduce((s, i) => {
+        const sz = Number(i.sizeBytes || 0);
+        if (i.status === 'done') return s + sz;
+        return s + (sz * Number(i.progress || 0)) / 100;
+      }, 0);
+      progress = Math.min(99, Math.round((movedBytes / sizeBytes) * 100));
+    } else if (totalFiles > 0) {
+      progress = Math.min(
+        99,
+        Math.round(g.items.reduce((s, i) => s + Number(i.progress || 0), 0) / totalFiles)
+      );
+    }
+
+    let status: GroupedDetailEntry['status'] = 'pending';
+    if (doneFiles === totalFiles && totalFiles > 0) {
+      status = 'done';
+    } else if (
+      transferringItem ||
+      (job.status === 'running' && g.items.some((i) => i.status === 'pending'))
+    ) {
+      status = 'transferring';
+    } else if (failedFiles > 0) {
+      status = 'failed';
+    }
+
+    let summaryMessage = '';
+    if (!g.isDir) {
+      summaryMessage = g.items[0]?.message || '';
+    } else if (status === 'done') {
+      summaryMessage = `文件夹内全部 ${totalFiles} 个文件已流式搬运完成`;
+    } else if (transferringItem) {
+      const subName =
+        String(transferringItem.relativePath || '').slice(g.displayName.length + 1) ||
+        transferringItem.fileName;
+      summaryMessage = `正在传输 (${doneFiles + 1}/${totalFiles})：${subName} · ${transferringItem.message}`;
+    } else if (failedFiles > 0) {
+      const firstErr = g.items.find((i) => i.status === 'failed')?.message || '部分子文件传输失败';
+      summaryMessage = firstErr;
+    } else {
+      summaryMessage = `等待流式搬运（共 ${totalFiles} 个文件）`;
+    }
+
+    out.push({
+      key,
+      isDir: g.isDir,
+      displayName: g.displayName,
+      items: g.items,
+      totalFiles,
+      doneFiles,
+      failedFiles,
+      chunksDone,
+      chunksTotal,
+      sizeBytes,
+      progress,
+      status,
+      summaryMessage,
+    });
+  }
+  return out;
+});
+
+const detailJobAuthExpiredProvider = computed<QrProvider | null>(() => {
+  const job = detailJob.value;
+  if (!job || (job.status !== 'failed' && job.status !== 'partial')) return null;
+  const errTexts = [job.summary, ...job.items.filter((i) => i.status === 'failed').map((i) => i.message)].join(' ');
+  if (/百度.*(?:登录态|BDUSS|STOKEN|重新授权|过期)/i.test(errTexts)) return 'baidu';
+  if (/夸克.*(?:登录|过期|重新授权)/i.test(errTexts)) return 'quark';
+  return null;
+});
+
+function toggleFolderExpand(key: string) {
+  expandedFolders.value[key] = !expandedFolders.value[key];
+}
+
+function openQuickReauth(provider: QrProvider, retryTarget: 'create' | string) {
+  reauthProvider.value = provider;
+  pendingRetryAfterReauth.value = retryTarget;
+  showReauthModal.value = true;
+}
+
+async function handleReauthCreated() {
+  showReauthModal.value = false;
+  preflightAuthNeedProvider.value = null;
+  await loadData();
+  const target = pendingRetryAfterReauth.value;
+  pendingRetryAfterReauth.value = null;
+  if (target === 'create' && selectedItems.value.length > 0) {
+    await handleCreateJob();
+  } else if (target && target !== 'create') {
+    const job = rawJobs.value.find((j) => j.id === target) || detailJob.value;
+    if (job) {
+      await handleJobAction(job, 'retry');
+    }
+  }
+}
 
 const currentCrumb = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1]);
 const sourceAccount = computed(() => accounts.value.find((a) => a.id === sourceAccountId.value) || null);
@@ -268,6 +431,8 @@ async function handleCreateJob() {
       toast.success(res.message);
     }
     selectedItems.value = [];
+    preflightAuthNeedProvider.value = null;
+    expandedFolders.value = {};
     detailJob.value = res.job;
     await loadData();
     const latest = rawJobs.value.find((j) => j.id === res.job.id);
@@ -277,7 +442,13 @@ async function handleCreateJob() {
     ensurePollingIfRunning();
   } catch (err: any) {
     if (!isVipRequiredError(err)) {
-      toast.error(err.message);
+      const msg = String(err?.message || '');
+      if (/百度.*(?:登录态|BDUSS|STOKEN|重新授权|过期)/i.test(msg)) {
+        preflightAuthNeedProvider.value = 'baidu';
+      } else if (/夸克.*(?:登录|过期|重新授权)/i.test(msg)) {
+        preflightAuthNeedProvider.value = 'quark';
+      }
+      toast.error(msg);
     }
   } finally {
     creating.value = false;
@@ -605,6 +776,23 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div
+        v-if="preflightAuthNeedProvider"
+        class="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950"
+      >
+        <span>
+          检测到「{{ preflightAuthNeedProvider === 'baidu' ? '百度网盘' : '夸克网盘' }}」写入登录态已过期，点右侧按钮一键刷新授权后将自动继续搬运，无需重新勾选文件。
+        </span>
+        <button
+          type="button"
+          class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 inline-flex items-center justify-center gap-1.5"
+          @click="openQuickReauth(preflightAuthNeedProvider, 'create')"
+        >
+          <KeyRound class="w-3.5 h-3.5" />
+          一键刷新{{ preflightAuthNeedProvider === 'baidu' ? '百度' : '夸克' }}授权并继续搬运
+        </button>
+      </div>
+
       <div class="flex justify-end">
         <button
           type="button"
@@ -726,57 +914,128 @@ onUnmounted(() => {
         </div>
         <div class="panlema-modal-body p-4 sm:p-6 space-y-3">
           <div
-            v-for="(item, idx) in detailJob.items"
-            :key="`${item.fileId}-${idx}`"
-            class="rounded-2xl border p-3.5 space-y-2"
+            v-if="detailJobAuthExpiredProvider"
+            class="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950"
+          >
+            <span>
+              「{{ detailJobAuthExpiredProvider === 'baidu' ? '百度网盘' : '夸克网盘' }}」写入会话已过期，一键重新授权后将自动续传此任务！
+            </span>
+            <button
+              type="button"
+              class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 inline-flex items-center justify-center gap-1.5"
+              @click="openQuickReauth(detailJobAuthExpiredProvider, detailJob.id)"
+            >
+              <KeyRound class="w-3.5 h-3.5" />
+              一键刷新授权并自动重试
+            </button>
+          </div>
+
+          <div
+            v-for="entry in groupedDetailEntries"
+            :key="entry.key"
+            class="rounded-2xl border p-3.5 space-y-2.5"
             :class="
-              item.status === 'failed'
+              entry.status === 'failed'
                 ? 'border-rose-200 bg-rose-50/40'
                 : 'border-[#EAE6DF] bg-[#FAF9F6]'
             "
           >
             <div class="flex items-center justify-between gap-2">
               <div class="font-bold text-sm text-slate-900 flex items-center gap-1.5 min-w-0">
-                <CheckCircle2 v-if="item.status === 'done'" class="w-4 h-4 text-emerald-500 shrink-0" />
-                <AlertCircle v-else-if="item.status === 'failed'" class="w-4 h-4 text-rose-500 shrink-0" />
-                <Loader2 v-else-if="item.status === 'transferring'" class="w-4 h-4 text-blue-500 animate-spin shrink-0" />
+                <CheckCircle2 v-if="entry.status === 'done'" class="w-4 h-4 text-emerald-500 shrink-0" />
+                <AlertCircle v-else-if="entry.status === 'failed'" class="w-4 h-4 text-rose-500 shrink-0" />
+                <Loader2 v-else-if="entry.status === 'transferring'" class="w-4 h-4 text-blue-500 animate-spin shrink-0" />
                 <Clock v-else class="w-4 h-4 text-slate-400 shrink-0" />
-                <span class="truncate">{{ item.relativePath || item.fileName }}</span>
+                <Folder v-if="entry.isDir" class="w-4 h-4 text-amber-600 shrink-0" />
+                <span class="truncate">{{ entry.displayName }}</span>
+                <span
+                  v-if="entry.isDir"
+                  class="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0"
+                >
+                  共 {{ entry.totalFiles }} 个文件
+                </span>
               </div>
               <span
                 class="text-xs font-extrabold shrink-0"
                 :class="
-                  item.status === 'failed'
+                  entry.status === 'failed'
                     ? 'text-rose-700'
-                    : item.status === 'done'
+                    : entry.status === 'done'
                     ? 'text-emerald-700'
                     : 'text-blue-700'
                 "
               >
-                {{ item.chunksDone }}/{{ item.chunksTotal }} 分片 · {{ item.progress }}%
+                <template v-if="entry.isDir">
+                  {{ entry.doneFiles }}/{{ entry.totalFiles }} 文件 · {{ entry.progress }}%
+                </template>
+                <template v-else>
+                  {{ entry.chunksDone }}/{{ entry.chunksTotal }} 分片 · {{ entry.progress }}%
+                </template>
               </span>
             </div>
-            <div class="h-2 rounded-full bg-slate-200 overflow-hidden">
+
+            <div class="h-2.5 rounded-full bg-slate-200 overflow-hidden">
               <div
                 class="h-full rounded-full transition-all"
                 :class="
-                  item.status === 'failed'
+                  entry.status === 'failed'
                     ? 'bg-rose-500'
-                    : item.status === 'done'
+                    : entry.status === 'done'
                     ? 'bg-emerald-500'
                     : 'bg-blue-500'
                 "
-                :style="{ width: `${item.progress}%` }"
+                :style="{ width: `${entry.progress}%` }"
               />
             </div>
-            <div class="flex justify-between gap-2 text-[11px]">
-              <span class="text-slate-500 shrink-0">{{ formatBytes(item.sizeBytes) }}</span>
+
+            <div class="flex justify-between items-start gap-2 text-[11px]">
+              <span class="text-slate-500 shrink-0">{{ formatBytes(entry.sizeBytes) }}</span>
               <span
                 class="text-right break-words min-w-0"
-                :class="item.status === 'failed' ? 'text-rose-700 font-semibold' : 'text-slate-500'"
+                :class="entry.status === 'failed' ? 'text-rose-700 font-semibold' : 'text-slate-500'"
               >
-                {{ item.message }}
+                {{ entry.summaryMessage }}
               </span>
+            </div>
+
+            <!-- Collapsible child files list (collapsed by default so 1 folder = 1 clean transfer bar) -->
+            <div v-if="entry.isDir && entry.totalFiles > 1" class="pt-1 border-t border-slate-200/70">
+              <button
+                type="button"
+                class="text-[11px] font-bold text-slate-500 hover:text-blue-700 inline-flex items-center gap-1"
+                @click="toggleFolderExpand(entry.key)"
+              >
+                <ChevronDown
+                  class="w-3.5 h-3.5 transition-transform"
+                  :class="expandedFolders[entry.key] ? 'rotate-180' : ''"
+                />
+                {{ expandedFolders[entry.key] ? '收起文件夹内部明细' : `查看内部 ${entry.totalFiles} 个子文件明细` }}
+              </button>
+
+              <div v-if="expandedFolders[entry.key]" class="mt-2 space-y-1.5 pl-2 border-l-2 border-slate-200">
+                <div
+                  v-for="(sub, sIdx) in entry.items"
+                  :key="`${sub.fileId}-${sIdx}`"
+                  class="flex items-center justify-between gap-2 text-[11px] py-0.5"
+                >
+                  <span class="truncate text-slate-700">
+                    {{ (sub.relativePath || sub.fileName).slice(entry.displayName.length + 1) || sub.fileName }}
+                    <span class="text-slate-400">({{ formatBytes(sub.sizeBytes) }})</span>
+                  </span>
+                  <span
+                    class="shrink-0 font-bold"
+                    :class="
+                      sub.status === 'failed'
+                        ? 'text-rose-600'
+                        : sub.status === 'done'
+                        ? 'text-emerald-600'
+                        : 'text-blue-600'
+                    "
+                  >
+                    {{ sub.progress }}%
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -795,5 +1054,12 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <AddAccountModal
+      :visible="showReauthModal"
+      :initial-provider="reauthProvider"
+      @close="showReauthModal = false"
+      @created="handleReauthCreated"
+    />
   </div>
 </template>

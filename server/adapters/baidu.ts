@@ -16,6 +16,14 @@ const DEFAULT_UA =
 const BAIDU_APP_ID = '250528';
 const BAIDU_PCS_BLOCK_SIZE = 4 * 1024 * 1024; // 4 MB standard Baidu PCS slice
 
+const refreshedDesktopBaiduCookies = new Map<string, string>();
+
+function resolveDesktopBaiduCookie(cookie?: string): string {
+  const raw = (cookie || '').trim();
+  if (!raw) return '';
+  return refreshedDesktopBaiduCookies.get(raw) || raw;
+}
+
 function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -23,8 +31,9 @@ function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Rec
     Accept: 'application/json, text/plain, */*',
     ...extra,
   };
-  if (cookie && cookie.trim()) {
-    headers.Cookie = cookie.trim();
+  const active = resolveDesktopBaiduCookie(cookie);
+  if (active) {
+    headers.Cookie = active;
   }
   return headers;
 }
@@ -233,17 +242,115 @@ function generateBaiduPasscode(input = ''): string {
   return out;
 }
 
+async function exchangeDesktopBaiduStoken(rawCookie: string, signal?: AbortSignal): Promise<string> {
+  const jar = new Map<string, string>();
+  let panStoken = '';
+  for (const part of (rawCookie || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (!k || !v) continue;
+    if (k.toUpperCase() === 'STOKEN' || k.toUpperCase() === 'STOKEN_BFESS') continue;
+    jar.set(k, v);
+  }
+  if (!jar.get('BDUSS') && !jar.get('BDUSS_BFESS')) return rawCookie.trim();
+
+  let currentUrl =
+    'https://passport.baidu.com/v3/login/api/auth?return_type=3&tpl=netdisk&u=' +
+    encodeURIComponent('https://pan.baidu.com/disk/main');
+
+  for (let hop = 0; hop < 8; hop++) {
+    let host = '';
+    try {
+      host = new URL(currentUrl).hostname.toLowerCase();
+    } catch {
+      break;
+    }
+    const isPanHost = host === 'pan.baidu.com' || host === 'yun.baidu.com';
+    const pairs = Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`);
+    if (isPanHost && panStoken) pairs.push(`STOKEN=${panStoken}`);
+
+    const r = await fetch(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal,
+      headers: {
+        'User-Agent': DEFAULT_UA,
+        Referer: 'https://pan.baidu.com/',
+        Cookie: pairs.join('; '),
+      },
+    }).catch(() => null);
+    if (!r) break;
+
+    const scs: string[] =
+      typeof (r.headers as any).getSetCookie === 'function'
+        ? (r.headers as any).getSetCookie()
+        : r.headers.get('set-cookie')
+          ? [r.headers.get('set-cookie')!]
+          : [];
+    for (const sc of scs) {
+      const first = String(sc || '').split(';', 1)[0] || '';
+      const eq = first.indexOf('=');
+      if (eq <= 0) continue;
+      const k = first.slice(0, eq).trim();
+      const v = first.slice(eq + 1).trim();
+      if (!k || !v) continue;
+      if (k.toUpperCase() === 'STOKEN') {
+        const dm = String(sc).match(/;\s*domain=([^;]+)/i)?.[1]?.trim().toLowerCase().replace(/^\./, '') || host;
+        if (dm === 'pan.baidu.com' || dm === 'yun.baidu.com' || (isPanHost && dm !== 'passport.baidu.com')) {
+          panStoken = v;
+        }
+      } else {
+        jar.set(k, v);
+      }
+    }
+    const loc = r.headers.get('location');
+    await r.body?.cancel().catch(() => {});
+    if (r.status >= 300 && r.status < 400 && loc) {
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    break;
+  }
+
+  if (!panStoken) return rawCookie.trim();
+  const outPairs = Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`);
+  outPairs.push(`STOKEN=${panStoken}`);
+  return outPairs.join('; ');
+}
+
 export async function getBdstoken(cookie: string, signal?: AbortSignal): Promise<string> {
+  let activeCookie = resolveDesktopBaiduCookie(cookie);
   const varUrl = `https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22token%22%2C%22uk%22%5D&web=1&app_id=${BAIDU_APP_ID}`;
-  const res = await fetchBodyWithTimeout(
-    varUrl,
-    { method: 'GET', headers: buildBaiduHeaders(cookie), signal },
+  let res = await fetchBodyWithTimeout(
+    `${varUrl}&_=${Date.now()}`,
+    { method: 'GET', headers: buildBaiduHeaders(activeCookie), signal },
     8000
   );
-  const data = parseJsonSafe(res.text);
+  let data = parseJsonSafe(res.text);
   if (data?.errno === 0 && data?.result?.bdstoken) {
     return String(data.result.bdstoken);
   }
+
+  if (/BDUSS=/i.test(activeCookie)) {
+    const exchanged = await exchangeDesktopBaiduStoken(activeCookie, signal);
+    if (exchanged && exchanged !== activeCookie) {
+      refreshedDesktopBaiduCookies.set((cookie || '').trim(), exchanged);
+      refreshedDesktopBaiduCookies.set(activeCookie, exchanged);
+      activeCookie = exchanged;
+      res = await fetchBodyWithTimeout(
+        `${varUrl}&_=${Date.now()}`,
+        { method: 'GET', headers: buildBaiduHeaders(activeCookie), signal },
+        8000
+      );
+      data = parseJsonSafe(res.text);
+      if (data?.errno === 0 && data?.result?.bdstoken) {
+        return String(data.result.bdstoken);
+      }
+    }
+  }
+
   if (data?.errno === -6) {
     throw new FriendlyError(mapBaiduError(-6, '获取百度网盘 bdstoken 失败'), 400);
   }

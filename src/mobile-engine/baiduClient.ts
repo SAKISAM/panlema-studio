@@ -7,6 +7,34 @@ const DEFAULT_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BAIDU_APP_ID = '250528';
 
+const refreshedBaiduCookieCache = new Map<string, string>();
+let cookieRefreshListener: ((oldCookie: string, newCookie: string) => void) | null = null;
+
+export function setBaiduCookieRefreshListener(
+  listener: ((oldCookie: string, newCookie: string) => void) | null
+): void {
+  cookieRefreshListener = listener;
+}
+
+export function resolveActiveBaiduCookie(cookie?: string): string {
+  const raw = (cookie || '').trim();
+  if (!raw) return '';
+  return refreshedBaiduCookieCache.get(raw) || raw;
+}
+
+function recordRefreshedBaiduCookie(oldCookie: string, newCookie: string): void {
+  const oldClean = (oldCookie || '').trim();
+  const newClean = (newCookie || '').trim();
+  if (!oldClean || !newClean || oldClean === newClean) return;
+  refreshedBaiduCookieCache.set(oldClean, newClean);
+  refreshedBaiduCookieCache.set(newClean, newClean);
+  try {
+    cookieRefreshListener?.(oldClean, newClean);
+  } catch {
+    // non-fatal
+  }
+}
+
 function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -14,8 +42,9 @@ function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Rec
     Accept: 'application/json, text/plain, */*',
     ...extra,
   };
-  if (cookie && cookie.trim()) {
-    headers.Cookie = cookie.trim();
+  const active = resolveActiveBaiduCookie(cookie);
+  if (active) {
+    headers.Cookie = active;
   }
   return headers;
 }
@@ -155,16 +184,36 @@ function generateBaiduPasscode(input = ''): string {
 }
 
 export async function getBaiduBdstoken(cookie: string): Promise<string> {
-  const res = await nativeHttpRequest({
-    url: `https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22token%22%2C%22uk%22%5D&web=1&app_id=${BAIDU_APP_ID}`,
-    method: 'GET',
-    headers: buildBaiduHeaders(cookie),
-    timeoutMs: 8000,
-  });
-  const data = parseJsonSafe(res.data || '');
+  let activeCookie = resolveActiveBaiduCookie(cookie);
+  const fetchVar = async (ck: string) => {
+    const res = await nativeHttpRequest({
+      url: `https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22token%22%2C%22uk%22%5D&web=1&app_id=${BAIDU_APP_ID}&_=${Date.now()}`,
+      method: 'GET',
+      headers: buildBaiduHeaders(ck),
+      timeoutMs: 8000,
+    });
+    return parseJsonSafe(res.data || '');
+  };
+
+  let data = await fetchVar(activeCookie);
   if (data?.errno === 0 && data?.result?.bdstoken) {
     return String(data.result.bdstoken);
   }
+
+  // Self-heal expired/missing pan.baidu.com STOKEN automatically via BDUSS + PTOKEN SSO exchange!
+  if (/BDUSS=/i.test(activeCookie)) {
+    const exchanged = await exchangeBaiduCookieForPanStoken(activeCookie);
+    if (exchanged && exchanged !== activeCookie) {
+      recordRefreshedBaiduCookie(cookie, exchanged);
+      recordRefreshedBaiduCookie(activeCookie, exchanged);
+      activeCookie = exchanged;
+      data = await fetchVar(activeCookie);
+      if (data?.errno === 0 && data?.result?.bdstoken) {
+        return String(data.result.bdstoken);
+      }
+    }
+  }
+
   if (data?.errno === -6) {
     throw new MobileFriendlyError(mapBaiduError(-6, '获取百度 bdstoken 失败'), 400);
   }
@@ -172,17 +221,31 @@ export async function getBaiduBdstoken(cookie: string): Promise<string> {
   const pageRes = await nativeHttpRequest({
     url: 'https://pan.baidu.com/disk/main',
     method: 'GET',
-    headers: buildBaiduHeaders(cookie),
+    headers: buildBaiduHeaders(activeCookie),
     timeoutMs: 8000,
   });
   const m = (pageRes.data || '').match(/"bdstoken"\s*:\s*"([^"]+)"/);
   if (m && m[1]) return m[1];
 
-  throw new MobileFriendlyError('无法获取百度网盘操作令牌（bdstoken），请重新登录授权', 400);
+  throw new MobileFriendlyError(
+    '百度网盘写入会话（STOKEN）已过期，请点击「重新授权百度网盘」一键刷新登录态',
+    400
+  );
+}
+
+export async function ensureBaiduWriteSession(
+  cookie: string
+): Promise<{ bdstoken: string; refreshedCookie: string }> {
+  const bdstoken = await getBaiduBdstoken(cookie);
+  return {
+    bdstoken,
+    refreshedCookie: resolveActiveBaiduCookie(cookie),
+  };
 }
 
 export async function exchangeBaiduCookieForPanStoken(rawCookie: string): Promise<string> {
   const passportJar = new Map<string, string>();
+  // IMPORTANT: Do NOT carry over any pre-existing expired STOKEN; force a fresh Hop 0->4 STOKEN mint!
   let panStoken = '';
   for (const part of (rawCookie || '').split(';')) {
     const idx = part.indexOf('=');
@@ -190,11 +253,10 @@ export async function exchangeBaiduCookieForPanStoken(rawCookie: string): Promis
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
     if (!k || !v) continue;
-    if (k.toUpperCase() === 'STOKEN') {
-      panStoken = v;
-    } else {
-      passportJar.set(k, v);
+    if (k.toUpperCase() === 'STOKEN' || k.toUpperCase() === 'STOKEN_BFESS') {
+      continue;
     }
+    passportJar.set(k, v);
   }
 
   const bduss = passportJar.get('BDUSS') || passportJar.get('BDUSS_BFESS') || '';

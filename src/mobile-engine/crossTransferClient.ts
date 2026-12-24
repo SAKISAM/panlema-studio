@@ -27,6 +27,22 @@ import { DRIVE_NAMES, formatMobileBytes, genId, MobileFriendlyError } from './ut
 
 export const MOBILE_REAL_CROSS_DRIVES = new Set<DriveType>(['quark', 'baidu', 'uc']);
 
+// Persist any auto-refreshed Baidu STOKEN cookie back into MobileStore accounts automatically
+baiduClient.setBaiduCookieRefreshListener((oldCookie, newCookie) => {
+  const store = getMobileStore();
+  let updated = false;
+  for (const acc of store.accounts) {
+    if (acc.driveType === 'baidu' && acc.cookie && acc.cookie.trim() === oldCookie.trim()) {
+      acc.cookie = newCookie;
+      acc.updatedAt = new Date().toISOString();
+      updated = true;
+    }
+  }
+  if (updated) {
+    persistMobileStore();
+  }
+});
+
 const UC_BASE = 'https://pc-api.uc.cn/1/clouddrive';
 const UC_QUERY = 'pr=UCBrowser&fr=pc';
 const UC_PC_UA =
@@ -1112,6 +1128,15 @@ export async function startMobileCrossTransferJob(params: {
   assertMobileCrossAccountSupported(src, '来源');
   assertMobileCrossAccountSupported(dst, '目标');
 
+  if (dst.mode === 'real' && dst.driveType === 'baidu') {
+    const ensured = await baiduClient.ensureBaiduWriteSession(dst.cookie);
+    persistRefreshedCookie(dst, ensured.refreshedCookie);
+  }
+  if (src.mode === 'real' && src.driveType === 'baidu') {
+    const ensured = await baiduClient.ensureBaiduWriteSession(src.cookie);
+    persistRefreshedCookie(src, ensured.refreshedCookie);
+  }
+
   const resolvedSelection = await resolveSelectedItems(src, fileIds, sourceItems);
   if (resolvedSelection.length === 0) {
     throw new MobileFriendlyError('未能定位选中的来源文件或文件夹，请刷新源目录列表后重试', 400);
@@ -1268,6 +1293,15 @@ export async function controlMobileCrossTransferJob(
   }
   assertMobileCrossAccountSupported(src, '来源');
   assertMobileCrossAccountSupported(dst, '目标');
+
+  if (dst.mode === 'real' && dst.driveType === 'baidu') {
+    const ensured = await baiduClient.ensureBaiduWriteSession(dst.cookie);
+    persistRefreshedCookie(dst, ensured.refreshedCookie);
+  }
+  if (src.mode === 'real' && src.driveType === 'baidu') {
+    const ensured = await baiduClient.ensureBaiduWriteSession(src.cookie);
+    persistRefreshedCookie(src, ensured.refreshedCookie);
+  }
 
   if (activeMobileJobs.has(jobId)) {
     return { job, message: '该跨盘搬运任务已在运行中' };

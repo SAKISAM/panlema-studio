@@ -3010,6 +3010,173 @@ async function runUnitTests() {
       assert.ok(String(capturedVerifyWebOpts?.seedCookie || '').includes('BDUSS=bd1'));
     });
 
+    // ── 26. Mid-Session Expired Baidu STOKEN Self-Healing During Cross-Transfer ──
+    await test('Android 跨网盘搬运途中百度旧 STOKEN 过期（errno:-6）自动丢弃旧 STOKEN 并静默续期完成搬运', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      let baiduAccountVerifiedOnce = false;
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const ck = opts.headers?.Cookie || opts.headers?.cookie || '';
+          const jsonResp = (payload: any, status = 200, setCookies: string[] = []): NativeHttpResponse => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies,
+            data: JSON.stringify(payload),
+          });
+
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/member')) {
+            return jsonResp({ code: 0, data: { nickname: '有气质的大雁', total_capacity: 1e12, use_capacity: 1e9 } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            // Valid initially at login time
+            if (!baiduAccountVerifiedOnce && ck.includes('STOKEN=OLD_EXPIRED_STOKEN')) {
+              baiduAccountVerifiedOnce = true;
+              return jsonResp({ errno: 0, used: 100, total: 1e12 });
+            }
+            if (ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026')) {
+              return jsonResp({ errno: 0, used: 100, total: 1e12 });
+            }
+            return jsonResp({ errno: -6 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          // Hours later during cross-transfer, OLD_EXPIRED_STOKEN fails with errno -6!
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            if (ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026')) {
+              return jsonResp({ errno: 0, result: { bdstoken: 'renewed_bdstoken_888' } });
+            }
+            return jsonResp({ errno: -6 });
+          }
+          // SSO exchange must NOT receive OLD_EXPIRED_STOKEN, and mints RENEWED_FRESH_STOKEN_2026
+          if (opts.url.includes('passport.baidu.com/v3/login/api/auth')) {
+            assert.ok(!ck.includes('OLD_EXPIRED_STOKEN'), 'SSO exchange must strip expired STOKEN');
+            assert.ok(ck.includes('BDUSS=long_lived_bduss') && ck.includes('PTOKEN=long_lived_ptoken'));
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/login?auth=ok' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/login')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: ['STOKEN=RENEWED_FRESH_STOKEN_2026; Domain=.pan.baidu.com; Path=/; Secure; HttpOnly'],
+              data: '<html></html>',
+            };
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+            if (opts.url.includes('pdir_fid=q_heimao')) {
+              return jsonResp({
+                code: 0,
+                metadata: { _total: 2 },
+                data: {
+                  list: [
+                    { fid: 'q_hm_1', file_name: '安卓.apk', dir: false, file_type: 1, size: 128 },
+                    { fid: 'q_hm_2', file_name: '说明.txt', dir: false, file_type: 1, size: 36 },
+                  ],
+                },
+              });
+            }
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+            return jsonResp({ code: 0, data: {} });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            return jsonResp({
+              code: 0,
+              data: [{ fid: 'q_hm_1', file_name: '安卓.apk', size: 32, download_url: 'https://dl-test.quark.cn/hm.bin' }],
+            });
+          }
+          if (opts.url === 'https://dl-test.quark.cn/hm.bin') {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: Buffer.from('heimao-binary-payload-data').toString('base64'),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({ errno: 0, list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            assert.ok(ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026'), 'precreate must use auto-renewed STOKEN');
+            return jsonResp({ errno: 0, uploadid: 'up_renew_1', return_type: 2, block_list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            assert.ok(ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026'), 'api/create must use auto-renewed STOKEN');
+            return jsonResp({ errno: 0, fs_id: 991122, path: '/黑猫/安卓.apk', size: 32 });
+          }
+          return jsonResp({ errno: 0, code: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const qAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'quark', mode: 'real', cookie: '__pus=q1; __puus=q2' }),
+      });
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({
+          driveType: 'baidu',
+          mode: 'real',
+          cookie: 'BDUSS=long_lived_bduss; PTOKEN=long_lived_ptoken; STOKEN=OLD_EXPIRED_STOKEN',
+        }),
+      });
+
+      // Start cross-transfer hours later when OLD_EXPIRED_STOKEN has expired -> should silently self-heal & succeed!
+      const createRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: qAcc.data.account.id,
+          targetAccountId: bAcc.data.account.id,
+          targetDirPath: '/',
+          fileIds: ['q_heimao'],
+          sourceItems: [{ id: 'q_heimao', name: '黑猫', path: '/黑猫', isDir: true }],
+          concurrency: 2,
+          waitForCompletion: true,
+        }),
+      });
+      assert.equal(createRes.status, 201);
+
+      let finalJob = createRes.data.job;
+      for (let i = 0; i < 20 && finalJob.status === 'running'; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        const poll = await handleMobileApiRequest('/api/cross-transfer-jobs');
+        finalJob = poll.data.jobs[0];
+      }
+      assert.equal(finalJob.status, 'success', `Expected silent STOKEN renewal success, got: ${finalJob.summary}`);
+      assert.equal(finalJob.completedFiles, 2);
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();
