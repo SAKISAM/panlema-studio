@@ -1510,3 +1510,37 @@ export function lookupBaiduShareStat(
   }
   return null;
 }
+
+export async function cancelShares(cookie: string, shareIds: string[]): Promise<number> {
+  const cleaned = shareIds.map((id) => String(id || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return 0;
+
+  const bdstoken = await getBdstoken(cookie);
+  const parsedIds = cleaned.map((id) => {
+    const n = Number(id);
+    return Number.isSafeInteger(n) ? n : id;
+  });
+
+  const body = new URLSearchParams({
+    filelist: JSON.stringify(parsedIds),
+  }).toString();
+
+  const res = await fetchBodyWithTimeout(
+    `https://pan.baidu.com/share/cancel?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    {
+      method: 'POST',
+      headers: buildBaiduHeaders(cookie, {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      }),
+      body,
+    }
+  );
+  const data = parseJsonSafe(res.text);
+  if (!data || data.errno !== 0) {
+    throw new FriendlyError(
+      mapBaiduError(data?.errno, '取消百度网盘分享链接失败', data?.show_msg),
+      400
+    );
+  }
+  return cleaned.length;
+}

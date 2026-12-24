@@ -1144,6 +1144,9 @@ apiRouter.delete(
         if (account && account.mode === 'real' && account.drive_type === 'quark') {
           await quarkAdapter.deleteShares(account.cookie, [row.remote_share_id]);
           remoteCancelled = true;
+        } else if (account && account.mode === 'real' && account.drive_type === 'baidu') {
+          await baiduAdapter.cancelShares(account.cookie, [row.remote_share_id]);
+          remoteCancelled = true;
         }
       }
     }

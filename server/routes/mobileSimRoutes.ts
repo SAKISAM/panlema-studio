@@ -491,7 +491,7 @@ mobileSimRoutesRouter.get('/mobile-sim/desktop-snapshot', (_req: Request, res: R
 
       if (!desktopVip.isVip) {
         const licRow = sqliteDb
-          .prepare(`SELECT value FROM kv_settings WHERE key = 'license_state' LIMIT 1`)
+          .prepare(`SELECT value FROM settings WHERE key = 'license_status' LIMIT 1`)
           .get() as { value?: string } | undefined;
         if (licRow?.value) {
           const parsed = JSON.parse(licRow.value);
