@@ -12,6 +12,7 @@ import { api } from '@/api/client';
 import { isVipRequiredError } from '@/api/vipError';
 import {
   isAndroidNative,
+  isRealCapacitorAndroid,
   nativeCheckInstalledAuthApps,
   nativeOpenAppForAuth,
   nativeOpenLoginWebView,
@@ -54,7 +55,7 @@ const hasOnlineRealAccounts = computed(() => realAccounts.value.some((a) => a.st
 const isAndroidApp = computed(() => isAndroidNative());
 
 type BindTab = 'webview' | 'qr' | 'cookie';
-const activeTab = ref<BindTab>(isAndroidNative() ? 'webview' : 'qr');
+const activeTab = ref<BindTab>(isRealCapacitorAndroid() ? 'webview' : 'qr');
 const webviewProvider = ref<QrProvider>('quark');
 const webviewAlias = ref('');
 const webviewLoggingIn = ref(false);
@@ -333,7 +334,7 @@ watch(
   () => props.visible,
   (val) => {
     if (val) {
-      activeTab.value = isAndroidNative() ? 'webview' : 'qr';
+      activeTab.value = isRealCapacitorAndroid() ? 'webview' : 'qr';
       qrProvider.value = props.initialProvider || 'quark';
       webviewProvider.value = qrProvider.value;
       selectedDrive.value = qrProvider.value;

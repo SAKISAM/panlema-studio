@@ -210,6 +210,23 @@ export function setForceAndroidNative(force: boolean | null): void {
   forcedAndroidNative = force;
 }
 
+export function isRealCapacitorAndroid(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+function isBrowserDesktopSim(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    !isRealCapacitorAndroid() &&
+    !mockPlugin &&
+    !(window as any).__PANLEMA_NATIVE_MOCK__
+  );
+}
+
 export function isAndroidNative(): boolean {
   if (forcedAndroidNative !== null) {
     return forcedAndroidNative;
@@ -221,17 +238,14 @@ export function isAndroidNative(): boolean {
     }
     try {
       if (new URLSearchParams(window.location.search).get('android_mode') === '1') {
+        win.__PANLEMA_ANDROID_MODE__ = true;
         return true;
       }
     } catch {
       // ignore
     }
   }
-  try {
-    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
-  } catch {
-    return false;
-  }
+  return isRealCapacitorAndroid();
 }
 
 export function getPanlemaNative(): PanlemaNativePluginInterface {
@@ -258,7 +272,21 @@ export async function nativeHttpRequest(
       'Native HTTP request'
     );
   }
-  // Fallback when running Android preview mode inside a desktop browser
+  // Desktop browser Android simulator (?android_mode=1): route through localhost Node native bridge proxy
+  if (isBrowserDesktopSim()) {
+    const proxyRes = await fetch('/api/mobile-sim/http', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options),
+    });
+    const proxyJson = await proxyRes.json().catch(() => null);
+    if (!proxyRes.ok || !proxyJson || proxyJson.error) {
+      throw new Error(proxyJson?.error || `Simulator HTTP proxy error (${proxyRes.status})`);
+    }
+    return proxyJson as NativeHttpResponse;
+  }
+
+  // Fallback when running without simulator backend
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 12000);
   try {
@@ -290,6 +318,14 @@ export async function nativeHttpRequest(
 export async function nativeOpenLoginWebView(
   options: NativeLoginWebViewOptions
 ): Promise<NativeLoginWebViewResult> {
+  if (isBrowserDesktopSim()) {
+    return {
+      success: false,
+      cancelled: true,
+      cookie: '',
+      provider: options.provider,
+    };
+  }
   return getPanlemaNative().openLoginWebView(options);
 }
 
@@ -409,6 +445,25 @@ export async function nativeDownloadToTempFile(
         streamProgressSubscribers.delete(nativeOptions.streamId);
       }
     }
+  } else if (isBrowserDesktopSim()) {
+    const proxyRes = await fetch('/api/mobile-sim/download-temp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nativeOptions),
+    });
+    const proxyJson = await proxyRes.json().catch(() => null);
+    if (!proxyRes.ok || !proxyJson || (proxyJson.error && proxyJson.ok === undefined)) {
+      throw new Error(proxyJson?.error || `Simulator stream download failed (${proxyRes.status})`);
+    }
+    if (proxyJson.ok) {
+      onProgress?.({
+        streamId: options.streamId || '',
+        phase: 'download',
+        loadedBytes: Number(proxyJson.sizeBytes || 0),
+        totalBytes: Number(proxyJson.sizeBytes || 0),
+      });
+    }
+    return proxyJson as NativeDownloadTempResult;
   }
 
   // Fallback for Node unit tests / browser preview
@@ -531,6 +586,23 @@ export async function nativeUploadTempFileChunk(
         streamProgressSubscribers.delete(nativeOptions.streamId);
       }
     }
+  } else if (isBrowserDesktopSim()) {
+    const proxyRes = await fetch('/api/mobile-sim/upload-chunk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nativeOptions),
+    });
+    const proxyJson = await proxyRes.json().catch(() => null);
+    if (!proxyRes.ok || !proxyJson || (proxyJson.error && proxyJson.ok === undefined)) {
+      throw new Error(proxyJson?.error || `Simulator chunk upload failed (${proxyRes.status})`);
+    }
+    onProgress?.({
+      streamId: options.streamId || '',
+      phase: 'upload',
+      loadedBytes: Number(options.length || 0),
+      totalBytes: Number(options.length || 0),
+    });
+    return proxyJson as NativeUploadChunkResult;
   }
 
   const full = virtualTempFiles.get(options.tempPath);
@@ -583,6 +655,14 @@ export async function nativeDeleteTempFile(tempPath: string): Promise<void> {
       await plugin.deleteTempFile({ tempPath }).catch(() => {});
       return;
     }
+  }
+  if (isBrowserDesktopSim()) {
+    await fetch('/api/mobile-sim/delete-temp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tempPath }),
+    }).catch(() => {});
+    return;
   }
   if (Capacitor.isNativePlatform() && typeof CapacitorPanlemaNative.deleteTempFile === 'function') {
     await CapacitorPanlemaNative.deleteTempFile({ tempPath }).catch(() => {});

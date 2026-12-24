@@ -161,6 +161,8 @@ function mapBaiduError(errno: number | undefined, fallback: string, rawMsg?: str
       return '百度网盘 PCS 节点鉴权/签名校验未通过（Cookie 缺少完整登录态或触发风控），请更新完整 Cookie 后重试';
     case 31326:
       return '百度网盘下载接口触发防盗链/客户端签名限制，请检查账号状态或稍后重试';
+    case 132:
+      return '百度网盘触发了删除操作安全验证（errno: 132），请先在百度网盘官网或 App 完成一次删除验证后再操作';
     default:
       if (rawMsg && /[\u4e00-\u9fa5]/.test(rawMsg) && rawMsg.length <= 80) {
         return `百度网盘返回：${rawMsg}`;

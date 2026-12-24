@@ -851,12 +851,30 @@ public class PanlemaNativePlugin extends Plugin {
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
             clearStaleAuthCookies(cookieManager, provider);
+            final Map<String, String> initialResidualCookies = collectProviderCookies(provider, null);
+            final String initialResidualBduss = initialResidualCookies.get("BDUSS");
+            final String initialResidualPus = initialResidualCookies.get("__pus");
 
             final Runnable checkCookieStatus = () -> {
                 if (resolved.get()) return;
                 cookieManager.flush();
                 String currentUrl = webView.getUrl();
                 Map<String, String> merged = collectProviderCookies(provider, currentUrl);
+
+                // Ignore undeletable residual HttpOnly/Secure cookies from before login started until changed
+                if ("baidu".equals(provider)
+                        && initialResidualBduss != null
+                        && !initialResidualBduss.isEmpty()
+                        && initialResidualBduss.equals(merged.get("BDUSS"))) {
+                    return;
+                }
+                if ("quark".equals(provider)
+                        && initialResidualPus != null
+                        && !initialResidualPus.isEmpty()
+                        && initialResidualPus.equals(merged.get("__pus"))) {
+                    return;
+                }
+
                 boolean matched = hasTargetCookie(merged, targetKeys);
                 boolean complete = hasCompleteProviderAuth(provider, merged);
 
@@ -874,8 +892,10 @@ public class PanlemaNativePlugin extends Plugin {
                         );
                         return;
                     }
+                    // After 2.5s, resolve immediately with BDUSS — mobile-engine baiduClient
+                    // now exchanges BDUSS -> pan.baidu.com STOKEN directly via fast native HTTP!
                     long hopStart = baiduSsoHopAtMs.get();
-                    if (hopStart > 0L && System.currentTimeMillis() - hopStart >= 5500L) {
+                    if (hopStart > 0L && System.currentTimeMillis() - hopStart >= 2500L) {
                         complete = true;
                     }
                 }
@@ -1644,9 +1664,12 @@ public class PanlemaNativePlugin extends Plugin {
                     String hostOnly = Uri.parse(h).getHost();
                     for (String k : keys) {
                         cm.setCookie(h, k + "=; Path=/; Max-Age=0");
+                        cm.setCookie(h, k + "=; Path=/; Max-Age=0; Secure");
                         if (hostOnly != null) {
                             cm.setCookie(h, k + "=; Domain=" + hostOnly + "; Path=/; Max-Age=0");
+                            cm.setCookie(h, k + "=; Domain=" + hostOnly + "; Path=/; Max-Age=0; Secure");
                             cm.setCookie(h, k + "=; Domain=." + hostOnly + "; Path=/; Max-Age=0");
+                            cm.setCookie(h, k + "=; Domain=." + hostOnly + "; Path=/; Max-Age=0; Secure");
                         }
                     }
                 }
@@ -1665,9 +1688,12 @@ public class PanlemaNativePlugin extends Plugin {
                     String hostOnly = Uri.parse(h).getHost();
                     for (String k : keys) {
                         cm.setCookie(h, k + "=; Path=/; Max-Age=0");
+                        cm.setCookie(h, k + "=; Path=/; Max-Age=0; Secure");
                         if (hostOnly != null) {
                             cm.setCookie(h, k + "=; Domain=" + hostOnly + "; Path=/; Max-Age=0");
+                            cm.setCookie(h, k + "=; Domain=" + hostOnly + "; Path=/; Max-Age=0; Secure");
                             cm.setCookie(h, k + "=; Domain=." + hostOnly + "; Path=/; Max-Age=0");
+                            cm.setCookie(h, k + "=; Domain=." + hostOnly + "; Path=/; Max-Age=0; Secure");
                         }
                     }
                 }

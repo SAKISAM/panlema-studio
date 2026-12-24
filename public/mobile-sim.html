@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>📱 盘了嘛 · 安卓手机端电脑真机模拟器</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        background: radial-gradient(circle at top, #1e293b 0%, #0f172a 100%);
+        color: #f8fafc;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .topbar {
+        width: 100%;
+        max-width: 1120px;
+        padding: 12px 20px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .title-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .badge {
+        background: rgba(59, 130, 246, 0.2);
+        border: 1px solid rgba(96, 165, 250, 0.45);
+        color: #93c5fd;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 3px 10px;
+        border-radius: 999px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      button {
+        cursor: pointer;
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        background: rgba(30, 41, 59, 0.9);
+        color: #f1f5f9;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 7px 13px;
+        border-radius: 10px;
+        transition: all 0.15s ease;
+      }
+      button:hover {
+        background: rgba(51, 65, 85, 0.95);
+        border-color: rgba(148, 163, 184, 0.55);
+      }
+      button.primary {
+        background: linear-gradient(135deg, #2563eb, #1d4ed8);
+        border-color: #3b82f6;
+        color: #fff;
+      }
+      button.primary:hover {
+        filter: brightness(1.08);
+      }
+      button.gold {
+        background: linear-gradient(135deg, #f59e0b, #d97706);
+        border-color: #fbbf24;
+        color: #fff;
+      }
+      .status-bar {
+        width: 100%;
+        max-width: 1120px;
+        padding: 0 20px 8px;
+        font-size: 12.5px;
+        color: #cbd5e1;
+      }
+      .stage {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 16px 20px;
+        width: 100%;
+      }
+      .phone-shell {
+        width: 424px;
+        height: min(860px, calc(100vh - 115px));
+        min-height: 620px;
+        background: #0b0f19;
+        border-radius: 42px;
+        padding: 12px;
+        box-shadow:
+          0 25px 60px rgba(0, 0, 0, 0.55),
+          0 0 0 2px rgba(148, 163, 184, 0.22);
+        display: flex;
+        flex-direction: column;
+      }
+      .phone-notch {
+        height: 22px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 18px 4px;
+        font-size: 11px;
+        color: #94a3b8;
+      }
+      .camera-dot {
+        width: 48px;
+        height: 6px;
+        border-radius: 999px;
+        background: #1e293b;
+      }
+      iframe {
+        flex: 1;
+        width: 100%;
+        border: none;
+        border-radius: 30px;
+        background: #f7f8fc;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">
+      <div class="title-group">
+        <strong style="font-size: 15px">📱 盘了嘛 · 安卓端电脑真机模拟器</strong>
+        <span class="badge">100% 运行安卓 mobile-engine 真实代码</span>
+      </div>
+      <div class="actions">
+        <button class="primary" onclick="syncDesktopAccounts(false)">
+          🔄 一键导入电脑端已登录夸克/百度账号 & VIP
+        </button>
+        <button class="gold" onclick="unlockVipQuick()">👑 一键开启模拟器 VIP</button>
+        <button onclick="jumpRoute('cross_transfer')">⚡ 直达跨网盘搬运</button>
+        <button onclick="jumpRoute('drives')">☁️ 账号与网盘目录</button>
+        <button onclick="jumpRoute('transfer_batch')">📦 批量转存</button>
+        <button onclick="reloadSim()">↻ 刷新手机画面</button>
+        <button onclick="resetSim()">🧹 清空重测</button>
+      </div>
+    </div>
+    <div class="status-bar" id="simStatus">
+      正在自动连接并同步您电脑端已登录的夸克与百度账号...
+    </div>
+
+    <div class="stage">
+      <div class="phone-shell">
+        <div class="phone-notch">
+          <span>Android 14 · 412px</span>
+          <span class="camera-dot"></span>
+          <span>5G · 100%</span>
+        </div>
+        <iframe id="phoneFrame" src="/?android_mode=1"></iframe>
+      </div>
+    </div>
+
+    <script>
+      const STORE_KEY = 'panlema_mobile_store_v1';
+      const CAP_STORE_KEY = 'CapacitorStorage.panlema_mobile_store_v1';
+      const ONBOARDING_KEY = 'panlema_studio_onboarding_seen_v1';
+      const statusEl = document.getElementById('simStatus');
+      const frameEl = document.getElementById('phoneFrame');
+
+      // Dismiss onboarding popup by default in simulator so testing starts right away
+      try {
+        localStorage.setItem(ONBOARDING_KEY, '1');
+      } catch {}
+
+      function setStatus(msg, color = '#93c5fd') {
+        statusEl.style.color = color;
+        statusEl.textContent = msg;
+      }
+
+      function readMobileStore() {
+        try {
+          const raw = localStorage.getItem(CAP_STORE_KEY) || localStorage.getItem(STORE_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function saveMobileStore(store) {
+        const serialized = JSON.stringify(store);
+        localStorage.setItem(STORE_KEY, serialized);
+        localStorage.setItem(CAP_STORE_KEY, serialized);
+        localStorage.setItem(ONBOARDING_KEY, '1');
+      }
+
+      function reloadSim() {
+        frameEl.contentWindow.location.reload();
+      }
+
+      function jumpRoute(pageKey) {
+        try {
+          frameEl.contentWindow.location.hash = '#/' + pageKey;
+        } catch {
+          frameEl.src = '/?android_mode=1#/' + pageKey;
+        }
+      }
+
+      function unlockVipQuick() {
+        let store = readMobileStore() || { version: 1, settings: {} };
+        store.license = {
+          tier: 'vip',
+          activatedAt: new Date().toISOString(),
+          codeMasked: 'P******IP',
+          expiresAt: null,
+          source: 'activation_code',
+        };
+        saveMobileStore(store);
+        reloadSim();
+        setStatus('✅ 已在手机模拟器内解锁 VIP 全功能！', '#86efac');
+      }
+
+      async function syncDesktopAccounts(autoSilent = false) {
+        try {
+          const res = await fetch('/api/mobile-sim/desktop-snapshot');
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || '读取电脑端账号失败');
+
+          let store = readMobileStore();
+          if (!store) {
+            store = {
+              version: 1,
+              accounts: [
+                {
+                  id: 'acc_sandbox_quark',
+                  name: '体验沙盒 · 夸克网盘',
+                  driveType: 'quark',
+                  mode: 'sandbox',
+                  cookie: '',
+                  status: 'online',
+                  statusMessage: '体验沙盒在线正常',
+                  nickname: '沙盒夸克体验号',
+                  usedBytes: 137438953472,
+                  totalBytes: 6597069766656,
+                  hasCookie: false,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+                {
+                  id: 'acc_sandbox_baidu',
+                  name: '体验沙盒 · 百度网盘',
+                  driveType: 'baidu',
+                  mode: 'sandbox',
+                  cookie: '',
+                  status: 'online',
+                  statusMessage: '体验沙盒在线正常',
+                  nickname: '沙盒百度体验号',
+                  usedBytes: 68719476736,
+                  totalBytes: 2199023255552,
+                  hasCookie: false,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+              ],
+              settings: {},
+            };
+          }
+
+          let importedCount = 0;
+          if (Array.isArray(data.accounts) && data.accounts.length > 0) {
+            const existingAccounts = Array.isArray(store.accounts) ? store.accounts : [];
+            for (const acc of data.accounts) {
+              const idx = existingAccounts.findIndex(
+                (x) =>
+                  x.mode === 'real' &&
+                  x.driveType === acc.driveType &&
+                  (x.nickname === acc.nickname || x.name === acc.name)
+              );
+              if (idx >= 0) {
+                existingAccounts[idx] = { ...existingAccounts[idx], ...acc };
+              } else {
+                existingAccounts.push(acc);
+              }
+              importedCount++;
+            }
+            store.accounts = existingAccounts;
+            if (store.settings) {
+              store.settings.hideDemoData = true;
+              store.settings.lastTargetAccountId = data.accounts[0].id;
+            }
+          }
+
+          store.license = {
+            tier: 'vip',
+            activatedAt: (data.vip && data.vip.activatedAt) || new Date().toISOString(),
+            codeMasked: (data.vip && data.vip.codeMasked) || 'P******IP',
+            expiresAt: (data.vip && data.vip.expiresAt) || null,
+            source: 'activation_code',
+          };
+
+          saveMobileStore(store);
+          reloadSim();
+
+          if (importedCount > 0) {
+            const names = data.accounts.map((a) => a.name).join('、');
+            setStatus(
+              `✅ 已自动导入电脑端已登录的 ${importedCount} 个真实网盘账号（${names}）并开启 VIP！可直接点上方「⚡ 直达跨网盘搬运」在电脑上测手机端所有功能。`,
+              '#86efac'
+            );
+          } else {
+            setStatus(
+              '✅ 已开启手机模拟器 VIP！点击下方手机画面「账号与网盘目录 → 绑定新账号」扫码一次后账号会持久保存在电脑浏览器中，后续修改代码无需重新登录。',
+              '#86efac'
+            );
+          }
+        } catch (err) {
+          if (!autoSilent) {
+            setStatus('同步提示：' + (err.message || String(err)), '#fca5a5');
+          }
+        }
+      }
+
+      function resetSim() {
+        if (!confirm('确定清空手机模拟器的本地缓存重新测试吗？')) return;
+        localStorage.removeItem(STORE_KEY);
+        localStorage.removeItem(CAP_STORE_KEY);
+        localStorage.setItem(ONBOARDING_KEY, '1');
+        frameEl.src = '/?android_mode=1';
+        setStatus('🧹 已清空手机模拟器本地数据，可点击上方蓝色按钮重新一键导入账号。', '#93c5fd');
+      }
+
+      window.addEventListener('load', () => {
+        setTimeout(() => {
+          const store = readMobileStore();
+          const hasReal =
+            store && Array.isArray(store.accounts) && store.accounts.some((a) => a.mode === 'real');
+          if (!hasReal || !store.license || store.license.tier !== 'vip') {
+            syncDesktopAccounts(true);
+          } else {
+            const realNames = store.accounts
+              .filter((a) => a.mode === 'real')
+              .map((a) => a.name)
+              .join('、');
+            setStatus(
+              `✅ 手机模拟器已就绪（已绑定：${realNames} · VIP 已开启），可直接在下方手机框内测试！`,
+              '#86efac'
+            );
+          }
+        }, 900);
+      });
+    </script>
+  </body>
+</html>

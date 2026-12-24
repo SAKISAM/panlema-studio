@@ -82,6 +82,8 @@ function mapBaiduError(errno: number | undefined, fallback: string, rawMsg?: str
       return '该文件涉及版权或违规限制，百度网盘禁止分享或转存';
     case 120:
       return '百度网盘禁止转存自己创建的分享，或账号剩余容量不足';
+    case 132:
+      return '百度网盘触发了删除操作安全验证（errno: 132），请先在百度网盘官网或 App 完成一次删除验证后再操作';
     default:
       if (rawMsg && /[\u4e00-\u9fa5]/.test(rawMsg) && rawMsg.length <= 80) {
         return `百度网盘返回：${rawMsg}`;
@@ -179,12 +181,108 @@ export async function getBaiduBdstoken(cookie: string): Promise<string> {
   throw new MobileFriendlyError('无法获取百度网盘操作令牌（bdstoken），请重新登录授权', 400);
 }
 
+export async function exchangeBaiduCookieForPanStoken(rawCookie: string): Promise<string> {
+  const passportJar = new Map<string, string>();
+  let panStoken = '';
+  for (const part of (rawCookie || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (!k || !v) continue;
+    if (k.toUpperCase() === 'STOKEN') {
+      panStoken = v;
+    } else {
+      passportJar.set(k, v);
+    }
+  }
+
+  const bduss = passportJar.get('BDUSS') || passportJar.get('BDUSS_BFESS') || '';
+  if (!bduss) return rawCookie.trim();
+
+  let currentUrl =
+    'https://passport.baidu.com/v3/login/api/auth?return_type=3&tpl=netdisk&u=' +
+    encodeURIComponent('https://pan.baidu.com/disk/main');
+
+  for (let hop = 0; hop < 8; hop++) {
+    let host = '';
+    try {
+      host = new URL(currentUrl).hostname.toLowerCase();
+    } catch {
+      break;
+    }
+    const isPanHost = host === 'pan.baidu.com' || host === 'yun.baidu.com';
+    const cookiePairs = Array.from(passportJar.entries()).map(([k, v]) => `${k}=${v}`);
+    if (isPanHost && panStoken) {
+      cookiePairs.push(`STOKEN=${panStoken}`);
+    }
+
+    const res = await nativeHttpRequest({
+      url: currentUrl,
+      method: 'GET',
+      followRedirects: false,
+      timeoutMs: 8000,
+      headers: {
+        'User-Agent': DEFAULT_UA,
+        Referer: 'https://pan.baidu.com/',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        ...(cookiePairs.length > 0 ? { Cookie: cookiePairs.join('; ') } : {}),
+      },
+    }).catch(() => null);
+
+    if (!res) break;
+
+    if (Array.isArray(res.setCookies)) {
+      for (const sc of res.setCookies) {
+        const first = String(sc || '').split(';', 1)[0] || '';
+        const eq = first.indexOf('=');
+        if (eq <= 0) continue;
+        const k = first.slice(0, eq).trim();
+        const v = first.slice(eq + 1).trim();
+        if (!k || !v) continue;
+        if (k.toUpperCase() === 'STOKEN') {
+          const domainMatch = String(sc).match(/;\s*domain=([^;]+)/i);
+          const cookieDomain = domainMatch ? domainMatch[1].trim().toLowerCase().replace(/^\./, '') : host;
+          if (
+            cookieDomain === 'pan.baidu.com' ||
+            cookieDomain === 'yun.baidu.com' ||
+            (isPanHost && cookieDomain !== 'passport.baidu.com' && cookieDomain !== 'wappass.baidu.com')
+          ) {
+            panStoken = v;
+          }
+        } else {
+          passportJar.set(k, v);
+        }
+      }
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.location || '';
+      if (!loc) break;
+      try {
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      } catch {
+        break;
+      }
+    }
+    break;
+  }
+
+  const outPairs = Array.from(passportJar.entries()).map(([k, v]) => `${k}=${v}`);
+  if (panStoken) {
+    outPairs.push(`STOKEN=${panStoken}`);
+  }
+  return outPairs.join('; ') || rawCookie.trim();
+}
+
 export async function verifyBaiduAccount(cookie: string): Promise<{
   ok: boolean;
   nickname: string;
   usedBytes: number;
   totalBytes: number;
   message: string;
+  refreshedCookie?: string;
 }> {
   if (!cookie || cookie.trim().length < 10) {
     return {
@@ -197,21 +295,39 @@ export async function verifyBaiduAccount(cookie: string): Promise<{
   }
 
   try {
-    const quotaRes = await nativeHttpRequest({
+    let activeCookie = cookie.trim();
+    let cookieRefreshed = false;
+
+    let quotaRes = await nativeHttpRequest({
       url: 'https://pan.baidu.com/api/quota?checkfree=1&checkexpire=1',
       method: 'GET',
-      headers: buildBaiduHeaders(cookie),
+      headers: buildBaiduHeaders(activeCookie),
       timeoutMs: 8000,
     });
 
-    const quotaData = parseJsonSafe(quotaRes.data || '');
+    let quotaData = parseJsonSafe(quotaRes.data || '');
+    if ((!quotaData || quotaData.errno !== 0) && /BDUSS=/i.test(activeCookie)) {
+      const exchanged = await exchangeBaiduCookieForPanStoken(activeCookie);
+      if (exchanged && exchanged !== activeCookie) {
+        activeCookie = exchanged;
+        cookieRefreshed = true;
+        quotaRes = await nativeHttpRequest({
+          url: 'https://pan.baidu.com/api/quota?checkfree=1&checkexpire=1',
+          method: 'GET',
+          headers: buildBaiduHeaders(activeCookie),
+          timeoutMs: 8000,
+        });
+        quotaData = parseJsonSafe(quotaRes.data || '');
+      }
+    }
+
     if (!quotaData || quotaData.errno !== 0) {
       return {
         ok: false,
         nickname: '',
         usedBytes: 0,
         totalBytes: 0,
-        message: '百度网盘登录态已过期或缺少 BDUSS，请重新点击「官方网页一键登录」',
+        message: '百度网盘登录态已过期或缺少有效授权，请重新点击「一键拉起百度授权」或扫码登录',
       };
     }
 
@@ -220,7 +336,7 @@ export async function verifyBaiduAccount(cookie: string): Promise<{
       const uinfoRes = await nativeHttpRequest({
         url: 'https://pan.baidu.com/rest/2.0/xpan/nas?method=uinfo',
         method: 'GET',
-        headers: buildBaiduHeaders(cookie),
+        headers: buildBaiduHeaders(activeCookie),
         timeoutMs: 6000,
       });
       const uinfo = parseJsonSafe(uinfoRes.data || '');
@@ -237,6 +353,7 @@ export async function verifyBaiduAccount(cookie: string): Promise<{
       usedBytes: Number(quotaData.used || 0),
       totalBytes: Number(quotaData.total || 0),
       message: `账号在线正常（${nickname}）`,
+      ...(cookieRefreshed ? { refreshedCookie: activeCookie } : {}),
     };
   } catch {
     return {
@@ -964,6 +1081,30 @@ export async function createBaiduShare(
     title,
     shareId: data.shareid ? String(data.shareid) : '',
   };
+}
+
+export async function cancelBaiduShares(cookie: string, shareIds: string[]): Promise<number> {
+  const cleaned = shareIds.map((id) => String(id || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return 0;
+  const bdstoken = await getBaiduBdstoken(cookie);
+  const parsedIds = cleaned.map((id) => {
+    const n = Number(id);
+    return Number.isSafeInteger(n) ? n : id;
+  });
+  const res = await nativeHttpRequest({
+    url: `https://pan.baidu.com/share/cancel?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    method: 'POST',
+    headers: buildBaiduHeaders(cookie, {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    }),
+    body: new URLSearchParams({ filelist: JSON.stringify(parsedIds) }).toString(),
+    timeoutMs: 10000,
+  });
+  const data = parseJsonSafe(res.data || '');
+  if (!data || data.errno !== 0) {
+    throw new MobileFriendlyError(mapBaiduError(data?.errno, '取消百度网盘分享链接失败', data?.show_msg), 400);
+  }
+  return cleaned.length;
 }
 
 export async function checkBaiduShareLink(shareUrl: string): Promise<{

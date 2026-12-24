@@ -2820,6 +2820,93 @@ async function runUnitTests() {
       assert.equal(createRes.data.job.items[0].progress, 5);
     });
 
+    // ── 24. Android Baidu Login BDUSS-only -> Automatic pan.baidu.com STOKEN Exchange ──
+    await test('Android 百度登录仅拿到 BDUSS 时自动通过原生 HTTP 换取 pan.baidu.com 专属 STOKEN（防缺 STOKEN 登录失败）', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const cookieHdr = opts.headers?.Cookie || opts.headers?.cookie || '';
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            // Simulate real pan.baidu.com requirement: fails with errno -6 unless pan.baidu.com's REAL_PAN_STOKEN is present!
+            if (cookieHdr.includes('BDUSS=fresh_bduss_123') && cookieHdr.includes('STOKEN=REAL_PAN_STOKEN_777')) {
+              return {
+                status: 200,
+                ok: true,
+                finalUrl: opts.url,
+                headers: {},
+                setCookies: [],
+                data: JSON.stringify({ errno: 0, used: 12345, total: 9999999 }),
+              };
+            }
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ errno: -6 }),
+            };
+          }
+          if (opts.url.includes('passport.baidu.com/v3/login/api/auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?auth=ok' },
+              // Passport emits its own passport-scoped STOKEN which must NOT be accepted as pan.baidu.com's STOKEN!
+              setCookies: ['STOKEN=WRONG_PASSPORT_STOKEN; Domain=passport.baidu.com; Path=/; HttpOnly; Secure'],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: ['STOKEN=REAL_PAN_STOKEN_777; Domain=pan.baidu.com; Path=/; HttpOnly; Secure'],
+              data: '<html></html>',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ netdisk_name: 'Simon_Mobile' }),
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // Browser-sync receives ONLY BDUSS (no STOKEN yet)
+      const syncRes = await handleMobileApiRequest('/api/accounts/browser-sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: 'baidu',
+          cookie: 'BDUSS=fresh_bduss_123',
+        }),
+      });
+      assert.equal(syncRes.status, 201);
+      assert.equal(syncRes.ok, true);
+      assert.equal(syncRes.data.account.status, 'online');
+      assert.equal(syncRes.data.account.nickname, 'Simon_Mobile');
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

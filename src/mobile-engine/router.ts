@@ -161,7 +161,7 @@ export async function handleMobileApiRequest(
     }
     if (method === 'POST' && path === '/api/accounts/test-cookie') {
       const driveType = String(body?.driveType || 'quark') as DriveType;
-      const cookie = String(body?.cookie || '').trim();
+      let cookie = String(body?.cookie || '').trim();
       if (!cookie) return ok({ ok: false, message: '尚未填写授权 Cookie' });
       if (driveType === 'quark') return ok(await quarkClient.verifyQuarkAccount(cookie));
       if (driveType === 'baidu') return ok(await baiduClient.verifyBaiduAccount(cookie));
@@ -180,7 +180,7 @@ export async function handleMobileApiRequest(
       const driveType = String(body?.driveType || body?.provider || 'quark') as DriveType;
       const mode = isBrowserSync ? 'real' : body?.mode === 'real' ? 'real' : 'sandbox';
       const customName = String(body?.name || body?.alias || '').trim();
-      const cookie = String(body?.cookie || '').trim();
+      let cookie = String(body?.cookie || '').trim();
 
       if (mode === 'sandbox') {
         const acc = createSandboxAccountInStore(driveType, customName);
@@ -212,6 +212,7 @@ export async function handleMobileApiRequest(
       } else if (driveType === 'baidu') {
         const check = await baiduClient.verifyBaiduAccount(cookie);
         if (check.ok) {
+          if (check.refreshedCookie) cookie = check.refreshedCookie;
           nickname = check.nickname;
           verifiedRealNick = check.nickname;
           usedBytes = check.usedBytes;
@@ -315,7 +316,11 @@ export async function handleMobileApiRequest(
       }
       let check = { ok: acc.cookie.length >= 20, nickname: acc.nickname, usedBytes: acc.usedBytes, totalBytes: acc.totalBytes, message: '凭证已保存' };
       if (acc.driveType === 'quark') check = await quarkClient.verifyQuarkAccount(acc.cookie);
-      else if (acc.driveType === 'baidu') check = await baiduClient.verifyBaiduAccount(acc.cookie);
+      else if (acc.driveType === 'baidu') {
+        const bdCheck = await baiduClient.verifyBaiduAccount(acc.cookie);
+        if (bdCheck.refreshedCookie) acc.cookie = bdCheck.refreshedCookie;
+        check = bdCheck;
+      }
       else if (acc.driveType === 'uc') check = await verifyMobileUcAccount(acc.cookie);
       acc.status = check.ok ? 'online' : 'expired';
       acc.statusMessage = check.message;
@@ -1508,6 +1513,9 @@ export async function handleMobileApiRequest(
         const acc = store.accounts.find((a) => a.id === target.accountId);
         if (acc && acc.mode === 'real' && acc.driveType === 'quark') {
           await quarkClient.deleteQuarkShares(acc.cookie, [target.remoteShareId]);
+          remoteCancelled = true;
+        } else if (acc && acc.mode === 'real' && acc.driveType === 'baidu') {
+          await baiduClient.cancelBaiduShares(acc.cookie, [target.remoteShareId]);
           remoteCancelled = true;
         }
       }

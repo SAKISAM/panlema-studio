@@ -49,6 +49,7 @@ import { aiAndSystemRouter } from './aiAndSystem.js';
 import { pushRouter } from './pushRoutes.js';
 import { pushQqAndBulkRouter } from './pushQqAndBulkRoutes.js';
 import { clientRoutesRouter } from './clientRoutes.js';
+import { mobileSimRoutesRouter } from './mobileSimRoutes.js';
 import { APP_VERSION } from '../utils/appVersion.js';
 
 export const apiRouter = Router();
@@ -1589,6 +1590,7 @@ apiRouter.use('/push', pushQqAndBulkRouter);
 
 // ── Mount Browser Extension & Client Distribution Routes ─────────────────────
 apiRouter.use(clientRoutesRouter);
+apiRouter.use(mobileSimRoutesRouter);
 
 // ── Global Friendly Error Middleware ─────────────────────────────────────────
 apiRouter.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
