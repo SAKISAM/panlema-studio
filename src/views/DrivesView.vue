@@ -539,7 +539,8 @@ function handleOpenCrossTransfer() {
     return;
   }
   if (selectedFileIds.value.length === 0) {
-    selectedFileIds.value = files.value.slice(0, 3).map((f) => f.id);
+    toast.error('请先勾选要搬运的文件或文件夹');
+    return;
   }
   showCrossModal.value = true;
 }

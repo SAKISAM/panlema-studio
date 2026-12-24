@@ -238,12 +238,15 @@ export async function handleMobileApiRequest(
         }
       }
 
+      const sameDriveRealCount = store.accounts.filter(
+        (x) => x.mode === 'real' && x.driveType === driveType
+      ).length;
       const existingSameAcc = store.accounts.find(
         (a) =>
           a.mode === 'real' &&
           a.driveType === driveType &&
           ((verifiedRealNick && a.nickname === verifiedRealNick) ||
-            (countRealMobileAccounts() === 1 && a.status === 'expired'))
+            (sameDriveRealCount === 1 && a.status === 'expired'))
       );
 
       if (existingSameAcc && isBrowserSync) {

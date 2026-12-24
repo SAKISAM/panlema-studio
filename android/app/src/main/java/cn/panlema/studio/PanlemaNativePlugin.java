@@ -758,7 +758,9 @@ public class PanlemaNativePlugin extends Plugin {
         activity.runOnUiThread(() -> {
             final AtomicBoolean resolved = new AtomicBoolean(false);
             final AtomicBoolean triggeredBaiduSsoHop = new AtomicBoolean(false);
+            final AtomicBoolean triggeredBaiduPassportFallback = new AtomicBoolean(false);
             final AtomicLong baiduSsoHopAtMs = new AtomicLong(0L);
+            final Map<String, String> capturedAuthSnapshot = new LinkedHashMap<>();
             final Handler uiHandler = new Handler(Looper.getMainLooper());
             final Dialog dialog = new Dialog(activity, android.R.style.Theme_Light_NoTitleBar);
 
@@ -891,6 +893,17 @@ public class PanlemaNativePlugin extends Plugin {
                     return;
                 }
 
+                // Preserve fresh BDUSS/PTOKEN snapshot before any SSO redirect so an error hop can never wipe them
+                if ("baidu".equals(provider)) {
+                    for (String k : new String[]{"BDUSS", "BDUSS_BFESS", "PTOKEN", "PTOKEN_BFESS"}) {
+                        if (hasNonEmpty(merged, k)) {
+                            capturedAuthSnapshot.put(k, merged.get(k));
+                        } else if (capturedAuthSnapshot.containsKey(k)) {
+                            merged.put(k, capturedAuthSnapshot.get(k));
+                        }
+                    }
+                }
+
                 boolean matched = hasTargetCookie(merged, targetKeys);
                 boolean complete = hasCompleteProviderAuth(provider, merged);
 
@@ -902,17 +915,24 @@ public class PanlemaNativePlugin extends Plugin {
                         statusView.setText("✅ 已完成百度授权，正在同步网盘登录态...");
                         statusView.setTextColor(Color.parseColor("#FEF08A"));
                         webView.getSettings().setUserAgentString(DESKTOP_CHROME_UA);
+                        // Android login mints PTOKEN on wappass.baidu.com; return_type=5 mints STOKEN@.pan.baidu.com
+                        // in 2 hops without emitting BDUSS deletion cookies.
                         webView.loadUrl(
-                                "https://passport.baidu.com/v3/login/api/auth?return_type=3&tpl=netdisk&u="
+                                "https://wappass.baidu.com/v3/login/api/auth?return_type=5&tpl=netdisk&u="
                                         + Uri.encode("https://pan.baidu.com/disk/main")
                         );
                         return;
                     }
-                    // Baidu's passport -> pan.baidu.com SSO exchange performs 6 HTTP redirects
-                    // (setting STOKEN@.pan.baidu.com on Hop 4). Wait up to 12s for STOKEN so
-                    // it finishes cleanly on mobile networks without premature cutoff.
                     long hopStart = baiduSsoHopAtMs.get();
-                    if (hopStart > 0L && System.currentTimeMillis() - hopStart >= 12000L) {
+                    long elapsed = hopStart > 0L ? (System.currentTimeMillis() - hopStart) : 0L;
+                    if (elapsed >= 4500L && triggeredBaiduPassportFallback.compareAndSet(false, true)) {
+                        webView.loadUrl(
+                                "https://passport.baidu.com/v3/login/api/auth?return_type=5&tpl=netdisk&u="
+                                        + Uri.encode("https://pan.baidu.com/disk/main")
+                        );
+                        return;
+                    }
+                    if (elapsed >= 12000L) {
                         complete = true;
                     }
                 }
@@ -1066,6 +1086,13 @@ public class PanlemaNativePlugin extends Plugin {
             saveBtn.setOnClickListener(v -> {
                 cookieManager.flush();
                 Map<String, String> merged = collectProviderCookies(provider, webView.getUrl());
+                if ("baidu".equals(provider)) {
+                    for (Map.Entry<String, String> entry : capturedAuthSnapshot.entrySet()) {
+                        if (!hasNonEmpty(merged, entry.getKey())) {
+                            merged.put(entry.getKey(), entry.getValue());
+                        }
+                    }
+                }
                 String cookieStr = serializeCookieMap(merged);
                 boolean matched = hasTargetCookie(merged, targetKeys);
                 if (resolved.compareAndSet(false, true)) {
@@ -1762,9 +1789,14 @@ public class PanlemaNativePlugin extends Plugin {
             passportUrls.add("https://baidu.com");
             passportUrls.add("https://passport.baidu.com");
             passportUrls.add("https://passport.baidu.com/v2/");
+            passportUrls.add("https://passport.baidu.com/v3/");
+            passportUrls.add("https://passport.baidu.com/v3/login/");
             passportUrls.add("https://passport.baidu.com/v3/login/api/auth");
             passportUrls.add("https://wappass.baidu.com");
             passportUrls.add("https://wappass.baidu.com/passport/");
+            passportUrls.add("https://wappass.baidu.com/v2/");
+            passportUrls.add("https://wappass.baidu.com/v3/");
+            passportUrls.add("https://wappass.baidu.com/v3/login/");
             passportUrls.add("https://wappass.baidu.com/v3/login/api/auth");
             if (currentUrl != null && currentUrl.startsWith("http")) {
                 String lower = currentUrl.toLowerCase(Locale.US);

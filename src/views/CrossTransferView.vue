@@ -406,6 +406,7 @@ function selectQuickFirstTwo() {
 }
 
 async function handleCreateJob() {
+  if (creating.value) return;
   if (!requireVipAction('跨网盘搬运')) return;
   if (selectedItems.value.length === 0) {
     toast.error('请先勾选至少一个来源网盘的文件或文件夹');
@@ -687,7 +688,7 @@ onUnmounted(() => {
               type="checkbox"
               :checked="selectedIdSet.has(f.id)"
               :aria-label="`勾选 ${f.name}`"
-              class="rounded text-blue-600 shrink-0 cursor-pointer"
+              class="w-4 h-4 rounded text-blue-600 shrink-0 cursor-pointer"
               @change="toggleFile(f)"
             />
 

@@ -3177,6 +3177,115 @@ async function runUnitTests() {
       assert.equal(finalJob.completedFiles, 2);
     });
 
+    // ── 27. Android wappass return_type=5 STOKEN renewal & anti-offline protection ──
+    await test('安卓百度 wappass return_type=5 续期成功 + 无 PTOKEN 续期失败时绝不抹除原 STOKEN/BDUSS 导致掉线', async () => {
+      const { exchangeBaiduCookieForPanStoken, getBaiduBdstoken, setBaiduCookieRefreshListener } = await import(
+        '../src/mobile-engine/baiduClient.ts'
+      );
+
+      // Case A: wappass.baidu.com return_type=5 succeeds directly in 2 hops
+      const seenUrls: string[] = [];
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          seenUrls.push(opts.url);
+          if (opts.url.includes('wappass.baidu.com/v3/login/api/auth') && opts.url.includes('return_type=5')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?errmsg=Auth%20Login%20Sucess&errno=0&stoken=wap_tok' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main?errmsg=Auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: '/disk/main?_at_=123' },
+              setCookies: [
+                'STOKEN=WAP_MINTED_STOKEN_2026; Domain=.pan.baidu.com; Path=/; Secure; HttpOnly',
+                'csrfToken=csrf_wap_1; Domain=pan.baidu.com; Path=/',
+              ],
+              data: '',
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const wapRenewed = await exchangeBaiduCookieForPanStoken(
+        'BDUSS=wap_bduss_ok; PTOKEN=wap_ptoken_ok; STOKEN=EXPIRED_STOKEN'
+      );
+      assert.ok(seenUrls[0]?.includes('wappass.baidu.com/v3/login/api/auth?return_type=5'), 'Should try wappass return_type=5 first');
+      assert.ok(wapRenewed.includes('STOKEN=WAP_MINTED_STOKEN_2026'), 'Should mint new pan STOKEN via wappass');
+      assert.ok(wapRenewed.includes('BDUSS=wap_bduss_ok'), 'Must preserve BDUSS');
+
+      // Case B: No PTOKEN -> Baidu redirects with errno=2 and Set-Cookie: BDUSS=; expires=1970
+      // MUST return original rawCookie untouched and NEVER fire cookieRefreshListener!
+      let listenerFired = false;
+      setBaiduCookieRefreshListener(() => {
+        listenerFired = true;
+      });
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{"errno":-6}' };
+          }
+          if (opts.url.includes('/v3/login/api/auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?_retry_=1&errno=2' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main?_retry_=1')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [
+                'BDUSS=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.baidu.com; secure; httponly',
+                'BDUSS_BFESS=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.baidu.com; secure; httponly',
+              ],
+              data: '',
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const originalCookie = 'BDUSS=keep_my_bduss; STOKEN=keep_my_existing_stoken';
+      const failedExchange = await exchangeBaiduCookieForPanStoken(originalCookie);
+      assert.equal(failedExchange, originalCookie, 'Failed exchange MUST return original cookie untouched (no STOKEN stripping!)');
+      await assert.rejects(() => getBaiduBdstoken(originalCookie), /BDUSS\/STOKEN/);
+      assert.equal(listenerFired, false, 'Failed STOKEN refresh must NEVER overwrite stored account cookie');
+      setBaiduCookieRefreshListener(null);
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

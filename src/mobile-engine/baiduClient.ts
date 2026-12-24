@@ -201,16 +201,18 @@ export async function getBaiduBdstoken(cookie: string): Promise<string> {
   }
 
   // Self-heal expired/missing pan.baidu.com STOKEN automatically via BDUSS + PTOKEN SSO exchange!
+  // IMPORTANT: Only persist the refreshed cookie AFTER verifying gettemplatevariable succeeds (errno === 0),
+  // so a failed refresh can NEVER strip STOKEN or knock an existing Baidu account offline.
   if (/BDUSS=/i.test(activeCookie)) {
     const exchanged = await exchangeBaiduCookieForPanStoken(activeCookie);
     if (exchanged && exchanged !== activeCookie) {
-      recordRefreshedBaiduCookie(cookie, exchanged);
-      recordRefreshedBaiduCookie(activeCookie, exchanged);
-      activeCookie = exchanged;
-      data = await fetchVar(activeCookie);
-      if (data?.errno === 0 && data?.result?.bdstoken) {
-        return String(data.result.bdstoken);
+      const retryData = await fetchVar(exchanged);
+      if (retryData?.errno === 0 && retryData?.result?.bdstoken) {
+        recordRefreshedBaiduCookie(cookie, exchanged);
+        recordRefreshedBaiduCookie(activeCookie, exchanged);
+        return String(retryData.result.bdstoken);
       }
+      data = retryData;
     }
   }
 
@@ -243,10 +245,17 @@ export async function ensureBaiduWriteSession(
   };
 }
 
+function isCookieDeletionDirective(setCookieHeader: string, val: string): boolean {
+  if (!val || val === 'deleted' || val === '""') return true;
+  if (/;\s*max-age\s*=\s*0\b/i.test(setCookieHeader)) return true;
+  if (/;\s*expires\s*=\s*[^;]*(?:1970|1969)/i.test(setCookieHeader)) return true;
+  return false;
+}
+
 export async function exchangeBaiduCookieForPanStoken(rawCookie: string): Promise<string> {
-  const passportJar = new Map<string, string>();
-  // IMPORTANT: Do NOT carry over any pre-existing expired STOKEN; force a fresh Hop 0->4 STOKEN mint!
-  let panStoken = '';
+  const baseJar = new Map<string, string>();
+  // IMPORTANT: Do NOT carry over any pre-existing expired STOKEN into the SSO probe;
+  // if the probe fails to mint a brand-new pan.baidu.com STOKEN, we return rawCookie untouched!
   for (const part of (rawCookie || '').split(';')) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
@@ -256,86 +265,103 @@ export async function exchangeBaiduCookieForPanStoken(rawCookie: string): Promis
     if (k.toUpperCase() === 'STOKEN' || k.toUpperCase() === 'STOKEN_BFESS') {
       continue;
     }
-    passportJar.set(k, v);
+    baseJar.set(k, v);
   }
 
-  const bduss = passportJar.get('BDUSS') || passportJar.get('BDUSS_BFESS') || '';
+  const bduss = baseJar.get('BDUSS') || baseJar.get('BDUSS_BFESS') || '';
   if (!bduss) return rawCookie.trim();
 
-  let currentUrl =
-    'https://passport.baidu.com/v3/login/api/auth?return_type=3&tpl=netdisk&u=' +
-    encodeURIComponent('https://pan.baidu.com/disk/main');
+  // Android 1-tap login mints PTOKEN on wappass.baidu.com; Desktop QR mints PTOKEN on passport.baidu.com.
+  // return_type=5 completes in 2 hops directly to pan.baidu.com/disk/main without emitting BDUSS deletion cookies.
+  const entryUrls = [
+    'https://wappass.baidu.com/v3/login/api/auth?return_type=5&tpl=netdisk&u=' +
+      encodeURIComponent('https://pan.baidu.com/disk/main'),
+    'https://passport.baidu.com/v3/login/api/auth?return_type=5&tpl=netdisk&u=' +
+      encodeURIComponent('https://pan.baidu.com/disk/main'),
+  ];
 
-  for (let hop = 0; hop < 8; hop++) {
-    let host = '';
-    try {
-      host = new URL(currentUrl).hostname.toLowerCase();
-    } catch {
-      break;
-    }
-    const isPanHost = host === 'pan.baidu.com' || host === 'yun.baidu.com';
-    const cookiePairs = Array.from(passportJar.entries()).map(([k, v]) => `${k}=${v}`);
-    if (isPanHost && panStoken) {
-      cookiePairs.push(`STOKEN=${panStoken}`);
-    }
+  for (const entryUrl of entryUrls) {
+    const passportJar = new Map<string, string>(baseJar);
+    let panStoken = '';
+    let currentUrl = entryUrl;
 
-    const res = await nativeHttpRequest({
-      url: currentUrl,
-      method: 'GET',
-      followRedirects: false,
-      timeoutMs: 8000,
-      headers: {
-        'User-Agent': DEFAULT_UA,
-        Referer: 'https://pan.baidu.com/',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        ...(cookiePairs.length > 0 ? { Cookie: cookiePairs.join('; ') } : {}),
-      },
-    }).catch(() => null);
-
-    if (!res) break;
-
-    if (Array.isArray(res.setCookies)) {
-      for (const sc of res.setCookies) {
-        const first = String(sc || '').split(';', 1)[0] || '';
-        const eq = first.indexOf('=');
-        if (eq <= 0) continue;
-        const k = first.slice(0, eq).trim();
-        const v = first.slice(eq + 1).trim();
-        if (!k || !v) continue;
-        if (k.toUpperCase() === 'STOKEN') {
-          const domainMatch = String(sc).match(/;\s*domain=([^;]+)/i);
-          const cookieDomain = domainMatch ? domainMatch[1].trim().toLowerCase().replace(/^\./, '') : host;
-          if (
-            cookieDomain === 'pan.baidu.com' ||
-            cookieDomain === 'yun.baidu.com' ||
-            (isPanHost && cookieDomain !== 'passport.baidu.com' && cookieDomain !== 'wappass.baidu.com')
-          ) {
-            panStoken = v;
-          }
-        } else {
-          passportJar.set(k, v);
-        }
-      }
-    }
-
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers?.location || '';
-      if (!loc) break;
+    for (let hop = 0; hop < 8; hop++) {
+      let host = '';
       try {
-        currentUrl = new URL(loc, currentUrl).toString();
-        continue;
+        host = new URL(currentUrl).hostname.toLowerCase();
       } catch {
         break;
       }
+      const isPanHost = host === 'pan.baidu.com' || host === 'yun.baidu.com';
+      const cookiePairs = Array.from(passportJar.entries()).map(([k, v]) => `${k}=${v}`);
+      if (isPanHost && panStoken) {
+        cookiePairs.push(`STOKEN=${panStoken}`);
+      }
+
+      const res = await nativeHttpRequest({
+        url: currentUrl,
+        method: 'GET',
+        followRedirects: false,
+        timeoutMs: 8000,
+        headers: {
+          'User-Agent': DEFAULT_UA,
+          Referer: 'https://pan.baidu.com/',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          ...(cookiePairs.length > 0 ? { Cookie: cookiePairs.join('; ') } : {}),
+        },
+      }).catch(() => null);
+
+      if (!res) break;
+
+      if (Array.isArray(res.setCookies)) {
+        for (const sc of res.setCookies) {
+          const rawSc = String(sc || '');
+          const first = rawSc.split(';', 1)[0] || '';
+          const eq = first.indexOf('=');
+          if (eq <= 0) continue;
+          const k = first.slice(0, eq).trim();
+          const v = first.slice(eq + 1).trim();
+          if (!k || isCookieDeletionDirective(rawSc, v)) continue;
+          if (k.toUpperCase() === 'STOKEN') {
+            const domainMatch = rawSc.match(/;\s*domain=([^;]+)/i);
+            const cookieDomain = domainMatch
+              ? domainMatch[1].trim().toLowerCase().replace(/^\./, '')
+              : host;
+            if (
+              cookieDomain === 'pan.baidu.com' ||
+              cookieDomain === 'yun.baidu.com' ||
+              (isPanHost && cookieDomain !== 'passport.baidu.com' && cookieDomain !== 'wappass.baidu.com')
+            ) {
+              panStoken = v;
+            }
+          } else {
+            passportJar.set(k, v);
+          }
+        }
+      }
+
+      if (panStoken) {
+        const outPairs = Array.from(passportJar.entries()).map(([k, v]) => `${k}=${v}`);
+        outPairs.push(`STOKEN=${panStoken}`);
+        return outPairs.join('; ');
+      }
+
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers?.location || '';
+        if (!loc) break;
+        try {
+          currentUrl = new URL(loc, currentUrl).toString();
+          continue;
+        } catch {
+          break;
+        }
+      }
+      break;
     }
-    break;
   }
 
-  const outPairs = Array.from(passportJar.entries()).map(([k, v]) => `${k}=${v}`);
-  if (panStoken) {
-    outPairs.push(`STOKEN=${panStoken}`);
-  }
-  return outPairs.join('; ') || rawCookie.trim();
+  // CRITICAL: Never return a STOKEN-stripped cookie when SSO renewal did not mint a new panStoken!
+  return rawCookie.trim();
 }
 
 export async function verifyBaiduAccount(cookie: string): Promise<{
@@ -371,15 +397,19 @@ export async function verifyBaiduAccount(cookie: string): Promise<{
     if ((!quotaData || quotaData.errno !== 0) && /BDUSS=/i.test(activeCookie)) {
       const exchanged = await exchangeBaiduCookieForPanStoken(activeCookie);
       if (exchanged && exchanged !== activeCookie) {
-        activeCookie = exchanged;
-        cookieRefreshed = true;
-        quotaRes = await nativeHttpRequest({
+        const retryQuotaRes = await nativeHttpRequest({
           url: 'https://pan.baidu.com/api/quota?checkfree=1&checkexpire=1',
           method: 'GET',
-          headers: buildBaiduHeaders(activeCookie),
+          headers: buildBaiduHeaders(exchanged),
           timeoutMs: 8000,
         });
-        quotaData = parseJsonSafe(quotaRes.data || '');
+        const retryQuotaData = parseJsonSafe(retryQuotaRes.data || '');
+        if (retryQuotaData && retryQuotaData.errno === 0) {
+          activeCookie = exchanged;
+          cookieRefreshed = true;
+          quotaData = retryQuotaData;
+          recordRefreshedBaiduCookie(cookie, exchanged);
+        }
       }
     }
 
