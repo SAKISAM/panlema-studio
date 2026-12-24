@@ -14,12 +14,10 @@ const emit = defineEmits<{
 
 const toast = useToast();
 const notifications = ref<NotificationItem[]>([]);
-const unreadCount = ref(0);
 
 async function loadNotifications() {
   const res = await api.getNotifications();
   notifications.value = res.notifications;
-  unreadCount.value = res.unreadCount;
   emit('updatedUnread', res.unreadCount);
 }
 
@@ -48,15 +46,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="notifications-view">
     <PageGuideBanner
       page-key="notifications"
-      purpose="集中接收分享失效告警、智能追更新集通知与系统提醒，点任意一条消息即可直达对应页面处理。"
-      :steps="['查看未读红点消息，优先处理分享失效告警', '点击消息右侧「立即前往处理」直接跳转补链或查看新集', '点右上角「全部标为已读」清空未读徽标']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">消息通知中心（Notifications）</h1>
-        <p class="text-sm text-slate-500 mt-1">当前有 {{ unreadCount }} 条未读通知（失效告警、追更提醒、系统公告）。</p>
-      </div>
+      purpose="失效告警、追更提醒和系统消息都在这里。"
+      :steps="['先处理失效告警', '点「去处理」直达对应页面', '处理完可全部标为已读']"
+    >
       <button
         type="button"
         class="px-4 py-2.5 rounded-2xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-bold text-xs inline-flex items-center gap-1.5"
@@ -65,7 +57,7 @@ onMounted(() => {
         <CheckCheck class="w-4 h-4 text-emerald-600" />
         全部标为已读
       </button>
-    </div>
+    </PageGuideBanner>
 
     <div class="space-y-3">
       <div
@@ -98,7 +90,7 @@ onMounted(() => {
           class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1 shrink-0"
           @click="handleReadAndOpen(item)"
         >
-          立即前往处理
+          去处理
           <ArrowRight class="w-3.5 h-3.5" />
         </button>
       </div>

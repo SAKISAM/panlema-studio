@@ -165,19 +165,14 @@ onMounted(async () => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="ad-remove-view">
     <PageGuideBanner
       page-key="ad_remove"
-      purpose="专门扫描网盘目录中别人夹带的二维码图片、加微信 TXT、推广 .url 快捷方式，先展示命中原因再二次确认清理。"
-      :steps="['选择网盘账号与要扫描的目录（支持递归扫描子目录）', '点「扫描广告文件」查看每一条命中的广告与原因', '核对勾选无误后，点一键清理（附二次防误删确认）']"
+      purpose="找出目录里夹带的广告文件，确认后再删除。"
+      :steps="['选择网盘和目录', '扫描并查看命中原因', '核对勾选，确认清理']"
     />
-
-    <div>
-      <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">广告清理工作台（AdRemove）</h1>
-      <p class="text-sm text-slate-500 mt-1">按广告词库、危险后缀（.url/.apk/.html）与引流小图规则精准扫描，真实夸克与体验沙盒均支持。</p>
-    </div>
 
     <section class="studio-card p-5 sm:p-6 space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
         <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-600 mb-1">选择网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">网盘账号</label>
           <select v-model="accountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
@@ -186,7 +181,7 @@ onMounted(async () => {
         </div>
 
         <div class="md:col-span-4">
-          <label class="block text-xs font-bold text-slate-600 mb-1">当前锁定扫描目录</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">扫描目录</label>
           <div class="px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50/40 text-xs font-mono font-bold text-rose-800 truncate">
             {{ selectedDir.path }}
           </div>
@@ -195,7 +190,7 @@ onMounted(async () => {
         <div class="md:col-span-3 flex items-center justify-between gap-2">
           <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
             <input v-model="recursive" type="checkbox" class="rounded text-rose-600" />
-            递归子目录
+            含子目录
           </label>
           <button
             type="button"
@@ -238,7 +233,7 @@ onMounted(async () => {
             </template>
           </div>
           <div class="flex items-center gap-2 text-xs">
-            <span class="text-slate-500">点文件夹名下钻子目录，勾选框锁定指定子文件夹</span>
+            <span class="text-slate-500">点名称进入，勾选即设为扫描目录</span>
             <button
               type="button"
               class="p-1.5 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
@@ -251,10 +246,10 @@ onMounted(async () => {
         </div>
 
         <div v-if="loadingDirs" class="py-5 flex items-center justify-center gap-2 text-xs text-slate-400">
-          <Loader2 class="w-4 h-4 animate-spin text-rose-600" /> 正在读取子文件夹...
+          <Loader2 class="w-4 h-4 animate-spin text-rose-600" /> 正在读取...
         </div>
         <div v-else-if="directories.length === 0" class="py-4 text-center text-xs text-slate-400">
-          当前目录下暂无更深层级子文件夹，可直接点击上方「扫描广告文件」扫描 {{ currentCrumb.path }}
+          没有子文件夹，可直接扫描当前目录
         </div>
         <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-0.5">
           <div
@@ -292,7 +287,7 @@ onMounted(async () => {
 
       <div v-if="currentAccount?.mode === 'real'" class="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900 flex items-center gap-2">
         <ShieldAlert class="w-4 h-4 text-amber-600 shrink-0" />
-        当前为真实网盘账号「{{ currentAccount.name }}」：扫描为只读操作，不会改动任何文件；仅在您二次确认清理后才执行删除。
+        扫描不会改动「{{ currentAccount.name }}」里的文件，确认清理后才会删除。
       </div>
     </section>
 
@@ -303,7 +298,7 @@ onMounted(async () => {
           <AlertTriangle v-if="adFiles.length > 0" class="w-5 h-5 text-rose-600" />
           <CheckCircle2 v-else class="w-5 h-5 text-emerald-600" />
           <span class="font-extrabold text-sm text-slate-900">
-            共扫描 {{ scannedCount }} 项 · 命中 {{ adFiles.length }} 个广告文件（已勾选 {{ checkedIds.length }} 个）
+            扫描 {{ scannedCount }} 项，发现 {{ adFiles.length }} 个广告文件
           </span>
         </div>
 
@@ -316,13 +311,13 @@ onMounted(async () => {
           @click="showSafetyConfirm = true"
         >
           <Eraser class="w-4 h-4" />
-          清理已勾选的 {{ checkedIds.length }} 个广告文件
+          清理选中的 {{ checkedIds.length }} 个
         </button>
       </div>
 
       <div v-if="adFiles.length === 0" class="p-12 text-center space-y-1">
         <CheckCircle2 class="w-10 h-10 text-emerald-500 mx-auto" />
-        <div class="font-bold text-slate-800">非常干净！未检测到广告或引流二维码文件</div>
+        <div class="font-bold text-slate-800">没有发现广告文件</div>
       </div>
 
       <div v-else class="divide-y divide-[#F0ECE4]">
@@ -351,7 +346,7 @@ onMounted(async () => {
         <div class="panlema-modal-header px-4 sm:px-6 py-4 border-b border-rose-100 bg-rose-50/60">
           <div class="flex items-center gap-2.5 text-rose-700 min-w-0 flex-1">
             <ShieldAlert class="w-6 h-6 shrink-0" />
-            <h3 class="font-extrabold text-base truncate">防误删二次确认</h3>
+            <h3 class="font-extrabold text-base truncate">确认清理</h3>
           </div>
           <button
             type="button"

@@ -675,15 +675,9 @@ onMounted(async () => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="ad-add-view">
     <PageGuideBanner
       page-key="ad_add"
-      purpose="往网盘文件夹批量植入你的推广图片（微信二维码 / 群引流海报，支持 PNG/JPG/WebP ≤10MB 直传夸克云端）或防失联说明文本，支持文本、图片或图文同时植入！"
-      :steps="['选好目标网盘并勾选要植入推广素材的文件夹', '选择「文本广告 / 图片广告 / 图文同时植入」，拖拽或点击上传本地二维码/海报图', '点击「一键批量植入推广」，也可点「设为转链默认」让一键转链每次自动塞入']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">广告植入工作台（支持真实图片直传）</h1>
-        <p class="text-sm text-slate-500 mt-1">支持本地上传二维码/引流海报图（≤ 10 MB 直传夸克云端），自由切换文本广告、图片广告或图文双插。</p>
-      </div>
+      purpose="把推广图片或说明文档批量放进网盘文件夹。"
+      :steps="['选网盘，勾选目标文件夹', '选文本、图片或图文，准备好素材', '点击植入，也可以设为转链默认']"
+    >
       <button
         type="button"
         data-testid="ad-add-save-default-btn"
@@ -691,15 +685,15 @@ onMounted(async () => {
         @click="saveModeAsDefault"
       >
         <Star class="w-4 h-4 text-amber-500" />
-        保存当前方式为「一键转链」默认
+        设为转链默认
       </button>
-    </div>
+    </PageGuideBanner>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <!-- Left: Account & Multi-Folder Selector -->
       <section class="studio-card p-5 lg:col-span-4 space-y-4">
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">选择网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">网盘账号</label>
           <select v-model="accountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
@@ -744,20 +738,20 @@ onMounted(async () => {
           </div>
 
           <div class="flex items-center justify-between text-xs font-bold text-slate-600 gap-1 flex-wrap">
-            <span>勾选目标目录（已选 {{ selectedFolderIds.length }} 个）</span>
+            <span>已选 {{ selectedFolderIds.length }} 个目录</span>
             <div class="flex items-center gap-2">
               <button type="button" class="text-amber-700 hover:underline" @click="toggleCurrentCrumbDir">
-                {{ selectedFolderIdSet.has(currentCrumb.id) ? '取消当前目录' : '+ 勾选当前目录' }}
+                {{ selectedFolderIdSet.has(currentCrumb.id) ? '取消当前目录' : '选当前目录' }}
               </button>
               <button type="button" class="text-blue-600 hover:underline" @click="selectAllCurrentDirs">全选</button>
             </div>
           </div>
 
           <div v-if="loadingDirs" class="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
-            <Loader2 class="w-4 h-4 animate-spin text-amber-600" /> 正在读取子文件夹...
+            <Loader2 class="w-4 h-4 animate-spin text-amber-600" /> 正在读取...
           </div>
           <div v-else-if="directories.length === 0" class="py-5 text-center text-xs text-slate-400">
-            当前目录下暂无子文件夹，可点上方「+ 勾选当前目录」
+            没有子文件夹，可点「选当前目录」
           </div>
           <div v-else class="max-h-72 overflow-y-auto space-y-1.5 pr-1">
             <div
@@ -818,7 +812,7 @@ onMounted(async () => {
             :class="insertMode === 'text' ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-[#EAE6DF] bg-[#FAF9F6] text-slate-600'"
             @click="insertMode = 'text'"
           >
-            <FileText class="w-4 h-4" /> 文本广告
+            <FileText class="w-4 h-4" /> 文本
           </button>
           <button
             type="button"
@@ -827,7 +821,7 @@ onMounted(async () => {
             :class="insertMode === 'image' ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-[#EAE6DF] bg-[#FAF9F6] text-slate-600'"
             @click="insertMode = 'image'"
           >
-            <ImageIcon class="w-4 h-4" /> 图片广告
+            <ImageIcon class="w-4 h-4" /> 图片
           </button>
           <button
             type="button"
@@ -836,7 +830,7 @@ onMounted(async () => {
             :class="insertMode === 'both' ? 'border-indigo-600 bg-indigo-50 text-indigo-900' : 'border-[#EAE6DF] bg-[#FAF9F6] text-slate-600'"
             @click="insertMode = 'both'"
           >
-            <Sparkles class="w-4 h-4" /> 图文同时植入
+            <Sparkles class="w-4 h-4" /> 图文
           </button>
         </div>
 
@@ -845,9 +839,9 @@ onMounted(async () => {
           <div class="flex items-center justify-between gap-2">
             <div class="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
               <ImageIcon class="w-4 h-4 text-amber-600" />
-              推广图片素材（微信二维码 / 群引流海报，支持多选同时植入）
+              推广图片，可多选
             </div>
-            <span class="text-[11px] font-bold text-amber-800">支持 PNG / JPG / WebP · ≤ 10 MB</span>
+            <span class="text-[11px] font-bold text-amber-800">PNG / JPG / WebP，≤ 10 MB</span>
           </div>
 
           <!-- Drag & Drop / Click Upload Zone -->
@@ -872,9 +866,9 @@ onMounted(async () => {
             <Loader2 v-if="uploadingImage" class="w-7 h-7 text-amber-600 animate-spin mx-auto mb-2" />
             <Upload v-else class="w-7 h-7 text-amber-600 mx-auto mb-2" />
             <div class="font-extrabold text-sm text-slate-800">
-              {{ uploadingImage ? '正在上传保存推广图片...' : '点击选择或把二维码/海报图片拖到这里' }}
+              {{ uploadingImage ? '正在上传...' : '点击或拖入图片' }}
             </div>
-            <p class="text-xs text-slate-500 mt-1">上传后立刻预览，可自定义写入网盘里的文件名（如「扫码进资源群.png」）</p>
+            <p class="text-xs text-slate-500 mt-1">上传后可修改文件名</p>
           </div>
 
           <!-- Uploaded Image Cards -->
@@ -901,8 +895,8 @@ onMounted(async () => {
 
               <div class="min-w-0 flex-1 space-y-1.5">
                 <div class="flex items-center justify-between gap-1">
-                  <span v-if="tpl.isDefault" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">默认推广图</span>
-                  <span v-else class="text-[10px] text-slate-400 font-semibold">可选素材</span>
+                  <span v-if="tpl.isDefault" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">默认</span>
+                  <span v-else class="text-[10px] text-slate-400 font-semibold">备选</span>
                   <span class="text-[11px] text-slate-400 font-mono">{{ formatBytes(tpl.sizeBytes || 0) }}</span>
                 </div>
                 <input
@@ -936,7 +930,7 @@ onMounted(async () => {
         <!-- Text Promo Section -->
         <div v-if="insertMode === 'text' || insertMode === 'both'" class="space-y-3.5">
           <div class="space-y-2">
-            <div class="text-xs font-bold text-slate-600">选用预设文本推广模板</div>
+            <div class="text-xs font-bold text-slate-600">文本模板</div>
             <div class="flex flex-wrap gap-2">
               <button
                 v-for="tpl in textTemplates"
@@ -954,16 +948,16 @@ onMounted(async () => {
           <div>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
               <label class="block text-xs font-bold text-slate-600">
-                {{ hasInlineImages ? '植入图文文档文件名' : '植入文本文件名' }}
+                {{ hasInlineImages ? '文档文件名' : '文本文件名' }}
               </label>
               <span
                 v-if="hasInlineImages"
                 class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-bold"
               >
-                📄 已含插图 · 自动生成 Word 图文文档 (.docx)，夸克/百度网盘内点开直接看图
+                含图片，将生成 Word 文档（.docx）
               </span>
               <span v-else class="text-[11px] text-slate-400">
-                纯文字为 .txt；在下方正文中插入图片后将自动转为 .docx 图文文档
+                纯文字生成 .txt，插入图片后生成 .docx
               </span>
             </div>
             <input v-model="fileName" type="text" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold" />
@@ -971,7 +965,7 @@ onMounted(async () => {
 
           <div class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <label class="block text-xs font-bold text-slate-600">推广内容 / 引流说明（支持文字 + 二维码/海报插图混排）</label>
+              <label class="block text-xs font-bold text-slate-600">推广内容</label>
               <div class="flex items-center gap-2">
                 <input
                   ref="inlineImageInputRef"
@@ -991,14 +985,14 @@ onMounted(async () => {
                 >
                   <Loader2 v-if="uploadingInlineImage" class="w-3.5 h-3.5 animate-spin" />
                   <ImagePlus v-else class="w-3.5 h-3.5" />
-                  {{ uploadingInlineImage ? '正在插入图片...' : '在正文中插入图片' }}
+                  {{ uploadingInlineImage ? '正在插入图片...' : '插入图片' }}
                 </button>
               </div>
             </div>
 
             <!-- Quick insert chips from already uploaded promo images -->
             <div v-if="imageTemplates.length > 0" class="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span class="text-slate-400 font-semibold">快捷插入已传图片：</span>
+              <span class="text-slate-400 font-semibold">已传图片：</span>
               <button
                 v-for="imgTpl in imageTemplates.slice(0, 6)"
                 :key="`quick-${imgTpl.id}`"
@@ -1016,7 +1010,7 @@ onMounted(async () => {
                 ref="textareaRef"
                 v-model="content"
                 rows="6"
-                placeholder="输入防失联说明或引流文案，点击右上角「在正文中插入图片」，或直接把二维码截图 Ctrl/Cmd+V 粘贴进来..."
+                placeholder="输入说明或引流文案"
                 class="w-full px-3.5 py-3 rounded-xl border bg-[#FAF9F6] focus:bg-white text-sm leading-relaxed transition"
                 :class="inlineDragOver ? 'border-blue-500 ring-2 ring-blue-500/20 bg-blue-50/30' : 'border-[#DFDBD2]'"
                 @paste="onTextareaPaste"
@@ -1025,7 +1019,7 @@ onMounted(async () => {
                 @drop="onTextareaDrop"
               />
               <div class="text-[11px] text-slate-400 mt-1">
-                支持在光标位置点击「在正文中插入图片」、拖拽本地图片到输入框，或截图后直接 <kbd class="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-600">Ctrl/Cmd + V</kbd> 粘贴。
+                可拖入图片，或截图后按 <kbd class="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-600">Ctrl/Cmd + V</kbd> 粘贴。
               </div>
             </div>
 
@@ -1038,9 +1032,9 @@ onMounted(async () => {
               <div class="flex items-center justify-between gap-2 text-xs">
                 <span class="font-extrabold text-slate-800 flex items-center gap-1.5">
                   <FileText class="w-3.5 h-3.5 text-blue-600" />
-                  网盘内点开预览效果（{{ fileName }}）
+                  预览（{{ fileName }}）
                 </span>
-                <span class="text-[11px] text-slate-400">实际生成标准 Word 图文文档，手机/电脑点开即看</span>
+                <span class="text-[11px] text-slate-400">生成为 Word 文档</span>
               </div>
 
               <div class="rounded-xl bg-white border border-slate-200/90 shadow-xs p-4 max-h-80 overflow-y-auto space-y-2.5 text-sm text-slate-800 leading-relaxed">
@@ -1075,10 +1069,10 @@ onMounted(async () => {
         <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#F0ECE4]">
           <div class="flex items-center gap-4 text-xs font-bold text-slate-700">
             <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="radio" :checked="!recursive" @change="recursive = false" /> 仅顶层目录植入
+              <input type="radio" :checked="!recursive" @change="recursive = false" /> 仅顶层目录
             </label>
             <label class="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="radio" :checked="recursive" @change="recursive = true" /> 递归所有子目录植入
+              <input type="radio" :checked="recursive" @change="recursive = true" /> 包含所有子目录
             </label>
           </div>
 
@@ -1093,12 +1087,12 @@ onMounted(async () => {
             <Megaphone v-else class="w-4 h-4" />
             {{
               insertMode === 'image'
-                ? '一键批量植入推广图片'
+                ? '植入图片'
                 : insertMode === 'both'
-                ? '一键图文同时植入'
+                ? '植入图文'
                 : hasInlineImages
-                ? '一键批量植入图文文档 (.docx)'
-                : '一键批量植入推广文本'
+                ? '植入图文文档'
+                : '植入文本'
             }}
           </button>
         </div>
@@ -1108,7 +1102,7 @@ onMounted(async () => {
     <section v-if="lastInsertedPaths.length > 0" data-testid="ad-add-result" class="studio-card p-5 border-emerald-200 bg-emerald-50/30 space-y-2">
       <div class="font-extrabold text-sm text-emerald-800 flex items-center gap-1.5">
         <CheckCircle2 class="w-4 h-4 text-emerald-600" />
-        本次已成功写入 {{ lastInsertedPaths.length }} 个文件：
+        已写入 {{ lastInsertedPaths.length }} 个文件：
       </div>
       <div class="flex flex-wrap gap-2">
         <span v-for="p in lastInsertedPaths" :key="p" class="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-mono text-emerald-900">

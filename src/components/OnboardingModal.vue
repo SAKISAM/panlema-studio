@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Sparkles, ClipboardPaste, Wand2, Share2, X, Zap } from 'lucide-vue-next';
+import { ClipboardPaste, Wand2, Share2, X, Zap } from 'lucide-vue-next';
 import BrandMark from '@/components/BrandMark.vue';
 
 defineProps<{
@@ -23,16 +23,12 @@ const emit = defineEmits<{
       <!-- Sticky Top Banner Header -->
       <div class="panlema-modal-header bg-gradient-to-r from-[#1769F5] via-[#1254CC] to-[#1E3A8A] px-4 sm:px-7 py-4 sm:py-5 text-white items-start">
         <div class="min-w-0 flex-1">
-          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold mb-2 max-w-full truncate">
-            <Sparkles class="w-3.5 h-3.5 text-[#F8B800] shrink-0" />
-            <span class="truncate">盘了嘛官方工作台 · 10 秒快速上手</span>
-          </div>
           <div class="flex items-center gap-2.5 min-w-0">
             <BrandMark size="md" badge class="shrink-0" />
-            <h2 class="text-lg sm:text-2xl font-bold tracking-tight leading-snug truncate">欢迎来到盘了嘛工作台！</h2>
+            <h2 class="text-lg sm:text-2xl font-bold tracking-tight leading-snug truncate">欢迎使用盘了嘛</h2>
           </div>
           <p class="text-blue-100 text-xs sm:text-sm mt-1.5 leading-relaxed">
-            把别人发的杂乱网盘链接，3 步全自动变成<strong class="text-white">干干净净、带你自己推广信息</strong>的新链接。
+            三步把别人的网盘链接换成你自己的。
           </p>
         </div>
         <button
@@ -54,10 +50,9 @@ const emit = defineEmits<{
             <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
               <ClipboardPaste class="w-5 h-5" />
             </div>
-            <div class="text-xs font-bold text-blue-600">第 1 步</div>
-            <div class="font-bold text-slate-900 text-sm sm:text-base">整段文案直接粘贴</div>
+            <div class="font-bold text-slate-900 text-sm sm:text-base">1　粘贴文案</div>
             <p class="text-xs text-slate-600 leading-relaxed">
-              不管多乱的微信群/小红书文案，直接粘进去，系统自动挑出夸克、百度、阿里等链接和提取码。
+              链接和提取码会自动识别。
             </p>
           </div>
 
@@ -65,10 +60,9 @@ const emit = defineEmits<{
             <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
               <Wand2 class="w-5 h-5" />
             </div>
-            <div class="text-xs font-bold text-amber-600">第 2 步</div>
-            <div class="font-bold text-slate-900 text-sm sm:text-base">自动清广告 + 换水印</div>
+            <div class="font-bold text-slate-900 text-sm sm:text-base">2　自动处理</div>
             <p class="text-xs text-slate-600 leading-relaxed">
-              默认全开！自动删掉别人夹带的二维码/广告图，洗掉文件名水印，再塞进你自己的推广文件。
+              清广告、去水印、放入你的推广。
             </p>
           </div>
 
@@ -76,20 +70,14 @@ const emit = defineEmits<{
             <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
               <Share2 class="w-5 h-5" />
             </div>
-            <div class="text-xs font-bold text-emerald-600">第 3 步</div>
-            <div class="font-bold text-slate-900 text-sm sm:text-base">一键复制发出去</div>
+            <div class="font-bold text-slate-900 text-sm sm:text-base">3　复制新链接</div>
             <p class="text-xs text-slate-600 leading-relaxed">
-              自动生成你的全新分享链接和成品推广文案，点一下就能发群或发小红书，还帮你盯着链接挂没挂。
+              发群或发帖，失效时提醒补链。
             </p>
           </div>
         </div>
 
-        <div class="rounded-2xl bg-amber-50 border border-amber-200/80 px-3.5 py-3 text-xs sm:text-sm text-amber-900 flex items-start gap-2.5">
-          <span class="text-base shrink-0">💡</span>
-          <span>
-            <strong>零门槛先体验：</strong>我们已经帮你准备好了「体验沙盒网盘」，不用填任何账号也能立刻跑一遍完整流程！
-          </span>
-        </div>
+        <p class="text-sm text-slate-500">已备好示例网盘，不绑定账号也能先试。</p>
       </div>
 
       <!-- Fixed Bottom Actions -->
@@ -101,7 +89,7 @@ const emit = defineEmits<{
           @click="emit('tryDemo')"
         >
           <Zap class="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-          <span>知道了，马上填入演示文案试一次！</span>
+          <span>用示例试一次</span>
         </button>
         <button
           type="button"
@@ -109,7 +97,7 @@ const emit = defineEmits<{
           class="min-h-[44px] px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 font-semibold text-sm transition"
           @click="emit('close')"
         >
-          关闭，我自己先逛逛
+          先看看
         </button>
       </div>
     </div>

@@ -176,19 +176,14 @@ onMounted(async () => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="create-share-view">
     <PageGuideBanner
       page-key="create_share"
-      purpose="一次选中网盘里的多个文件夹或文件，统一设置有效期、提取码模式与导出话术模板，批量生成分享链接。"
-      :steps="['选择网盘账号并勾选要分享的多个文件夹/文件', '配置有效期（永久/1天/7天/30天）和提取码规则', '点击批量生成，并按模板一键复制全部结果']"
+      purpose="选中多个文件，一次生成全部分享链接。"
+      :steps="['选择网盘，勾选文件或文件夹', '设置有效期和提取码', '生成后复制全部']"
     />
-
-    <div>
-      <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">批量创建分享（CreateShare）</h1>
-      <p class="text-sm text-slate-500 mt-1">支持批量选目录统一出链，自动入库至「分享与链接测活」管家。</p>
-    </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <section class="studio-card p-5 lg:col-span-6 space-y-4">
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">选择网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">网盘账号</label>
           <select v-model="accountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
@@ -233,22 +228,22 @@ onMounted(async () => {
           </div>
 
           <div class="flex items-center justify-between text-xs font-bold text-slate-600">
-            <span>勾选要分享的目录/文件（已选 {{ selectedIds.length }} 项 · 点文件夹名进入子目录）</span>
+            <span>已选 {{ selectedIds.length }} 项</span>
             <div class="flex items-center gap-2">
-              <button type="button" class="text-blue-600 hover:underline" @click="selectAllCurrent">全选当前页</button>
+              <button type="button" class="text-blue-600 hover:underline" @click="selectAllCurrent">全选</button>
               <button v-if="selectedItems.length > 0" type="button" class="text-slate-400 hover:text-rose-600" @click="selectedItems = []">清空</button>
             </div>
           </div>
 
           <div v-if="loadingFiles" class="py-8 flex items-center justify-center gap-2 text-xs text-slate-400">
             <Loader2 class="w-4 h-4 animate-spin text-blue-600" />
-            正在读取云端目录...
+            正在读取...
           </div>
           <div v-else-if="browseError" class="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700">
             {{ browseError }}
           </div>
           <div v-else-if="files.length === 0" class="py-8 text-center text-xs text-slate-400">
-            当前目录下暂无文件或子文件夹
+            文件夹为空
           </div>
           <div v-else class="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
             <div
@@ -311,7 +306,7 @@ onMounted(async () => {
 
       <section class="studio-card p-5 lg:col-span-6 space-y-4">
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">有效期设置</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">有效期</label>
           <div class="grid grid-cols-4 gap-2">
             <button
               v-for="opt in [{ d: 0, l: '永久' }, { d: 1, l: '1 天' }, { d: 7, l: '7 天' }, { d: 30, l: '30 天' }]"
@@ -327,10 +322,10 @@ onMounted(async () => {
         </div>
 
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">提取码策略</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">提取码</label>
           <div class="grid grid-cols-3 gap-2">
             <button
-              v-for="m in [{ id: 'none', l: '无密码' }, { id: 'random', l: '随机 4 位' }, { id: 'custom', l: '自定义统一码' }]"
+              v-for="m in [{ id: 'none', l: '无密码' }, { id: 'random', l: '随机 4 位' }, { id: 'custom', l: '自定义' }]"
               :key="m.id"
               type="button"
               class="py-2 rounded-xl text-xs font-bold border transition"
@@ -351,7 +346,7 @@ onMounted(async () => {
         </div>
 
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">导出文案模板</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">文案模板</label>
           <textarea v-model="exportTemplate" rows="3" class="w-full px-3.5 py-2 rounded-xl border border-[#DFDBD2] bg-[#FAF9F6] text-xs font-mono" />
         </div>
 
@@ -364,7 +359,7 @@ onMounted(async () => {
         >
           <Loader2 v-if="creating" class="w-4 h-4 animate-spin" />
           <Share2 v-else class="w-4 h-4" />
-          批量生成 {{ selectedIds.length }} 条分享链接
+          生成 {{ selectedIds.length }} 条分享
         </button>
       </section>
     </div>
@@ -373,11 +368,11 @@ onMounted(async () => {
       <div class="flex items-center justify-between">
         <span class="font-extrabold text-sm text-emerald-800 flex items-center gap-1.5">
           <CheckCircle2 class="w-4 h-4 text-emerald-600" />
-          批量生成成功（共 {{ createdShares.length }} 条）
+          已生成 {{ createdShares.length }} 条
         </span>
         <button type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-xs inline-flex items-center gap-1" @click="copyExport">
           <Copy class="w-3.5 h-3.5" />
-          一键复制全部
+          复制全部
         </button>
       </div>
       <textarea v-model="exportedText" readonly rows="6" class="w-full rounded-xl border border-emerald-200 bg-white p-3.5 text-xs font-mono" />

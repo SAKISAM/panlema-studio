@@ -199,49 +199,40 @@ onMounted(async () => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="resource-library-view">
     <PageGuideBanner
       page-key="library"
-      purpose="把你的优质分享按分类整理成可视化海报卡片库，支持 TMDB/内置批量影视刮削、生成共享口令与一键导出。"
-      :steps="['点进任意资源库查看海报卡片，或点「新建资源库」建专题库', '点「批量影视刮削」自动匹配海报、评分、年份与简介', '点「复制共享口令」可把整库分享给他人一键导入']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">资源库管理（ResourceLibrary）</h1>
-        <p class="text-sm text-slate-500 mt-1">我的资源库（MyLibrary）、共享资源库（ShareLibraries）、海报卡片详情与批量影视刮削。</p>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap">
-        <button
-          type="button"
-          data-testid="open-scrape-modal-btn"
-          class="px-4 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs inline-flex items-center gap-1.5"
-          @click="showScrapeModal = true"
-        >
-          <Film class="w-4 h-4" />
-          批量影视刮削
-        </button>
-        <button
-          type="button"
-          data-testid="open-create-library-btn"
-          class="px-4 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-md shadow-blue-600/20"
-          @click="showCreateLib = !showCreateLib"
-        >
-          <Plus class="w-4 h-4" />
-          新建资源库
-        </button>
-      </div>
-    </div>
+      purpose="把分享整理成海报卡片，可用口令共享整库。"
+      :steps="['新建或打开一个资源库', '用影视刮削补全海报、评分和简介', '复制口令，分享给别人导入']"
+    >
+      <button
+        type="button"
+        data-testid="open-scrape-modal-btn"
+        class="px-4 py-2.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs inline-flex items-center gap-1.5"
+        @click="showScrapeModal = true"
+      >
+        <Film class="w-4 h-4" />
+        影视刮削
+      </button>
+      <button
+        type="button"
+        data-testid="open-create-library-btn"
+        class="px-4 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-md shadow-blue-600/20"
+        @click="showCreateLib = !showCreateLib"
+      >
+        <Plus class="w-4 h-4" />
+        新建资源库
+      </button>
+    </PageGuideBanner>
 
     <!-- Create Library Form -->
     <section v-if="showCreateLib" class="studio-card p-5 space-y-3 border-blue-200 bg-blue-50/20">
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <input v-model="newLibName" type="text" placeholder="资源库名称（如：2026 豆瓣高分电影库）" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
+        <input v-model="newLibName" type="text" placeholder="名称，如：2026 豆瓣高分电影" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
         <select v-model="newLibCat" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
           <option v-for="c in ['4K电影', '热门剧集', 'AI工具', '考研资料', '设计素材', '纪录片', '综合精选']" :key="c" :value="c">{{ c }}</option>
         </select>
-        <input v-model="newLibDesc" type="text" placeholder="简介说明（选填）" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
+        <input v-model="newLibDesc" type="text" placeholder="简介（选填）" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
       </div>
       <div class="flex justify-end">
-        <button type="button" class="px-5 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleCreateLibrary">创建资源库</button>
+        <button type="button" class="px-5 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleCreateLibrary">创建</button>
       </div>
     </section>
 
@@ -254,7 +245,7 @@ onMounted(async () => {
           :class="activeTab === 'my' ? 'bg-slate-900 text-white' : 'text-slate-600'"
           @click="activeTab = 'my'"
         >
-          我的资源库（MyLibrary · {{ libraries.length }}）
+          我的（{{ libraries.length }}）
         </button>
         <button
           type="button"
@@ -262,7 +253,7 @@ onMounted(async () => {
           :class="activeTab === 'shared' ? 'bg-slate-900 text-white' : 'text-slate-600'"
           @click="activeTab = 'shared'"
         >
-          共享资源库（ShareLibraries）
+          共享
         </button>
       </div>
 
@@ -283,7 +274,7 @@ onMounted(async () => {
           <div class="p-4 flex items-center justify-between gap-2 bg-white">
             <span class="text-xs font-bold text-slate-500 flex items-center gap-1.5">
               <Library class="w-4 h-4 text-blue-600" />
-              共 {{ lib.itemCount }} 条海报资源
+              {{ lib.itemCount }} 条资源
             </span>
             <div class="flex items-center gap-2">
               <button type="button" class="px-3 py-1.5 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="copyShareCode(lib)">
@@ -296,7 +287,7 @@ onMounted(async () => {
                 class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs"
                 @click="selectedLibId = lib.id"
               >
-                进入海报库 →
+                打开
               </button>
             </div>
           </div>
@@ -317,7 +308,7 @@ onMounted(async () => {
           </div>
           <div class="flex items-center gap-2">
             <button type="button" class="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold inline-flex items-center gap-1" @click="exportLibraryText(selectedLib)">
-              <Copy class="w-3.5 h-3.5" /> 批量导出链接
+              <Copy class="w-3.5 h-3.5" /> 导出链接
             </button>
             <button type="button" class="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1" @click="showAddItem = !showAddItem">
               <FolderPlus class="w-3.5 h-3.5" /> 收录资源
@@ -329,13 +320,13 @@ onMounted(async () => {
           <input v-model="newItemTitle" type="text" placeholder="资源名称" class="px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
           <input v-model="newItemUrl" type="text" placeholder="分享链接" class="px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
           <input v-model="newItemPasscode" type="text" placeholder="提取码" class="px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
-          <button type="button" class="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleAddItem">确认收录</button>
+          <button type="button" class="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleAddItem">收录</button>
         </div>
 
         <div v-if="accounts.length > 0" class="rounded-2xl bg-emerald-50/50 border border-emerald-200/80 p-3 flex flex-col md:flex-row md:items-center gap-2.5">
           <div class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 shrink-0">
             <FolderInput class="w-4 h-4 text-emerald-600" />
-            卡片一键直存到：
+            直存到
           </div>
           <select
             v-model="directAccountId"
@@ -393,7 +384,7 @@ onMounted(async () => {
                   >
                     <Loader2 v-if="directSavingId === it.id" class="w-3 h-3 animate-spin" />
                     <FolderInput v-else class="w-3 h-3" />
-                    一键直存
+                    直存
                   </button>
                   <button type="button" class="text-slate-400 hover:text-rose-600 shrink-0" @click="removeItem(it.id)">
                     <Trash2 class="w-3.5 h-3.5" />

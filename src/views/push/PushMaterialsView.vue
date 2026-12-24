@@ -127,10 +127,10 @@ async function handlePushGroupToTarget(group: PushMergeGroup, target: 'desktop' 
       toast.success('合集帖已送往「电脑插件一键发帖」');
       emit('sendToPush', draft);
     } else if (target === 'mobile') {
-      toast.success('合集帖已送往「手机 2 步极速发」');
+      toast.success('合集已送到「手机发帖」');
       emit('sendToMobileExpress', draft);
     } else {
-      toast.success('合集帖已送往「QQ 群极速群发」');
+      toast.success('合集已送到「QQ 群发」');
       emit('sendToQqGroups', draft);
     }
   } catch (err: any) {
@@ -155,15 +155,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="push-materials-view">
     <PageGuideBanner
       page-key="push_materials"
-      purpose="已验证素材库与合集归并（Merge Groups）：集中展示全部测活绿灯通过的分享素材，勾选多条一键合并为高转化合集帖并推送至发帖队列！"
-      :steps="['点右上角「同步已测活分享」把网盘管家里的绿灯有效分享一键入库', '在左侧勾选 2 条以上同主题素材，自定义合集标题模板并点「一键合集归并」', '在右侧已生成的合集卡片上点「一键推送至发帖队列」，直接带入多平台发帖']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">已验证素材库与合集归并</h1>
-        <p class="text-sm text-slate-500 mt-1">多条同主题分享自动归并为高转化合集帖，提升收藏率与多平台转存量。</p>
-      </div>
+      purpose="把多条有效分享合并成一篇合集帖。"
+      :steps="['同步已测活的分享', '勾选同主题素材，合并成合集', '选择发帖渠道']"
+    >
       <button
         type="button"
         data-testid="sync-verified-materials-btn"
@@ -172,16 +166,16 @@ onMounted(() => {
         @click="handleSyncVerified"
       >
         <RefreshCw class="w-4 h-4" :class="syncing ? 'animate-spin' : ''" />
-        同步已测活分享素材
+        同步有效分享
       </button>
-    </div>
+    </PageGuideBanner>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <!-- Left: Verified Materials Selector -->
       <section class="lg:col-span-6 studio-card p-5 space-y-4">
         <div class="flex items-center justify-between">
-          <h2 class="font-extrabold text-base text-slate-900">已测活素材库（{{ materials.length }} 条绿灯有效）</h2>
-          <span class="text-xs font-bold text-blue-600">已勾选 {{ selectedMatIds.length }} 条</span>
+          <h2 class="font-extrabold text-base text-slate-900">素材（{{ materials.length }}）</h2>
+          <span class="text-xs font-bold text-blue-600">已选 {{ selectedMatIds.length }}</span>
         </div>
 
         <div class="space-y-2.5 max-h-[480px] overflow-y-auto pr-1" data-testid="push-materials-list">
@@ -196,7 +190,7 @@ onMounted(() => {
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
-                    <CheckCircle2 class="w-3 h-3" /> 已测活
+                    <CheckCircle2 class="w-3 h-3" /> 有效
                   </span>
                   <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold" :class="[DRIVE_MAP[m.driveType]?.badgeBg, DRIVE_MAP[m.driveType]?.badgeText]">
                     {{ DRIVE_MAP[m.driveType]?.shortName }}
@@ -220,22 +214,22 @@ onMounted(() => {
         <section class="studio-card p-5 space-y-3.5 border-indigo-200 bg-indigo-50/20">
           <div class="font-extrabold text-base text-slate-900 flex items-center gap-2">
             <Combine class="w-5 h-5 text-indigo-600" />
-            多条分享一键合集归并（Merge Groups）
+            合并成合集
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">合集主题分类</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">分类</label>
               <input v-model="mergeCategory" type="text" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" />
             </div>
             <div class="sm:col-span-2">
-              <label class="block text-xs font-bold text-slate-600 mb-1">合集标题模板（支持 {category} {firstTitle} {count}）</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">标题模板，可用 {category}、{firstTitle}、{count}</label>
               <input v-model="titleTemplate" type="text" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
             </div>
           </div>
 
           <div class="rounded-xl bg-white border border-indigo-200 p-3 text-xs space-y-1">
-            <div class="text-[11px] font-bold text-indigo-700 flex items-center gap-1"><Sparkles class="w-3.5 h-3.5" /> 合并后标题实时预览：</div>
+            <div class="text-[11px] font-bold text-indigo-700 flex items-center gap-1"><Sparkles class="w-3.5 h-3.5" /> 标题预览</div>
             <div class="font-extrabold text-slate-900">{{ previewMergedTitle }}</div>
           </div>
 
@@ -247,19 +241,19 @@ onMounted(() => {
             @click="handleCreateMergeGroup"
           >
             <Combine class="w-4 h-4" />
-            {{ merging ? '正在生成合集...' : `将已选 ${selectedMatIds.length} 条素材一键合集归并` }}
+            {{ merging ? '正在生成合集...' : `合并 ${selectedMatIds.length} 条素材` }}
           </button>
         </section>
 
         <!-- Saved Merge Groups -->
         <section class="studio-card p-5 space-y-3" data-testid="push-merge-groups-list">
-          <h3 class="font-extrabold text-sm text-slate-900">已生成的合集归并组（{{ mergeGroups.length }} 组）</h3>
+          <h3 class="font-extrabold text-sm text-slate-900">合集（{{ mergeGroups.length }}）</h3>
           <div v-for="g in mergeGroups" :key="g.id" class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-4 space-y-2.5">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
-                  <span class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">{{ g.materialCount }} 条合并</span>
-                  <span class="text-[11px] text-slate-500">已推发 {{ g.pushedCount }} 次</span>
+                  <span class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">{{ g.materialCount }} 条</span>
+                  <span class="text-[11px] text-slate-500">已发 {{ g.pushedCount }} 次</span>
                 </div>
                 <div class="font-extrabold text-sm text-slate-900 mt-1">{{ g.mergedTitle }}</div>
               </div>
@@ -275,21 +269,21 @@ onMounted(() => {
                 class="py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
                 @click="handlePushGroupToTarget(g, 'desktop')"
               >
-                <Send class="w-3.5 h-3.5" /> 电脑插件同步
+                <Send class="w-3.5 h-3.5" /> 电脑发帖
               </button>
               <button
                 type="button"
                 class="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
                 @click="handlePushGroupToTarget(g, 'mobile')"
               >
-                <Smartphone class="w-3.5 h-3.5" /> 手机 2 步发
+                <Smartphone class="w-3.5 h-3.5" /> 手机发帖
               </button>
               <button
                 type="button"
                 class="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1"
                 @click="handlePushGroupToTarget(g, 'qq')"
               >
-                <MessageSquare class="w-3.5 h-3.5 text-amber-300" /> QQ 群极速群发
+                <MessageSquare class="w-3.5 h-3.5 text-amber-300" /> QQ 群发
               </button>
             </div>
           </div>

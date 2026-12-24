@@ -290,7 +290,7 @@ watch(
               v-model="newFolderName"
               type="text"
               data-testid="dir-picker-mkdir-input"
-              placeholder="输入新建文件夹名称..."
+              placeholder="文件夹名称"
               class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-amber-400/30"
               @keyup.enter="handleCreateFolder"
             />
@@ -310,7 +310,7 @@ watch(
           <div class="panlema-modal-body p-3.5 sm:p-4 space-y-1.5 min-h-[160px]">
             <div v-if="loading" class="py-12 flex flex-col items-center justify-center text-slate-400 gap-2 text-xs">
               <Loader2 class="w-6 h-6 animate-spin text-blue-600" />
-              正在加载云端目录...
+              正在读取...
             </div>
 
             <div
@@ -328,8 +328,8 @@ watch(
               v-else-if="folders.length === 0"
               class="py-10 text-center text-xs text-slate-400 space-y-1"
             >
-              <p>当前目录下暂无子文件夹</p>
-              <p>你可以直接点右下角「选定当前目录」，或点击上方「新建目录」</p>
+              <p>没有子文件夹</p>
+              <p>可选定当前目录，或新建目录</p>
             </div>
 
             <div

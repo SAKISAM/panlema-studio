@@ -123,15 +123,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="smart-follow-view">
     <PageGuideBanner
       page-key="smart_follow"
-      purpose="专门针对连载影视剧、纪录片和更新课程的智能追更引擎：按清晰度偏好定时探针，自动识别最新 E01..E24 增量转存并更新分享！"
-      :steps="['点「新建智能追更」填剧名、4K/1080P清晰度与每日检查时间', '点卡片上的「立即探测新集」触发自动识别并转存最新一集', '开启自动更新分享后，每次更新自动产出最新分享链']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">智能追更（SmartFollow）</h1>
-        <p class="text-sm text-slate-500 mt-1">清晰度偏好（4K / 1080P / 原盘）、剧集进度条（E01..E24）、封面海报自动匹配与增量出链。</p>
-      </div>
+      purpose="按剧名和清晰度追连载，出新集自动转存。"
+      :steps="['新建追更，填剧名、清晰度和检查时间', '到点自动检测，也可以手动检测', '开启自动更新分享后，新集会同步生成链接']"
+    >
       <button
         type="button"
         data-testid="open-create-smart-follow-btn"
@@ -139,19 +133,19 @@ onMounted(() => {
         @click="showCreate = !showCreate"
       >
         <Plus class="w-4 h-4" />
-        新建智能追更
+        新建追更
       </button>
-    </div>
+    </PageGuideBanner>
 
     <!-- Create Form -->
     <section v-if="showCreate" class="studio-card p-5 space-y-4 border-indigo-200 bg-indigo-50/20">
       <h2 class="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
         <Tv class="w-4 h-4 text-indigo-600" />
-        添加连载追更计划
+        新建追更
       </h2>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <input v-model="title" type="text" placeholder="剧名/课程名（如：庆余年第三季）" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
-        <input v-model="keywords" type="text" placeholder="匹配关键词（逗号分隔，如：4K,HDR）" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
+        <input v-model="title" type="text" placeholder="剧名，如：庆余年第三季" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
+        <input v-model="keywords" type="text" placeholder="关键词，如：4K,HDR" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
         <input v-model="sourceUrl" type="text" placeholder="源分享链接（选填）" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm" />
         <select v-model="targetAccountId" class="px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
           <option v-for="acc in accounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
@@ -177,10 +171,10 @@ onMounted(() => {
       <div class="flex items-center justify-between">
         <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
           <input v-model="autoShare" type="checkbox" class="rounded text-indigo-600" />
-          每次追更到新集后自动更新并生成分享链接
+          有新集时自动更新分享链接
         </label>
         <button type="button" data-testid="submit-smart-follow-btn" class="px-5 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs" @click="handleCreate">
-          保存并开始追更
+          开始追更
         </button>
       </div>
     </section>
@@ -219,7 +213,7 @@ onMounted(() => {
                 {{ DRIVE_MAP[item.driveType]?.shortName }}
               </span>
               <span class="text-xs font-extrabold text-indigo-700">
-                已追至 E{{ String(item.currentEpisode).padStart(2, '0') }} / E{{ String(item.totalEpisodes).padStart(2, '0') }}
+                E{{ String(item.currentEpisode).padStart(2, '0') }} / E{{ String(item.totalEpisodes).padStart(2, '0') }}
               </span>
             </div>
 
@@ -234,9 +228,9 @@ onMounted(() => {
             </div>
 
             <div class="text-[11px] text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
-              <span class="flex items-center gap-1"><Clock class="w-3 h-3" /> 每日 {{ item.checkTime }} 探针</span>
+              <span class="flex items-center gap-1"><Clock class="w-3 h-3" /> 每日 {{ item.checkTime }}</span>
               <span>存入：{{ item.targetAccountName }} {{ item.targetDirPath }}</span>
-              <span>上次检测：{{ formatTimeAgo(item.lastCheckedAt) }}</span>
+              <span>上次检查：{{ formatTimeAgo(item.lastCheckedAt) }}</span>
             </div>
 
             <div v-if="item.latestShareUrl" class="text-[11px] text-blue-700 font-mono truncate flex items-center gap-1">
@@ -255,7 +249,7 @@ onMounted(() => {
             >
               <Loader2 v-if="checkingId === item.id" class="w-3.5 h-3.5 animate-spin" />
               <RefreshCw v-else class="w-3.5 h-3.5" />
-              立即探测新集
+              检查新集
             </button>
             <button type="button" class="p-1.5 rounded-xl border border-[#DFDBD2] text-slate-600" @click="toggleStatus(item)">
               <Pause v-if="item.status === 'active'" class="w-3.5 h-3.5" />
