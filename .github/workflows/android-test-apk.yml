@@ -89,7 +89,7 @@ jobs:
 
           mkdir -p release
           ALIGNED_APK="/tmp/app-release-aligned.apk"
-          FINAL_APK="release/Panlema-Studio-1.0.9-test-Android.apk"
+          FINAL_APK="release/Panlema-Studio-1.0.10-test-Android.apk"
 
           "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" sign \
