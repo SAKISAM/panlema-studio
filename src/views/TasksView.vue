@@ -77,24 +77,16 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="tasks-view">
     <PageGuideBanner
       page-key="tasks"
-      purpose="统一查看所有后台批量任务队列（转存、搬运、清理、改名、追更、刮削），点击任意任务可展开每一步执行明细。"
-      :steps="['按状态筛选全部/成功/部分成功/失败任务', '点击任务卡片打开 TaskDetailSheet 查看详细步骤', '支持暂停、继续、重试失败项或一键清理已完成记录']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">任务中心（Tasks）</h1>
-        <p class="text-sm text-slate-500 mt-1">统一管理全站后台队列与每条子项明细，支持暂停/继续/重试/清理已完成。</p>
-      </div>
-      <div class="flex items-center gap-2">
-        <button type="button" class="px-3.5 py-2 rounded-xl bg-white border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="loadTasks">
-          <RefreshCw class="w-3.5 h-3.5" /> 刷新
-        </button>
-        <button type="button" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold text-rose-700 inline-flex items-center gap-1" @click="handleClearCompleted">
-          <Trash2 class="w-3.5 h-3.5" /> 清理已完成
-        </button>
-      </div>
-    </div>
+      purpose="查看所有后台任务的进度和结果。"
+      :steps="['按状态筛选', '打开明细查看每一步', '失败的任务可以重试']"
+    >
+      <button type="button" class="px-3.5 py-2 rounded-xl bg-white border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="loadTasks">
+        <RefreshCw class="w-3.5 h-3.5" /> 刷新
+      </button>
+      <button type="button" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold text-rose-700 inline-flex items-center gap-1" @click="handleClearCompleted">
+        <Trash2 class="w-3.5 h-3.5" /> 清理已完成
+      </button>
+    </PageGuideBanner>
 
     <div class="flex flex-wrap gap-1.5">
       <button
@@ -110,7 +102,7 @@ onMounted(() => {
     </div>
 
     <div class="space-y-3" data-testid="tasks-panel">
-      <div v-if="visibleTasks().length === 0" class="studio-card p-10 text-center text-sm text-slate-400">暂无符合条件的任务记录</div>
+      <div v-if="visibleTasks().length === 0" class="studio-card p-10 text-center text-sm text-slate-400">没有符合条件的任务</div>
 
       <div
         v-for="task in visibleTasks()"
@@ -129,7 +121,7 @@ onMounted(() => {
               <h3 class="font-extrabold text-slate-900 text-sm sm:text-base">{{ task.title }}</h3>
             </div>
             <p class="text-xs sm:text-sm text-slate-600 mt-1 line-clamp-2">{{ task.summary }}</p>
-            <div class="text-[11px] text-slate-400 mt-1">{{ formatTimeAgo(task.createdAt) }} · 共 {{ task.steps.length }} 个执行步骤</div>
+            <div class="text-[11px] text-slate-400 mt-1">{{ formatTimeAgo(task.createdAt) }} · {{ task.steps.length }} 步</div>
           </div>
         </div>
 
@@ -165,7 +157,7 @@ onMounted(() => {
             class="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 font-bold text-xs"
             @click="selectedTask = task"
           >
-            步骤明细
+            明细
           </button>
         </div>
       </div>

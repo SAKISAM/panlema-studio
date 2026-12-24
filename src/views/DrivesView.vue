@@ -501,65 +501,54 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto">
     <PageGuideBanner
       page-key="drives"
-      purpose="管理全部 10 大网盘账号（夸克/百度支持真实扫码绑定），并像桌面资源管理器一样浏览目录、新建/移动/复制/重命名/在线预览文件！"
-      :steps="['点右上角「绑定我的网盘」扫码绑定夸克/百度或添加其他网盘', '点任意账号卡片进入完整文件管理器，支持勾选批量操作与在线预览', '常用目录可一键收藏到「原生目录管理」下次秒直达']"
-    />
-
-    <!-- Top Header -->
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">我的网盘与文件管理</h1>
-        <p class="text-sm text-slate-500 mt-1">
-          支持夸克、百度、阿里、迅雷、UC、天翼、移动、115、光鸭、其他 10 大网盘，含在线预览（FilePreview）、文件详情（FileInfo）与原生目录管理（OriginalDir）。
-        </p>
-      </div>
-      <div class="flex items-center gap-2 shrink-0 flex-wrap">
-        <div class="inline-flex p-1 rounded-2xl bg-white border border-[#EAE6DF]">
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
-            :class="topTab === 'accounts' ? 'bg-slate-900 text-white' : 'text-slate-600'"
-            @click="topTab = 'accounts'"
-          >
-            账号与文件
-          </button>
-          <button
-            type="button"
-            data-testid="drives-original-dir-tab"
-            class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
-            :class="topTab === 'original_dirs' ? 'bg-slate-900 text-white' : 'text-slate-600'"
-            @click="topTab = 'original_dirs'; activeAccount = null"
-          >
-            原生目录 ({{ originalDirs.length }})
-          </button>
-        </div>
-
-        <button
-          v-if="hasRealAccounts && sandboxAccounts.length > 0"
-          type="button"
-          data-testid="drives-toggle-demo-btn"
-          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition"
-          :class="
-            hideDemoData
-              ? 'bg-white hover:bg-slate-50 border-[#DFDBD2] text-slate-600'
-              : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
-          "
-          @click="toggleShowDemoSandbox"
-        >
-          {{ hideDemoData ? `显示体验沙盒 (${sandboxAccounts.length})` : '隐藏体验沙盒' }}
-        </button>
-
+      purpose="绑定网盘，浏览和管理文件。"
+      :steps="['绑定网盘，夸克和百度支持扫码', '打开账号，进入文件管理', '常用目录可以收藏，下次直达']"
+    >
+      <div class="inline-flex p-1 rounded-2xl bg-white border border-[#EAE6DF]">
         <button
           type="button"
-          data-testid="add-account-btn"
-          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition"
-          @click="showAddModal = true"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
+          :class="topTab === 'accounts' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+          @click="topTab = 'accounts'"
         >
-          <Plus class="w-4 h-4" />
-          绑定我的网盘（支持手机扫码）
+          账号与文件
+        </button>
+        <button
+          type="button"
+          data-testid="drives-original-dir-tab"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold transition"
+          :class="topTab === 'original_dirs' ? 'bg-slate-900 text-white' : 'text-slate-600'"
+          @click="topTab = 'original_dirs'; activeAccount = null"
+        >
+          收藏目录 ({{ originalDirs.length }})
         </button>
       </div>
-    </div>
+
+      <button
+        v-if="hasRealAccounts && sandboxAccounts.length > 0"
+        type="button"
+        data-testid="drives-toggle-demo-btn"
+        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition"
+        :class="
+          hideDemoData
+            ? 'bg-white hover:bg-slate-50 border-[#DFDBD2] text-slate-600'
+            : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+        "
+        @click="toggleShowDemoSandbox"
+      >
+        {{ hideDemoData ? `显示体验沙盒 (${sandboxAccounts.length})` : '隐藏体验沙盒' }}
+      </button>
+
+      <button
+        type="button"
+        data-testid="add-account-btn"
+        class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-600/20 transition"
+        @click="showAddModal = true"
+      >
+        <Plus class="w-4 h-4" />
+        绑定网盘
+      </button>
+    </PageGuideBanner>
 
     <!-- OriginalDir Tab -->
     <section v-if="topTab === 'original_dirs'" class="space-y-4">
@@ -645,13 +634,13 @@ onMounted(() => {
             "
           >
             <span class="w-2 h-2 rounded-full" :class="acc.status === 'online' ? 'bg-emerald-500' : 'bg-rose-500'" />
-            {{ acc.status === 'online' ? '在线正常' : '需要重登' }}
+            {{ acc.status === 'online' ? '在线' : '需重新登录' }}
           </span>
         </div>
 
         <div class="space-y-1.5">
           <div class="flex justify-between text-xs text-slate-600 font-medium">
-            <span>空间使用情况</span>
+            <span>空间</span>
             <span>{{ formatBytes(acc.usedBytes) }} / {{ acc.totalBytes ? formatBytes(acc.totalBytes) : '不限' }}</span>
           </div>
           <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -674,7 +663,7 @@ onMounted(() => {
             @click="openAccount(acc)"
           >
             <HardDrive class="w-4 h-4" />
-            打开文件管理器
+            打开
           </button>
           <button
             type="button"
@@ -708,7 +697,7 @@ onMounted(() => {
               @click="activeAccount = null"
             >
               <ArrowLeft class="w-3.5 h-3.5" />
-              返回账号墙
+              返回
             </button>
             <select
               :value="activeAccount.id"
@@ -752,7 +741,7 @@ onMounted(() => {
             class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-40 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1"
             @click="moveCopyMode = 'move'"
           >
-            <MoveRight class="w-3.5 h-3.5 text-indigo-600" /> 移动到 ({{ selectedFileIds.length }})
+            <MoveRight class="w-3.5 h-3.5 text-indigo-600" /> 移动 ({{ selectedFileIds.length }})
           </button>
           <button
             type="button"
@@ -760,7 +749,7 @@ onMounted(() => {
             class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 disabled:opacity-40 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1"
             @click="moveCopyMode = 'copy'"
           >
-            <Copy class="w-3.5 h-3.5 text-emerald-600" /> 复制到 ({{ selectedFileIds.length }})
+            <Copy class="w-3.5 h-3.5 text-emerald-600" /> 复制 ({{ selectedFileIds.length }})
           </button>
           <button
             type="button"
@@ -768,20 +757,20 @@ onMounted(() => {
             class="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 disabled:opacity-40 border border-rose-200 text-xs font-bold text-rose-700 inline-flex items-center gap-1"
             @click="handleBatchDelete"
           >
-            <Trash2 class="w-3.5 h-3.5" /> 批量删除 ({{ selectedFileIds.length }})
+            <Trash2 class="w-3.5 h-3.5" /> 删除 ({{ selectedFileIds.length }})
           </button>
         </div>
 
         <!-- Inline Mkdir Bar -->
         <div v-if="showMkdirInput" class="flex gap-2 items-center bg-white rounded-xl p-2.5 border border-blue-200">
-          <input v-model="newFolderName" type="text" placeholder="输入新文件夹名称..." class="flex-1 px-3 py-1.5 text-xs border border-[#DFDBD2] rounded-lg" @keyup.enter="handleCreateFolder" />
+          <input v-model="newFolderName" type="text" placeholder="文件夹名称" class="flex-1 px-3 py-1.5 text-xs border border-[#DFDBD2] rounded-lg" @keyup.enter="handleCreateFolder" />
           <button type="button" class="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold" @click="handleCreateFolder">创建</button>
           <button type="button" class="px-2.5 py-1.5 text-xs text-slate-500" @click="showMkdirInput = false">取消</button>
         </div>
 
         <!-- Inline Move/Copy Bar -->
         <div v-if="moveCopyMode" class="flex gap-2 items-center bg-white rounded-xl p-2.5 border border-indigo-200">
-          <span class="text-xs font-bold text-indigo-700 shrink-0">{{ moveCopyMode === 'move' ? '移动到目录：' : '复制到目录：' }}</span>
+          <span class="text-xs font-bold text-indigo-700 shrink-0">{{ moveCopyMode === 'move' ? '移动到' : '复制到' }}</span>
           <input v-model="moveCopyTargetPath" type="text" class="flex-1 px-3 py-1.5 text-xs font-mono border border-[#DFDBD2] rounded-lg" />
           <button type="button" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold" @click="handleMoveOrCopyConfirm">确认</button>
           <button type="button" class="px-2.5 py-1.5 text-xs text-slate-500" @click="moveCopyMode = null">取消</button>
@@ -790,37 +779,37 @@ onMounted(() => {
         <!-- 5 Big Automation Action Buttons -->
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
           <button type="button" data-testid="browser-clean-ads-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleCleanAds">
-            <Eraser class="w-4 h-4 shrink-0" /> 一键清广告
+            <Eraser class="w-4 h-4 shrink-0" /> 清广告
           </button>
           <button type="button" data-testid="browser-insert-promo-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleInsertPromo">
-            <Megaphone class="w-4 h-4 shrink-0" /> 植入推广文件
+            <Megaphone class="w-4 h-4 shrink-0" /> 植入推广
           </button>
           <button type="button" data-testid="browser-rename-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleOpenRenamePreview">
             <Wand2 class="w-4 h-4 shrink-0" /> 去水印改名
           </button>
           <button type="button" data-testid="browser-create-share-btn" :disabled="busyAction !== ''" class="py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleCreateShare">
-            <Share2 class="w-4 h-4 shrink-0" /> 创建分享链接
+            <Share2 class="w-4 h-4 shrink-0" /> 创建分享
           </button>
           <button type="button" data-testid="browser-cross-transfer-btn" :disabled="busyAction !== ''" class="col-span-2 sm:col-span-1 py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold text-xs flex items-center justify-center gap-1.5 transition" @click="handleOpenCrossTransfer">
-            <ArrowLeftRight class="w-4 h-4 shrink-0" /> 跨网盘搬运
+            <ArrowLeftRight class="w-4 h-4 shrink-0" /> 跨盘搬运
           </button>
         </div>
 
         <div v-if="adCount > 0" class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2 flex items-center justify-between gap-2 text-xs text-rose-800">
           <span class="flex items-center gap-2 font-semibold">
             <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0" />
-            发现了 {{ adCount }} 个疑似别人的广告/二维码文件！
+            发现 {{ adCount }} 个疑似广告文件
           </span>
-          <button type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shrink-0" @click="handleCleanAds">立刻清理</button>
+          <button type="button" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shrink-0" @click="handleCleanAds">清理</button>
         </div>
       </div>
 
       <!-- File List -->
       <div class="divide-y divide-[#F0ECE4]">
         <div v-if="loadingFiles" class="py-12 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
-          <Loader2 class="w-5 h-5 animate-spin text-blue-600" /> 正在读取网盘目录...
+          <Loader2 class="w-5 h-5 animate-spin text-blue-600" /> 正在读取...
         </div>
-        <div v-else-if="files.length === 0" class="py-12 text-center text-slate-400 text-sm">这个文件夹目前是空的</div>
+        <div v-else-if="files.length === 0" class="py-12 text-center text-slate-400 text-sm">文件夹为空</div>
 
         <div v-for="file in files" :key="file.id" class="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FAF9F6] transition">
           <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -838,7 +827,7 @@ onMounted(() => {
                 <span v-if="file.isAdSuspect" class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">疑似广告：{{ file.adReason }}</span>
               </div>
               <div class="text-xs text-slate-400 mt-0.5">
-                {{ file.isDir ? '文件夹 · 点击进入' : formatBytes(file.sizeBytes) }} · {{ formatTimeAgo(file.updatedAt) }}
+                {{ file.isDir ? '文件夹' : formatBytes(file.sizeBytes) }} · {{ formatTimeAgo(file.updatedAt) }}
               </div>
             </div>
           </div>
@@ -877,7 +866,7 @@ onMounted(() => {
         </div>
         <div class="panlema-modal-footer px-4 sm:px-5 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end gap-2">
           <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-[#DFDBD2] text-slate-700 text-xs font-bold" @click="renamingFile = null">取消</button>
-          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" @click="handleSingleRenameSubmit">保存新名字</button>
+          <button type="button" class="min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold" @click="handleSingleRenameSubmit">保存</button>
         </div>
       </div>
     </div>
@@ -887,7 +876,7 @@ onMounted(() => {
       <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
         <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
           <div class="min-w-0 flex-1">
-            <h3 class="font-extrabold text-sm sm:text-base truncate">文件详情与在线预览</h3>
+            <h3 class="font-extrabold text-sm sm:text-base truncate">文件详情</h3>
             <p class="text-xs text-slate-300 truncate mt-0.5">{{ previewInfo.file.name }}</p>
           </div>
           <button
@@ -902,11 +891,11 @@ onMounted(() => {
         </div>
         <div class="panlema-modal-body p-4 sm:p-6 space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4">
-            <div class="min-w-0 break-words"><span class="text-slate-400">所属网盘：</span><strong>{{ previewInfo.accountName }}</strong></div>
-            <div class="min-w-0 break-words"><span class="text-slate-400">文件体积：</span><strong>{{ previewInfo.file.isDir ? '目录' : formatBytes(previewInfo.file.sizeBytes) }}</strong></div>
-            <div class="sm:col-span-2 min-w-0 break-all"><span class="text-slate-400">完整路径：</span><strong class="font-mono">{{ previewInfo.file.path }}</strong></div>
-            <div class="min-w-0 break-all"><span class="text-slate-400">MIME 类型：</span><strong class="font-mono">{{ previewInfo.file.mimeType }}</strong></div>
-            <div class="min-w-0 break-all"><span class="text-slate-400">特征校验：</span><strong class="font-mono">{{ previewInfo.sha1Mock }}</strong></div>
+            <div class="min-w-0 break-words"><span class="text-slate-400">网盘：</span><strong>{{ previewInfo.accountName }}</strong></div>
+            <div class="min-w-0 break-words"><span class="text-slate-400">大小：</span><strong>{{ previewInfo.file.isDir ? '目录' : formatBytes(previewInfo.file.sizeBytes) }}</strong></div>
+            <div class="sm:col-span-2 min-w-0 break-all"><span class="text-slate-400">路径：</span><strong class="font-mono">{{ previewInfo.file.path }}</strong></div>
+            <div class="min-w-0 break-all"><span class="text-slate-400">类型：</span><strong class="font-mono">{{ previewInfo.file.mimeType }}</strong></div>
+            <div class="min-w-0 break-all"><span class="text-slate-400">校验值：</span><strong class="font-mono">{{ previewInfo.sha1Mock }}</strong></div>
           </div>
 
           <div v-if="previewInfo.previewType === 'text'" class="rounded-2xl bg-slate-900 text-emerald-300 p-4 text-xs font-mono whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
@@ -919,14 +908,14 @@ onMounted(() => {
               data-testid="file-preview-real-image"
               class="max-h-72 max-w-full mx-auto rounded-xl shadow-md object-contain bg-white"
             />
-            <div class="text-xs font-bold text-emerald-700 break-all">✓ 推广图片在线预览（{{ previewInfo.file.name }}）</div>
+            <div class="text-xs font-bold text-emerald-700 break-all">{{ previewInfo.file.name }}</div>
           </div>
           <div v-else class="rounded-2xl bg-indigo-50/60 border border-indigo-200 p-5 text-center space-y-2">
             <Film v-if="previewInfo.previewType === 'video'" class="w-10 h-10 text-indigo-600 mx-auto" />
             <Image v-else-if="previewInfo.previewType === 'image'" class="w-10 h-10 text-amber-600 mx-auto" />
             <FileText v-else class="w-10 h-10 text-blue-600 mx-auto" />
-            <div class="font-bold text-sm text-slate-900">在线预览就绪（类型：{{ previewInfo.previewType.toUpperCase() }}）</div>
-            <p class="text-xs text-slate-500">支持在设置中心第 11 项切换默认调用浏览器预览或外部 IINA / VLC / PotPlayer 播放。</p>
+            <div class="font-bold text-sm text-slate-900">可预览（{{ previewInfo.previewType.toUpperCase() }}）</div>
+            <p class="text-xs text-slate-500">可在「设置 · 分类与关于」更换播放器。</p>
           </div>
         </div>
         <div class="panlema-modal-footer px-4 sm:px-6 py-3 border-t border-[#EAE6DF] bg-[#FAF9F6] flex justify-end">

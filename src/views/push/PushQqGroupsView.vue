@@ -21,7 +21,6 @@ import {
   Plus,
   Trash2,
   ExternalLink,
-  MessageSquare,
   ChevronDown,
   ChevronRight,
   RefreshCw,
@@ -129,7 +128,7 @@ watch(
         : buildQqMessage(resourceTitle.value, shareUrl.value, passcode.value);
     sentTodayIds.value = {};
     copiedOnce.value = false;
-    toast.success(`已自动装填「${resourceTitle.value}」到 QQ 群极速群发！`);
+    toast.success(`已导入「${resourceTitle.value}」`);
     emit('consumedDraft');
   },
   { immediate: true }
@@ -307,48 +306,35 @@ onMounted(() => {
       v-if="isAndroidApp"
       class="rounded-2xl bg-[#EEF4FF] border border-[#BFDBFE] p-4 text-xs sm:text-sm text-[#1F2437] leading-relaxed"
     >
-      <strong class="text-[#1254CC]">📱 安卓手机端提示：</strong>
-      上方「3 步复制转发 + 打卡」可在手机直接顺畅使用；底部的本地 QQ 机器人属于电脑桌面端配套能力，手机端无需配置。
+      底部的自动推送仅支持电脑端，手机上无需配置。
     </div>
 
     <PageGuideBanner
       page-key="push_qq_groups"
-      purpose="极致简单的 3 步 QQ 群极速群发：不需要懂任何协议、端口或机器人 Token！像微信备忘录一样记几个群名，一键复制消息 → 跳 QQ 粘贴发群 → 点「✓ 已发」打卡计数！"
-      :steps="['第 1 步：选一条刚转链好的新资源，自动拼出高转化 QQ 群短消息', '第 2 步：像备忘录一样点「+ 记一个群名」勾选今天要发的群', '第 3 步：点大按钮「一键复制」→「打开 QQ 粘贴发送」，发完一个群点一下「✓ 已发」打卡']"
-    />
-
-    <!-- Simple Friendly Header -->
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-extrabold mb-1.5">
-          <MessageSquare class="w-3.5 h-3.5" />
-          零配置 · 10 秒上手 · 0 封号风控
-        </div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">💬 QQ 群极速群发（3 步傻瓜版）</h1>
-        <p class="text-sm text-slate-500 mt-1">
-          今日累计已发 <strong>{{ todayLogCount }}</strong> 次 · 本轮勾选进度 <strong>{{ completedCheckedCount }}/{{ checkedGroups.length }}</strong> 个群
-        </p>
-      </div>
-    </div>
+      purpose="复制一条消息，逐个粘贴到 QQ 群，并标记进度。"
+      :steps="['选择分享，自动生成群消息', '添加并勾选要发的群', '复制后到 QQ 粘贴，发完一个标记一个']"
+    >
+      <span class="text-sm text-slate-500">今日已发 <strong class="text-slate-900">{{ todayLogCount }}</strong> 次</span>
+    </PageGuideBanner>
 
     <!-- Step 1: Pick Resource & Auto Short Message -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <span class="w-7 h-7 rounded-xl bg-blue-600 text-white text-sm font-extrabold flex items-center justify-center">1</span>
-          <h2 class="text-base sm:text-lg font-extrabold text-slate-900">选要发的资源（自动拼好 QQ 群短消息）</h2>
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900">消息</h2>
         </div>
         <button
           type="button"
           class="text-xs font-bold text-blue-600 hover:underline inline-flex items-center gap-1"
           @click="messageText = buildQqMessage(resourceTitle, shareUrl, passcode)"
         >
-          <Sparkles class="w-3.5 h-3.5" /> 重新生成高转化短消息
+          <Sparkles class="w-3.5 h-3.5" /> 重新生成
         </button>
       </div>
 
       <div v-if="shares.length > 0" class="space-y-1.5">
-        <label class="block text-xs font-bold text-slate-600">点一下导入刚转链好的新链接</label>
+        <label class="block text-xs font-bold text-slate-600">选择分享</label>
         <select
           :value="selectedShareId"
           data-testid="qq-simple-share-select"
@@ -362,7 +348,7 @@ onMounted(() => {
       </div>
 
       <div>
-        <label class="block text-xs font-bold text-slate-600 mb-1">将要发送到 QQ 群的消息（可直接修改）</label>
+        <label class="block text-xs font-bold text-slate-600 mb-1">群消息，可修改</label>
         <textarea
           v-model="messageText"
           data-testid="qq-simple-message-input"
@@ -379,9 +365,9 @@ onMounted(() => {
         />
         <div class="text-xs min-w-0 flex-1">
           <div class="font-bold text-amber-900 flex items-center gap-1">
-            <ImageIcon class="w-3.5 h-3.5" /> 可选附带推广图：{{ imageTemplates[0].fileName }}
+            <ImageIcon class="w-3.5 h-3.5" /> 配图：{{ imageTemplates[0].fileName }}
           </div>
-          <div class="text-[11px] text-amber-800/80">群发文字的同时可顺手发这张二维码/海报图提升进群转化。</div>
+          <div class="text-[11px] text-amber-800/80">发送时可一并附上。</div>
         </div>
       </div>
     </section>
@@ -391,7 +377,7 @@ onMounted(() => {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <span class="w-7 h-7 rounded-xl bg-blue-600 text-white text-sm font-extrabold flex items-center justify-center">2</span>
-          <h2 class="text-base sm:text-lg font-extrabold text-slate-900">勾要发的群清单（不用填群号/端口/Token！）</h2>
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900">发到哪些群</h2>
         </div>
         <button
           type="button"
@@ -399,7 +385,7 @@ onMounted(() => {
           class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs inline-flex items-center gap-1 shadow-sm"
           @click="showAddGroupInput = !showAddGroupInput"
         >
-          <Plus class="w-4 h-4" /> + 记一个群名
+          <Plus class="w-4 h-4" /> 添加群名
         </button>
       </div>
 
@@ -409,7 +395,7 @@ onMounted(() => {
           v-model="newGroupName"
           data-testid="qq-memo-group-name-input"
           type="text"
-          placeholder="像备忘录一样输个群名，例如：2026考研资料1群、4K电影福利群..."
+          placeholder="群名，如：2026考研资料1群"
           class="flex-1 px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold"
           @keyup.enter="handleAddManualGroup"
         />
@@ -420,7 +406,7 @@ onMounted(() => {
           class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs shrink-0"
           @click="handleAddManualGroup"
         >
-          {{ addingGroup ? '保存中...' : '保存群名' }}
+          {{ addingGroup ? '保存中...' : '保存' }}
         </button>
       </div>
 
@@ -439,7 +425,7 @@ onMounted(() => {
         >
           <CheckCircle2 v-if="copiedOnce" class="w-5 h-5" />
           <Copy v-else class="w-5 h-5" />
-          {{ copiedOnce ? '✅ 已复制群消息（可点此再复制）' : '📋 第 1 步：一键复制群消息' }}
+          {{ copiedOnce ? '已复制' : '复制消息' }}
         </button>
 
         <button
@@ -449,15 +435,15 @@ onMounted(() => {
           @click="handleOpenQq"
         >
           <ExternalLink class="w-5 h-5 text-amber-300" />
-          💬 第 2 步：打开 QQ 粘贴发送
+          打开 QQ 粘贴
         </button>
       </div>
 
       <!-- Progress Bar -->
       <div v-if="checkedGroups.length > 0" class="space-y-1.5 pt-1">
         <div class="flex items-center justify-between text-xs font-bold">
-          <span class="text-slate-600">第 3 步 · 每发完一个群点右侧「✓ 已发」打卡防漏发：</span>
-          <span class="text-emerald-700">{{ completedCheckedCount }} / {{ checkedGroups.length }} 已发 ({{ progressPercent }}%)</span>
+          <span class="text-slate-600">发完一个，标记一个</span>
+          <span class="text-emerald-700">{{ completedCheckedCount }} / {{ checkedGroups.length }} 已发</span>
         </div>
         <div class="h-2.5 rounded-full bg-slate-100 overflow-hidden">
           <div class="h-full bg-emerald-500 rounded-full transition-all duration-300" :style="{ width: `${progressPercent}%` }" />
@@ -488,7 +474,7 @@ onMounted(() => {
             <div class="min-w-0">
               <div class="font-extrabold text-sm text-slate-900 truncate">{{ g.groupName }}</div>
               <div class="text-[11px] text-slate-400">
-                {{ sentTodayIds[g.id] ? '✅ 本轮已发送并打卡' : '勾选后粘贴发送' }}
+                {{ sentTodayIds[g.id] ? '本轮已发' : '未发' }}
               </div>
             </div>
           </label>
@@ -507,7 +493,7 @@ onMounted(() => {
               @click="handleCheckinSent(g)"
             >
               <CheckCircle2 class="w-3.5 h-3.5" />
-              {{ sentTodayIds[g.id] ? '✓ 已发' : '✓ 标为已发' }}
+              {{ sentTodayIds[g.id] ? '已发' : '标为已发' }}
             </button>
             <button
               type="button"
@@ -526,10 +512,10 @@ onMounted(() => {
     <section class="studio-card p-5 space-y-3" data-testid="qq-group-logs-list">
       <h2 class="font-extrabold text-sm text-slate-900 flex items-center gap-1.5">
         <ScrollText class="w-4 h-4 text-blue-600" />
-        最近群发打卡记录（{{ logs.length }} 条）
+        群发记录（{{ logs.length }}）
       </h2>
       <div class="divide-y divide-[#F0ECE4] max-h-56 overflow-y-auto">
-        <div v-if="logs.length === 0" class="py-6 text-center text-xs text-slate-400">暂无打卡记录，发完一个群点「✓ 标为已发」自动记录</div>
+        <div v-if="logs.length === 0" class="py-6 text-center text-xs text-slate-400">暂无记录</div>
         <div v-for="log in logs" :key="log.id" class="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div class="flex items-center gap-2 min-w-0">
             <CheckCircle2 class="w-4 h-4 text-emerald-500 shrink-0" />
@@ -553,8 +539,8 @@ onMounted(() => {
         <div class="flex items-center gap-2">
           <Wrench class="w-4 h-4 text-slate-500" />
           <div>
-            <div class="font-extrabold text-sm text-slate-800">进阶：自动机器人推送（NapCat / OneBot v11 · 默认收起）</div>
-            <div class="text-[11px] text-slate-500">普通用户完全无需打开；仅当你本机已部署 NapCat/OneBot 自动机器人时展开使用。</div>
+            <div class="font-extrabold text-sm text-slate-800">自动推送（NapCat / OneBot）</div>
+            <div class="text-[11px] text-slate-500">需要本机已部署 QQ 机器人，手动群发无需配置。</div>
           </div>
         </div>
         <ChevronDown v-if="showAdvancedBot" class="w-4 h-4 text-slate-500 shrink-0" />
@@ -564,7 +550,7 @@ onMounted(() => {
       <div v-if="showAdvancedBot" class="space-y-4 pt-3 border-t border-[#F0ECE4]">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-xs text-slate-600">
-            已连接 OneBot HTTP (默认 <code>http://127.0.0.1:3000</code>) 时，可一键同步群列表并执行定时/立即推送。
+            连接 OneBot HTTP（默认 <code>http://127.0.0.1:3000</code>) 时，可一键同步群列表并执行定时/立即推送。
           </div>
           <button
             type="button"
@@ -574,7 +560,7 @@ onMounted(() => {
             @click="handleSyncBotGroups"
           >
             <RefreshCw class="w-3.5 h-3.5" :class="syncingBot ? 'animate-spin' : ''" />
-            从 OneBot 同步群列表
+            同步群列表
           </button>
         </div>
 
@@ -591,7 +577,7 @@ onMounted(() => {
               class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1"
               @click="handleBotSendOne(task)"
             >
-              <Send class="w-3.5 h-3.5" /> 立即机器人发送一条
+              <Send class="w-3.5 h-3.5" /> 立即发送
             </button>
           </div>
         </div>

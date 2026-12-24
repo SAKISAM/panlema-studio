@@ -92,7 +92,7 @@ async function main() {
     await page.waitForSelector('[data-testid="onboarding-try-demo"]');
     const initialBadgeText = (await page.textContent('[data-testid="top-rights-mode-btn"]')) || '';
     assert.ok(
-      initialBadgeText.includes('免费版') && initialBadgeText.includes('VIP 激活码'),
+      initialBadgeText.includes('免费版') && initialBadgeText.includes('升级 VIP'),
       `Expected free badge on first load, got: ${initialBadgeText}`
     );
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-onboarding-guide.png') });
@@ -207,7 +207,7 @@ async function main() {
     await page.click('[data-testid="vip-activate-btn"]');
     await page.waitForSelector('[data-testid="rights-modal"]', { state: 'detached', timeout: 10000 });
     const vipBadgeText = (await page.textContent('[data-testid="top-rights-mode-btn"]')) || '';
-    assert.ok(vipBadgeText.includes('盘了嘛 VIP'), `Expected top badge to turn into 盘了嘛 VIP, got: ${vipBadgeText}`);
+    assert.ok(vipBadgeText.includes('👑 VIP'), `Expected top badge to turn into 👑 VIP, got: ${vipBadgeText}`);
 
     // Now click run-text-convert-btn again -> succeeds immediately!
     await page.click('[data-testid="run-text-convert-btn"]');
@@ -434,8 +434,8 @@ async function main() {
     await mobilePage.click('[data-testid="mobile-tab-all"]');
     await mobilePage.waitForSelector('[data-testid="mobile-all-drawer-panel"]');
     await mobilePage.waitForTimeout(260);
-    const drawerText = (await mobilePage.textContent('[data-testid="mobile-all-drawer"]')) || '';
-    assert.ok(drawerText.includes('10. 多平台分发') && drawerText.includes('11. 专业设置中心'), 'Mobile drawer must preserve all 11 sections');
+    const drawerItemCount = await mobilePage.locator('[data-testid^="drawer-nav-"]').count();
+    assert.equal(drawerItemCount, 29, `Mobile drawer must list all 29 features, got ${drawerItemCount}`);
     const drawerMetrics = await mobilePage.evaluate(() => {
       const panel = document.querySelector('[data-testid="mobile-all-drawer-panel"]')?.getBoundingClientRect();
       const closeBtn = document.querySelector('[data-testid="close-mobile-drawer-btn"]')?.getBoundingClientRect();

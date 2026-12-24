@@ -32,18 +32,10 @@ import {
   PanelLeftOpen,
   ChevronDown,
   ChevronRight,
-  Menu,
   X,
-  BarChart3,
   Send,
-  ListChecks,
-  History,
-  Images,
   BookMarked,
-  Users,
   MessageSquare,
-  Radio,
-  SlidersHorizontal,
   Smartphone,
   Download,
   Rocket,
@@ -105,7 +97,6 @@ import { SAMPLE_MESSY_TEXT } from '@/constants/drives';
 interface NavItem {
   key: NavPageKey;
   label: string;
-  shortLabel: string;
   icon: any;
   badge?: () => number;
   isVip?: boolean;
@@ -178,103 +169,90 @@ const ONBOARDING_KEY = 'panlema_studio_onboarding_seen_v1';
 const navGroups: NavGroup[] = [
   {
     id: 'workspace',
-    title: '1. 工作台与新人指引',
+    title: '开始',
     items: [
-      { key: 'transfer', label: '⚡ 一键转链', shortLabel: '一键转链', icon: Zap },
-      { key: 'guide', label: '🎓 新人指引中心', shortLabel: '新人指引', icon: GraduationCap },
-      { key: 'client_downloads', label: '📦 桌面端 / 插件 / 手机', shortLabel: '三端下载', icon: Download },
+      { key: 'transfer', label: '一键转链', icon: Zap },
+      { key: 'guide', label: '新人指引', icon: GraduationCap },
+      { key: 'client_downloads', label: '下载客户端', icon: Download },
     ],
   },
   {
     id: 'files',
-    title: '2. 多网盘与文件管理',
+    title: '网盘',
     items: [
-      { key: 'drives', label: '☁️ 我的网盘与文件', shortLabel: '我的网盘', icon: Cloud },
-      { key: 'upload', label: '📤 本地上传与记录', shortLabel: '本地上传', icon: Upload },
+      { key: 'drives', label: '我的网盘', icon: Cloud },
+      { key: 'upload', label: '本地上传', icon: Upload },
     ],
   },
   {
     id: 'transfer_ops',
-    title: '3. 转存与跨网盘搬运',
+    title: '转存',
     items: [
-      { key: 'transfer_batch', label: '📥 批量转存与路径', shortLabel: '批量转存', icon: FolderInput },
-      { key: 'text_convert', label: '📝 文本原位转链', shortLabel: '文本转链', icon: FileText, isVip: true },
-      { key: 'cross_transfer', label: '🔄 跨网盘搬运', shortLabel: '跨盘搬运', icon: ArrowLeftRight, isVip: true },
+      { key: 'transfer_batch', label: '批量转存', icon: FolderInput },
+      { key: 'text_convert', label: '文本转链', icon: FileText, isVip: true },
+      { key: 'cross_transfer', label: '跨盘搬运', icon: ArrowLeftRight, isVip: true },
     ],
   },
   {
     id: 'clean_rename',
-    title: '4. 广告清理 · 植入 · 改名',
+    title: '整理',
     items: [
-      { key: 'ad_remove', label: '🧹 广告清理', shortLabel: '广告清理', icon: Eraser },
-      { key: 'ad_add', label: '📢 广告植入', shortLabel: '广告植入', icon: Megaphone, isVip: true },
-      { key: 'batch_rename', label: '✏️ 批量重命名', shortLabel: '批量改名', icon: Wand2, isVip: true },
+      { key: 'ad_remove', label: '广告清理', icon: Eraser },
+      { key: 'ad_add', label: '广告植入', icon: Megaphone, isVip: true },
+      { key: 'batch_rename', label: '批量改名', icon: Wand2, isVip: true },
+      { key: 'smart_organize', label: 'AI 整理', icon: Bot, isVip: true },
     ],
   },
   {
     id: 'shares_monitor',
-    title: '5. 分享 · 测活 · 监控',
+    title: '分享',
     items: [
-      { key: 'create_share', label: '🎁 批量创建分享', shortLabel: '批量分享', icon: Share2 },
-      { key: 'shares', label: '🔗 分享与链接测活', shortLabel: '链接测活', icon: Link2 },
-      { key: 'monitor', label: '📊 分享数据监控', shortLabel: '数据监控', icon: Activity, isVip: true },
+      { key: 'create_share', label: '批量分享', icon: Share2 },
+      { key: 'shares', label: '分享与测活', icon: Link2 },
+      { key: 'monitor', label: '数据监控', icon: Activity, isVip: true },
     ],
   },
   {
     id: 'sync_follow',
-    title: '6. 自动同步与智能追更',
+    title: '追更',
     items: [
-      { key: 'sync', label: '🔁 自动同步', shortLabel: '自动同步', icon: RefreshCw, isVip: true },
-      { key: 'smart_follow', label: '📺 智能追更', shortLabel: '智能追更', icon: Tv, isVip: true },
+      { key: 'sync', label: '自动同步', icon: RefreshCw, isVip: true },
+      { key: 'smart_follow', label: '智能追更', icon: Tv, isVip: true },
     ],
   },
   {
     id: 'discover',
-    title: '7. 盘搜 · 资源库 · 订阅',
+    title: '找资源',
     items: [
-      { key: 'search', label: '🔍 全网盘搜', shortLabel: '全网盘搜', icon: Search },
-      { key: 'library', label: '🗂️ 资源库管理', shortLabel: '资源库', icon: Library },
-      { key: 'subscriptions', label: '📡 订阅与口令导入', shortLabel: '订阅导入', icon: Rss },
-    ],
-  },
-  {
-    id: 'ai_scrape',
-    title: '8. AI 智能整理与刮削',
-    items: [
-      { key: 'smart_organize', label: '🤖 AI 智能整理', shortLabel: 'AI 整理', icon: Bot, isVip: true },
-    ],
-  },
-  {
-    id: 'ops_api',
-    title: '9. 任务 · 日志 · 开放 API',
-    items: [
-      { key: 'tasks', label: '🧾 任务中心', shortLabel: '任务中心', icon: ReceiptText },
-      { key: 'logs', label: '📜 系统日志', shortLabel: '系统日志', icon: ScrollText },
-      {
-        key: 'notifications',
-        label: '🔔 消息通知',
-        shortLabel: '通知',
-        icon: Bell,
-        badge: () => unreadNotifications.value,
-      },
-      { key: 'api_keys', label: '🔑 开放 API Key', shortLabel: 'API Key', icon: KeyRound, isVip: true },
+      { key: 'search', label: '全网盘搜', icon: Search },
+      { key: 'library', label: '资源库', icon: Library },
+      { key: 'subscriptions', label: '订阅导入', icon: Rss },
     ],
   },
   {
     id: 'push_group',
-    title: '10. 多平台分发（极简 4 入口）',
+    title: '发帖',
     items: [
-      { key: 'push_posts', label: '💻 电脑插件一键发帖', shortLabel: '电脑插件发', icon: Send },
-      { key: 'push_mobile_express', label: '📱 手机 2 步极速发', shortLabel: '手机极速发', icon: Smartphone },
-      { key: 'push_qq_groups', label: '💬 QQ 群极速群发', shortLabel: 'QQ群群发', icon: MessageSquare },
-      { key: 'push_materials', label: '📚 素材库与合集归并', shortLabel: '素材合集', icon: BookMarked, isVip: true },
+      { key: 'push_posts', label: '电脑发帖', icon: Send },
+      { key: 'push_mobile_express', label: '手机发帖', icon: Smartphone },
+      { key: 'push_qq_groups', label: 'QQ 群发', icon: MessageSquare },
+      { key: 'push_materials', label: '素材合集', icon: BookMarked, isVip: true },
     ],
   },
   {
-    id: 'settings_group',
-    title: '11. 专业设置中心',
+    id: 'ops_api',
+    title: '系统',
     items: [
-      { key: 'settings', label: '⚙️ 12 项完整设置', shortLabel: '设置中心', icon: Settings2 },
+      { key: 'tasks', label: '任务中心', icon: ReceiptText },
+      { key: 'logs', label: '系统日志', icon: ScrollText },
+      {
+        key: 'notifications',
+        label: '消息通知',
+        icon: Bell,
+        badge: () => unreadNotifications.value,
+      },
+      { key: 'api_keys', label: 'API Key', icon: KeyRound, isVip: true },
+      { key: 'settings', label: '设置', icon: Settings2 },
     ],
   },
 ];
@@ -305,10 +283,10 @@ const ROUTE_TO_PAGE: Record<string, NavPageKey> = {
 };
 
 const mobileBottomItems: Array<{ key: NavPageKey; label: string; icon: any; testId: string }> = [
-  { key: 'drives', label: '总览', icon: Cloud, testId: 'mobile-tab-overview' },
-  { key: 'transfer', label: '一键转链', icon: Zap, testId: 'mobile-tab-transfer' },
+  { key: 'drives', label: '网盘', icon: Cloud, testId: 'mobile-tab-overview' },
+  { key: 'transfer', label: '转链', icon: Zap, testId: 'mobile-tab-transfer' },
   { key: 'search', label: '搜盘', icon: Search, testId: 'mobile-tab-search' },
-  { key: 'push_mobile_express', label: '极速发文', icon: Rocket, testId: 'mobile-tab-express' },
+  { key: 'push_mobile_express', label: '发帖', icon: Rocket, testId: 'mobile-tab-express' },
 ];
 
 const activePageTitle = computed(() => {
@@ -557,7 +535,7 @@ onUnmounted(() => {
           <BrandMark size="md" badge />
           <div v-if="!sidebarCollapsed" class="min-w-0">
             <div class="font-extrabold text-base tracking-tight text-[#1F2437] leading-none truncate">盘了嘛工作台</div>
-            <div class="text-[11px] text-slate-500 mt-1 font-semibold truncate">Panlema Studio · 全 11 板块</div>
+            <div class="text-[11px] text-slate-500 mt-1 font-semibold truncate">Panlema Studio</div>
           </div>
         </div>
         <button
@@ -572,7 +550,7 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- 10 Grouped Sections Scrollable Nav -->
+      <!-- Grouped Nav -->
       <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-3">
         <div v-for="group in navGroups" :key="group.id" class="space-y-1">
           <button
@@ -609,15 +587,9 @@ onUnmounted(() => {
               />
               <span v-if="!sidebarCollapsed" class="text-xs truncate flex-1">{{ item.label }}</span>
               <span
-                v-if="!sidebarCollapsed && item.isVip"
-                class="px-1.5 py-0.5 rounded-md text-[9px] font-black tracking-wide shrink-0"
-                :class="
-                  activePage === item.key
-                    ? 'bg-amber-300/25 text-amber-200 border border-amber-300/40'
-                    : isVip
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-gradient-to-r from-amber-100 to-yellow-100 text-amber-800 border border-amber-300/80'
-                "
+                v-if="!sidebarCollapsed && item.isVip && !isVip"
+                class="text-[10px] font-bold tracking-wide shrink-0"
+                :class="activePage === item.key ? 'text-amber-200' : 'text-[#9A6200]'"
               >
                 VIP
               </span>
@@ -690,20 +662,11 @@ onUnmounted(() => {
       <!-- Global Top Header Bar (Desktop + Mobile) -->
       <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAE6DF] px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 max-w-full overflow-x-clip">
         <div class="flex items-center gap-2 min-w-0 flex-1">
-          <button
-            type="button"
-            data-testid="mobile-menu-btn"
-            class="lg:hidden min-w-[44px] min-h-[44px] w-11 h-11 p-2 rounded-xl bg-[#FAF9F6] border border-[#EAE6DF] text-slate-700 flex items-center justify-center shrink-0"
-            aria-label="打开完整菜单"
-            @click="openMobileDrawer"
-          >
-            <Menu class="w-5 h-5" />
-          </button>
           <BrandMark size="sm" badge class="lg:hidden shrink-0" />
           <div class="min-w-0">
-            <div class="font-extrabold text-sm sm:text-base text-slate-900 truncate">{{ activePageTitle }}</div>
+            <h1 class="font-extrabold text-base sm:text-lg text-slate-900 truncate">{{ activePageTitle }}</h1>
             <div v-if="isAndroidApp" class="lg:hidden text-[10px] font-bold text-emerald-700 truncate">
-              {{ activeAccountSummary }} · 本机独立运行
+              {{ activeAccountSummary }}
             </div>
           </div>
         </div>
@@ -743,53 +706,30 @@ onUnmounted(() => {
           >
             <Crown v-if="!isVip" class="w-3.5 h-3.5 text-[#1769F5] shrink-0" />
             <template v-if="isVip">
-              <span class="hidden sm:inline">👑 盘了嘛 VIP</span>
-              <span class="sm:hidden">👑 VIP</span>
+              <span>👑 VIP</span>
             </template>
             <template v-else>
-              <span class="hidden xl:inline">免费版 · 输入 VIP 激活码</span>
-              <span class="hidden sm:inline xl:hidden">输入 VIP 激活码</span>
+              <span class="hidden sm:inline">免费版 · 升级 VIP</span>
               <span class="sm:hidden">VIP</span>
             </template>
           </button>
 
           <button
-            v-if="!isAndroidApp"
-            type="button"
-            data-testid="top-client-downloads-btn"
-            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF4FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1254CC] text-xs font-extrabold transition"
-            @click="navigate('client_downloads')"
-          >
-            <Download class="w-3.5 h-3.5 text-[#1769F5]" />
-            <span class="hidden md:inline">桌面端 / 插件</span>
-            <span class="md:hidden">下载</span>
-          </button>
-
-          <button
             type="button"
             data-testid="top-open-guide-btn"
-            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold transition"
+            class="hidden sm:inline-flex p-2 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#EAE6DF] text-slate-600"
+            title="新人指引"
+            aria-label="新人指引"
             @click="navigate('guide')"
           >
-            <GraduationCap class="w-4 h-4 text-amber-600" />
-            <span class="hidden sm:inline">新人指引中心</span>
-            <span class="sm:hidden">指引</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="reopen-onboarding-btn"
-            class="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-bold transition"
-            @click="showOnboarding = true"
-          >
-            <HelpCircle class="w-3.5 h-3.5" />
-            开启新手引导
+            <HelpCircle class="w-4 h-4" />
           </button>
 
           <button
             type="button"
             class="relative p-2 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#EAE6DF] text-slate-600"
             title="消息通知"
+            aria-label="消息通知"
             @click="navigate('notifications')"
           >
             <Bell class="w-4 h-4" />
@@ -939,7 +879,7 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <!-- Mobile Full 11-Group Drawer (Zero Feature Reduction) -->
+    <!-- Mobile Full Drawer (same groups as desktop sidebar) -->
     <Transition name="mobile-drawer">
       <div
         v-if="mobileDrawerOpen"
@@ -967,8 +907,7 @@ onUnmounted(() => {
             <div class="flex items-center gap-2 min-w-0 flex-1">
               <BrandMark size="sm" badge class="shrink-0" />
               <div class="min-w-0 flex-1">
-                <div class="font-extrabold text-sm text-[#1F2437] truncate">盘了嘛 · 11 大板块</div>
-                <div class="text-[11px] text-slate-500 font-semibold truncate">左滑或点右上角关闭</div>
+                <div class="font-extrabold text-sm text-[#1F2437] truncate">全部功能</div>
               </div>
             </div>
             <button
@@ -989,7 +928,7 @@ onUnmounted(() => {
               @click="closeMobileDrawer(); showPwaInstall = true"
             >
               <Smartphone class="w-4 h-4 shrink-0" />
-              <span class="truncate">📲 添加到手机桌面</span>
+              <span class="truncate">添加到手机桌面</span>
             </button>
           </div>
           <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-4">
@@ -1007,15 +946,9 @@ onUnmounted(() => {
                 <component :is="item.icon" class="w-4 h-4 shrink-0" />
                 <span class="flex-1 min-w-0 truncate">{{ item.label }}</span>
                 <span
-                  v-if="item.isVip"
-                  class="px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0"
-                  :class="
-                    activePage === item.key
-                      ? 'bg-amber-300/25 text-amber-200'
-                      : isVip
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-amber-100 text-amber-800 border border-amber-300'
-                  "
+                  v-if="item.isVip && !isVip"
+                  class="text-[10px] font-bold tracking-wide shrink-0"
+                  :class="activePage === item.key ? 'text-amber-200' : 'text-[#9A6200]'"
                 >
                   VIP
                 </span>

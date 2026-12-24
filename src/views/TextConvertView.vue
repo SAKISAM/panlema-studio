@@ -125,7 +125,7 @@ function fillDemo() {
   convertStatus.value = 'idle';
   convertSummary.value = '';
   replacements.value = [];
-  toast.info('已填入整段推广文案，点“一键原位转链替换”看看原排版保留效果！');
+  toast.info('已填入示例，点「开始转换」试一次');
 }
 
 function switchToSuggestedAccount() {
@@ -213,15 +213,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="text-convert-view">
     <PageGuideBanner
       page-key="text_convert"
-      purpose="粘贴别人的长段推广文案（含表情、序号、介绍），自动把里面所有网盘链接批量转存并按原排版原地替换成你自己的链接（现已支持夸克与百度网盘真实转存建链及 ?pwd= 提取码保留）！"
-      :steps="['左侧粘贴原推广文案（输入区自动实时识别链接数与账号平台匹配状态）', '选好与链接同平台的接收网盘账号和目录', '点一键原位转链，右侧输出成品文案并在下方核对逐条状态与原因']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">文本原位转链工具（TextConvert）</h1>
-        <p class="text-sm text-slate-500 mt-1">完美保留原文案结构、Emoji 与话术，仅将他人分享链接和提取码（含 ?pwd= 格式）原位替换成你的专属纯净链接。</p>
-      </div>
+      purpose="保留原文排版，只把别人的网盘链接换成你的。"
+      :steps="['左侧粘贴原文，链接会自动识别', '选择同平台的网盘账号和目录', '转换后在右侧复制成品，下方核对明细']"
+    >
       <button
         type="button"
         data-testid="text-convert-demo-btn"
@@ -229,9 +223,9 @@ onMounted(() => {
         @click="fillDemo"
       >
         <Sparkles class="w-4 h-4 text-amber-600" />
-        填入演示推广文案
+        试试示例
       </button>
-    </div>
+    </PageGuideBanner>
 
     <!-- Config Strip -->
     <section class="studio-card p-4 sm:p-5 flex flex-wrap items-center gap-3 justify-between">
@@ -268,7 +262,7 @@ onMounted(() => {
       >
         <Loader2 v-if="running" class="w-4 h-4 animate-spin" />
         <FileText v-else class="w-4 h-4" />
-        {{ running ? '正在批量转存并原位替换...' : '一键原位转链替换' }}
+        {{ running ? '正在转换...' : '开始转换' }}
       </button>
     </section>
 
@@ -277,7 +271,7 @@ onMounted(() => {
       <section class="studio-card p-5 space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <h2 class="font-extrabold text-sm text-slate-800 flex items-center gap-2">
-            原文案（粘贴区）
+            原文
             <span
               v-if="detectedLinks.length > 0"
               data-testid="text-convert-detected-count"
@@ -297,7 +291,7 @@ onMounted(() => {
               {{ item.shortName }} ×{{ item.count }}
             </span>
           </div>
-          <span v-else class="text-xs text-slate-400">支持任意微信群 / 公众号 / 小红书文案</span>
+          <span v-else class="text-xs text-slate-400">群消息、公众号、小红书文案均可</span>
         </div>
 
         <!-- Real-time Platform Mismatch Pre-Check Alert -->
@@ -310,7 +304,7 @@ onMounted(() => {
             <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <p class="font-extrabold">
-                平台不匹配预检：识别到 {{ mismatchedLinks.length }} 条非{{ DRIVE_MAP[selectedAccount.driveType]?.name }}链接
+                有 {{ mismatchedLinks.length }} 条非{{ DRIVE_MAP[selectedAccount.driveType]?.name }}链接
               </p>
               <p class="text-amber-800 mt-0.5">
                 当前选中了「{{ selectedAccount.name }}」（{{ DRIVE_MAP[selectedAccount.driveType]?.name }}真实账号），无法直接转存
@@ -332,7 +326,7 @@ onMounted(() => {
           v-model="rawText"
           data-testid="text-convert-input"
           rows="13"
-          placeholder="把别人发的整段带多个链接的推广文案粘到这里..."
+          placeholder="粘贴带网盘链接的整段文案"
           class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-4 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
         />
       </section>
@@ -363,10 +357,10 @@ onMounted(() => {
             <CheckCircle2 v-else-if="convertedText && convertStatus === 'success'" class="w-4 h-4 text-emerald-600" />
             {{
               convertStatus === 'failed'
-                ? '转链未成功（原文未变更）'
+                ? '未转换，原文未改动'
                 : convertStatus === 'partial'
-                ? '部分替换后的文案'
-                : '原位替换后的成品文案'
+                ? '部分已替换'
+                : '成品'
             }}
           </h2>
           <div v-if="convertedText && succeededCount > 0" class="flex items-center gap-1.5 flex-wrap">
@@ -377,7 +371,7 @@ onMounted(() => {
               @click="sendConvertedToMobileExpress"
             >
               <Smartphone class="w-3.5 h-3.5" />
-              📱 手机 2 步极速发
+              手机发帖
             </button>
             <button
               type="button"
@@ -386,7 +380,7 @@ onMounted(() => {
               @click="sendConvertedToPush"
             >
               <Send class="w-3.5 h-3.5" />
-              🚀 送去多平台发帖
+              电脑发帖
             </button>
             <button
               type="button"
@@ -395,7 +389,7 @@ onMounted(() => {
               @click="copyResult"
             >
               <Copy class="w-3.5 h-3.5" />
-              一键复制成品文案
+              复制成品
             </button>
           </div>
         </div>
@@ -430,7 +424,7 @@ onMounted(() => {
           data-testid="text-convert-output"
           rows="13"
           readonly
-          placeholder="点击上方「一键原位转链替换」后，这里会自动输出原排版替换好的成品文案..."
+          placeholder="点击上方「开始转换」后，成品会显示在这里"
           class="w-full rounded-2xl border p-4 text-sm leading-relaxed text-slate-800 focus:outline-none"
           :class="
             convertStatus === 'failed'
@@ -447,7 +441,7 @@ onMounted(() => {
     <section v-if="replacements.length > 0" class="studio-card p-5 space-y-2.5" data-testid="text-convert-replacements">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <h3 class="font-extrabold text-sm text-slate-800">
-          链接替换对照明细（共 {{ replacements.length }} 条 · 成功 {{ succeededCount }} 条 · 失败 {{ replacements.length - succeededCount }} 条）
+          替换明细（成功 {{ succeededCount }} · 失败 {{ replacements.length - succeededCount }}）
         </h3>
       </div>
 
