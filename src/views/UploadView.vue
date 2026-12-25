@@ -137,15 +137,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="upload-view">
     <PageGuideBanner
       page-key="upload"
-      purpose="把本地文件或你的推广引流素材上传到指定网盘目录，并追踪上传进度与历史记录。"
-      :steps="['选好目标网盘账号与目录路径', '从电脑选择文件（或点一键填入演示文件）', '点击开始上传并实时查看下方上传记录']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">上传与上传记录</h1>
-        <p class="text-sm text-slate-500 mt-1">支持批量选择本地文件加入上传队列，并完整记录每次上传状态。</p>
-      </div>
+      purpose="把本地文件上传到指定网盘目录。"
+      :steps="['选择网盘和目录', '添加本地文件', '开始上传，在下方查看记录']"
+    >
       <button
         type="button"
         data-testid="upload-add-preset-btn"
@@ -153,20 +147,20 @@ onMounted(() => {
         @click="addPresetPromoFiles"
       >
         <Sparkles class="w-4 h-4 text-amber-600" />
-        添加演示上传文件
+        试试示例
       </button>
-    </div>
+    </PageGuideBanner>
 
     <!-- UploadCreate Card -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
       <h2 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
         <Upload class="w-5 h-5 text-blue-600" />
-        创建上传任务（UploadCreate）
+        新建上传
       </h2>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">目标网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">网盘账号</label>
           <select v-model="targetAccountId" class="w-full px-4 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '体验沙盒' : '真实网盘' }}）
@@ -174,7 +168,7 @@ onMounted(() => {
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">目标文件夹（支持浏览选择与新建）</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">保存目录</label>
           <DirectoryPicker
             v-model="targetDirPath"
             v-model:dir-id="targetDirId"
@@ -186,13 +180,13 @@ onMounted(() => {
 
       <label class="block rounded-2xl border-2 border-dashed border-[#D8D2C7] hover:border-blue-400 bg-[#FAF9F6] p-6 text-center cursor-pointer transition">
         <FileUp class="w-8 h-8 text-blue-600 mx-auto mb-2" />
-        <div class="font-bold text-sm text-slate-800">点击选择本地文件加入上传队列（支持多选）</div>
-        <div class="text-xs text-slate-400 mt-1">支持 TXT / 图片 / PDF / 视频 / 压缩包，上传到体验沙盒可立即在文件管理器查看</div>
+        <div class="font-bold text-sm text-slate-800">选择文件，可多选</div>
+        <div class="text-xs text-slate-400 mt-1">文档、图片、视频、压缩包</div>
         <input type="file" multiple class="hidden" @change="handleFileSelect" />
       </label>
 
       <div v-if="pendingFiles.length > 0" class="space-y-2">
-        <div class="text-xs font-bold text-slate-600">待上传队列（{{ pendingFiles.length }} 个文件）</div>
+        <div class="text-xs font-bold text-slate-600">待上传 {{ pendingFiles.length }} 个</div>
         <div
           v-for="(pf, idx) in pendingFiles"
           :key="`${pf.name}-${idx}`"
@@ -215,7 +209,7 @@ onMounted(() => {
         >
           <Loader2 v-if="uploading" class="w-4 h-4 animate-spin" />
           <Upload v-else class="w-4 h-4" />
-          {{ uploading ? '正在上传...' : `立即上传全部 ${pendingFiles.length} 个文件` }}
+          {{ uploading ? '正在上传...' : `上传 ${pendingFiles.length} 个文件` }}
         </button>
       </div>
     </section>
@@ -223,7 +217,7 @@ onMounted(() => {
     <!-- UploadRecords List -->
     <section class="studio-card overflow-hidden">
       <div class="px-5 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6] flex items-center justify-between">
-        <h2 class="font-extrabold text-slate-900 text-base">上传记录（UploadRecords · {{ records.length }}）</h2>
+        <h2 class="font-extrabold text-slate-900 text-base">上传记录（{{ records.length }}）</h2>
       </div>
       <div class="divide-y divide-[#F0ECE4]">
         <div v-if="records.length === 0" class="p-10 text-center text-sm text-slate-400">暂无上传记录</div>

@@ -538,20 +538,15 @@ onUnmounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="cross-transfer-view">
     <PageGuideBanner
       page-key="cross_transfer"
-      purpose="将资源从一个网盘（如夸克）跨平台搬运到另一个网盘（如 UC / 百度），支持任意层级下钻选文件、可视化选目标目录、递归子目录流式搬运与逐项失败明细追踪。"
-      :steps="['选择来源网盘，点击文件夹进入任意子目录并勾选要搬运的文件或目录', '选择目标网盘并用目录选择器选定或新建目标文件夹', '启动跨盘搬运并在下方任务队列实时追踪进度、暂停或重试失败项']"
+      purpose="把文件从一个网盘搬到另一个网盘，经本机中转。"
+      :steps="['选来源网盘，勾选文件或文件夹', '选目标网盘和目录', '启动后在队列里查看进度，可暂停或重试']"
     />
-
-    <div>
-      <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">跨网盘搬运中心（CrossTransfer）</h1>
-      <p class="text-sm text-slate-500 mt-1">源网盘任意子目录 → 目标不同网盘目录，本机流式分片中转、递归子目录保留层级、支持暂停/恢复/重试与逐项明细。</p>
-    </div>
 
     <!-- Creator Panel -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-start">
         <div class="md:col-span-3">
-          <label class="block text-xs font-bold text-slate-600 mb-1">来源网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">来源网盘</label>
           <select
             v-model="sourceAccountId"
             data-testid="cross-source-account-select"
@@ -564,7 +559,7 @@ onUnmounted(() => {
         </div>
 
         <div class="md:col-span-3">
-          <label class="block text-xs font-bold text-slate-600 mb-1">目标不同网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">目标网盘</label>
           <select
             v-model="targetAccountId"
             data-testid="cross-target-account-select"
@@ -577,7 +572,7 @@ onUnmounted(() => {
         </div>
 
         <div class="md:col-span-4">
-          <label class="block text-xs font-bold text-slate-600 mb-1">目标目录（默认根目录 /，支持浏览下钻与新建）</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">目标目录</label>
           <DirectoryPicker
             v-model="targetDirPath"
             :account="targetAccount"
@@ -587,11 +582,11 @@ onUnmounted(() => {
         </div>
 
         <div class="md:col-span-2">
-          <label class="block text-xs font-bold text-slate-600 mb-1">并发分片数</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">并发数</label>
           <select v-model.number="concurrency" class="w-full px-3 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold">
-            <option :value="2">2 并发 (稳妥)</option>
-            <option :value="3">3 并发 (推荐)</option>
-            <option :value="5">5 并发 (极速)</option>
+            <option :value="2">2（稳妥）</option>
+            <option :value="3">3（推荐）</option>
+            <option :value="5">5（快速）</option>
           </select>
         </div>
       </div>
@@ -645,7 +640,7 @@ onUnmounted(() => {
               class="text-blue-600 hover:underline font-bold"
               @click="selectQuickFirstTwo"
             >
-              快速勾选前 2 项
+              勾选前 2 项
             </button>
           </div>
         </div>
@@ -737,7 +732,7 @@ onUnmounted(() => {
         >
           <div class="flex items-center justify-between text-xs">
             <span class="font-extrabold text-slate-700">
-              跨目录已选清单（已选 <span class="text-blue-700">{{ selectedItems.length }}</span> 项）
+              已选（ <span class="text-blue-700">{{ selectedItems.length }}</span> 项）
             </span>
             <button
               v-if="selectedItems.length > 0"
@@ -746,12 +741,12 @@ onUnmounted(() => {
               class="text-rose-600 hover:underline font-bold"
               @click="clearSelectedItems"
             >
-              清空已选
+              清空
             </button>
           </div>
 
           <div v-if="selectedItems.length === 0" class="text-[11px] text-slate-400">
-            勾选左侧复选框加入待搬运清单，点击文件夹名称或「进入」可钻入任意子目录继续跨目录多选。
+            勾选文件加入清单，可进入子目录继续多选。
           </div>
 
           <div v-else class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
@@ -804,14 +799,14 @@ onUnmounted(() => {
         >
           <Loader2 v-if="creating" class="w-4 h-4 animate-spin" />
           <ArrowLeftRight v-else class="w-4 h-4" />
-          {{ creating ? '正在初始化跨盘搬运...' : `启动跨网盘搬运任务${selectedItems.length > 0 ? `（${selectedItems.length} 项）` : ''}` }}
+          {{ creating ? '正在启动...' : `开始搬运${selectedItems.length > 0 ? `（${selectedItems.length} 项）` : ''}` }}
         </button>
       </div>
     </section>
 
     <!-- Jobs Queue -->
     <section class="space-y-3">
-      <h2 class="text-base font-extrabold text-slate-900">搬运任务队列（{{ jobs.length }}）</h2>
+      <h2 class="text-base font-extrabold text-slate-900">搬运任务（{{ jobs.length }}）</h2>
 
       <div v-for="job in jobs" :key="job.id" class="studio-card p-5 space-y-3">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -835,7 +830,7 @@ onUnmounted(() => {
             <div class="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
               <span>文件：{{ job.completedFiles }}/{{ job.totalFiles }}</span>
               <span>体积：{{ formatBytes(job.transferredBytes) }} / {{ formatBytes(job.totalBytes) }}</span>
-              <span>并发：{{ job.concurrency }} 线程</span>
+              <span>并发：{{ job.concurrency }}</span>
               <span>{{ formatTimeAgo(job.updatedAt) }}</span>
             </div>
           </div>
@@ -901,7 +896,7 @@ onUnmounted(() => {
       <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
         <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
           <div class="min-w-0 flex-1">
-            <h3 class="font-extrabold text-sm sm:text-base truncate">跨盘搬运分片明细</h3>
+            <h3 class="font-extrabold text-sm sm:text-base truncate">分片明细</h3>
             <p class="text-xs text-slate-300 truncate mt-0.5">{{ detailJob.sourceAccountName }} → {{ detailJob.targetAccountName }} ({{ detailJob.targetDirPath }})</p>
           </div>
           <button

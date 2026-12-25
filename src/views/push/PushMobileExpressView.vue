@@ -19,7 +19,6 @@ import {
   type PromoCardThemeId,
 } from '@/utils/promoCardCanvas';
 import {
-  Smartphone,
   Download,
   CheckCircle2,
   ExternalLink,
@@ -386,32 +385,19 @@ onMounted(() => {
   <div class="space-y-5 max-w-5xl mx-auto" data-testid="mobile-express-view">
     <PageGuideBanner
       page-key="push_mobile_express"
-      purpose="专为手机端打造的 2 步极速社媒分发台：自动生成高清无乱码推广配图 + 5 大平台高转化成品文案，复制完直接跳转对应 App 去发，10 秒 0 风控！"
-      :steps="['顶部一键导入刚转链出的新链接（或直接修改标题/标签）', '点每个平台卡的「第 1 步：一键复制全部文案 + 存图」变绿打勾', '点「第 2 步：直达跳转对应 App 发帖」，切过去直接粘贴发布！']"
-    />
-
-    <!-- Top Hero Header -->
-    <section class="rounded-3xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white p-5 sm:p-6 shadow-xl shadow-blue-600/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div class="space-y-1.5">
-        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold">
-          <Smartphone class="w-3.5 h-3.5 text-amber-300" />
-          手机端免安装 H5 / PWA · 10 秒 0 风控极速分发
-        </div>
-        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">🚀 手机 2 步极速发社媒</h1>
-        <p class="text-xs sm:text-sm text-blue-100">
-          自动出高清配图卡 + 分平台成品文案，第 1 步存图复制 → 第 2 步直达 App 发帖！
-        </p>
-      </div>
+      purpose="自动生成配图和各平台文案，复制后去 App 粘贴发布。"
+      :steps="['选择分享，或自己填写资源信息', '在平台卡片上复制文案并保存配图', '打开对应 App，粘贴发布']"
+    >
       <button
         type="button"
         data-testid="express-open-pwa-btn"
-        class="px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-md shrink-0"
+        class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-semibold text-sm inline-flex items-center gap-1.5 transition"
         @click="emit('openPwaInstall')"
       >
         <PlusSquare class="w-4 h-4" />
-        📲 添加到手机桌面
+        添加到桌面
       </button>
-    </section>
+    </PageGuideBanner>
 
     <!-- Step A: Quick Resource Import + Canvas Promo Image Studio -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -420,7 +406,7 @@ onMounted(() => {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-1.5">
             <Sparkles class="w-4 h-4 text-blue-600" />
-            ① 导入刚转链的资源信息
+            资源信息
           </h2>
           <button
             type="button"
@@ -428,12 +414,12 @@ onMounted(() => {
             @click="loadInitialData"
           >
             <RefreshCw class="w-3.5 h-3.5" />
-            刷新最近转链
+            刷新
           </button>
         </div>
 
         <div v-if="recentShares.length > 0" class="space-y-1.5">
-          <label class="text-xs font-bold text-slate-500">一键导入最近转链 / 分享记录</label>
+          <label class="text-xs font-bold text-slate-500">选择分享</label>
           <select
             :value="selectedShareId"
             data-testid="express-share-select"
@@ -448,7 +434,7 @@ onMounted(() => {
 
         <div class="space-y-3">
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">资源大标题（实时同步到配图和 5 大平台文案）</label>
+            <label class="block text-xs font-bold text-slate-600 mb-1">标题</label>
             <input
               v-model="title"
               data-testid="express-title-input"
@@ -459,7 +445,7 @@ onMounted(() => {
 
           <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
             <div class="sm:col-span-6">
-              <label class="block text-xs font-bold text-slate-600 mb-1">专属新网盘链接</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">网盘链接</label>
               <input
                 v-model="shareUrl"
                 data-testid="express-url-input"
@@ -472,12 +458,12 @@ onMounted(() => {
               <input
                 v-model="passcode"
                 type="text"
-                placeholder="无提取码留空"
+                placeholder="无则留空"
                 class="w-full px-3.5 py-2.5 rounded-2xl border border-[#DFDBD2] bg-white text-xs sm:text-sm font-bold"
               />
             </div>
             <div class="sm:col-span-3">
-              <label class="block text-xs font-bold text-slate-600 mb-1">所属网盘</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">网盘</label>
               <select v-model="driveType" class="w-full px-3 py-2.5 rounded-2xl border border-[#DFDBD2] bg-white text-xs sm:text-sm font-bold">
                 <option value="quark">夸克网盘</option>
                 <option value="baidu">百度网盘</option>
@@ -491,7 +477,7 @@ onMounted(() => {
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">卖点标签（逗号隔开，自动绘成胶囊）</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">标签，用逗号隔开</label>
               <input
                 v-model="tagsText"
                 type="text"
@@ -499,7 +485,7 @@ onMounted(() => {
               />
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-600 mb-1">配图底部获取引导语</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">配图底部文字</label>
               <input
                 v-model="footerCta"
                 type="text"
@@ -514,7 +500,7 @@ onMounted(() => {
       <section class="lg:col-span-5 studio-card p-4 sm:p-5 space-y-3.5 flex flex-col justify-between">
         <div class="space-y-3">
           <div class="flex items-center justify-between gap-2">
-            <h2 class="font-extrabold text-sm sm:text-base text-slate-900">🎨 高清推广配图卡（实时生成）</h2>
+            <h2 class="font-extrabold text-sm sm:text-base text-slate-900">推广配图</h2>
             <button
               type="button"
               data-testid="download-promo-card-btn"
@@ -566,7 +552,7 @@ onMounted(() => {
               @click="showLongPressModal = true"
             />
             <div class="text-[11px] text-slate-500 font-semibold mt-2 text-center">
-              📱 手机端直接 <strong>长按上方图片</strong> 即可保存到相册，电脑端点右上角「保存配图」
+              手机上长按图片也可保存
             </div>
           </div>
         </div>
@@ -576,10 +562,7 @@ onMounted(() => {
     <!-- Step B: 5 Mainstream Social Media 2-Step Express Cards -->
     <section class="space-y-3.5">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="font-extrabold text-base sm:text-lg text-slate-900">② 5 大主流社媒 · 2 步极速傻瓜发布</h2>
-        <span class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-          纯人工确认发帖 · 0 封号风控
-        </span>
+        <h2 class="font-extrabold text-base sm:text-lg text-slate-900">选择平台发布</h2>
       </div>
 
       <div v-if="lastLaunchHint" class="rounded-2xl bg-blue-50 border border-blue-200 px-4 py-3 text-xs text-blue-900 font-semibold">
@@ -625,7 +608,7 @@ onMounted(() => {
                   rel="noopener noreferrer"
                   class="px-2.5 py-1 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#EAE6DF] text-[11px] font-bold text-slate-600"
                 >
-                  网页兜底
+                  网页版
                 </a>
               </div>
             </div>
@@ -654,7 +637,7 @@ onMounted(() => {
             >
               <CheckCircle2 v-if="step1DoneMap[spec.id]" class="w-4 h-4 shrink-0" />
               <Copy v-else class="w-4 h-4 shrink-0" />
-              {{ step1DoneMap[spec.id] ? '✅ 已复制文案并存图' : '第 1 步：复制全部文案 + 存图' }}
+              {{ step1DoneMap[spec.id] ? '已复制文案并存图' : '1　复制文案并存图' }}
             </button>
 
             <button
@@ -664,7 +647,7 @@ onMounted(() => {
               @click="handleStep2LaunchApp(spec)"
             >
               <ExternalLink class="w-4 h-4 shrink-0 text-amber-300" />
-              第 2 步：跳转 {{ spec.name }} 发帖
+              2　打开{{ spec.name }}
             </button>
           </div>
         </article>
@@ -680,7 +663,7 @@ onMounted(() => {
     >
       <div class="panlema-modal-panel bg-white rounded-3xl max-w-sm shadow-2xl border border-[#EAE6DF]">
         <div class="panlema-modal-header px-4 py-3.5 border-b border-[#EAE6DF] bg-[#FAF9F6]">
-          <div class="font-extrabold text-sm text-slate-900 truncate min-w-0 flex-1">📱 长按高清图保存到相册</div>
+          <div class="font-extrabold text-sm text-slate-900 truncate min-w-0 flex-1">长按图片保存到相册</div>
           <button
             type="button"
             data-testid="close-long-press-modal-btn"

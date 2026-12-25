@@ -3,7 +3,6 @@ import { onMounted, ref } from 'vue';
 import type { NavPageKey } from '@shared/types';
 import { api } from '@/api/client';
 import {
-  GraduationCap,
   CheckCircle2,
   ArrowRight,
   Cloud,
@@ -11,12 +10,9 @@ import {
   Eraser,
   Link2,
   RefreshCw,
-  Sparkles,
   BookOpen,
   PlayCircle,
   Send,
-  Download,
-  Smartphone,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -37,86 +33,79 @@ const stats = ref({
 const stages: Array<{
   step: number;
   title: string;
-  subtitle: string;
   color: string;
   icon: any;
   actions: Array<{ label: string; desc: string; page: NavPageKey }>;
 }> = [
   {
     step: 1,
-    title: '第一步 · 绑定网盘与管理文件',
-    subtitle: '支持夸克/百度手机扫码直登，以及其他 8 大网盘 Cookie 绑定，内置体验沙盒零门槛练手',
+    title: '1　绑定网盘',
     color: 'from-blue-600 to-indigo-600',
     icon: Cloud,
     actions: [
-      { label: '我的网盘与文件管理', desc: '扫码绑定账号、浏览目录、新建/移动/预览文件', page: 'drives' },
-      { label: '本地上传与上传记录', desc: '上传本地推广素材或文件到指定网盘目录', page: 'upload' },
+      { label: '我的网盘', desc: '绑定账号，浏览和管理文件', page: 'drives' },
+      { label: '本地上传', desc: '上传文件到指定目录', page: 'upload' },
     ],
   },
   {
     step: 2,
-    title: '第二步 · 搜资源、转存与跨盘搬运',
-    subtitle: '把别人的杂乱文案或全网好资源，一键批量存进自己的网盘，甚至原位替换整段推广文案',
+    title: '2　找资源，存进网盘',
     color: 'from-indigo-600 to-violet-600',
     icon: Zap,
     actions: [
-      { label: '⚡ 一键转链（四合一主页）', desc: '粘贴杂乱文案 → 自动清广告/插推广/改名/出新链', page: 'transfer' },
-      { label: '📝 文本原位转链', desc: '保持原推广文案排版，原地把别人链接换成自己的', page: 'text_convert' },
-      { label: '📥 批量转存与路径模板', desc: '按日期/分类自动建目录批量转存并查历史明细', page: 'transfer_batch' },
-      { label: '🔄 跨网盘搬运', desc: '夸克搬百度、阿里搬迅雷，支持并发分片与断点续传', page: 'cross_transfer' },
-      { label: '🔍 全网盘搜', desc: '按关键词/网盘/分类搜全网资源，一键测活并转存', page: 'search' },
+      { label: '一键转链', desc: '粘贴文案，换成自己的链接', page: 'transfer' },
+      { label: '文本转链', desc: '保留原文排版，只换链接', page: 'text_convert' },
+      { label: '批量转存', desc: '按日期或分类自动建目录', page: 'transfer_batch' },
+      { label: '跨盘搬运', desc: '在不同网盘之间搬文件', page: 'cross_transfer' },
+      { label: '全网盘搜', desc: '按关键词查找资源', page: 'search' },
     ],
   },
   {
     step: 3,
-    title: '第三步 · 深度清理广告、植入推广与批量改名',
-    subtitle: '三大独立专业工作台，先扫描预览确认再执行，绝不帮别人打广告，也不怕误删文件',
+    title: '3　整理文件',
     color: 'from-rose-500 to-orange-500',
     icon: Eraser,
     actions: [
-      { label: '🧹 广告清理工作台', desc: '扫描目录列出所有二维码/网址广告与命中原因，勾选清理', page: 'ad_remove' },
-      { label: '📢 广告植入工作台', desc: '批量向多个文件夹顶层或递归植入你的防失联引流卡', page: 'ad_add' },
-      { label: '✏️ 批量重命名工作台', desc: '去广告词/查找替换/正则/前缀后缀/S01E01 预览执行', page: 'batch_rename' },
-      { label: '🤖 AI 智能整理', desc: '扫描杂乱目录自动规划分类归档与规范命名方案', page: 'smart_organize' },
+      { label: '广告清理', desc: '找出并删除夹带的广告', page: 'ad_remove' },
+      { label: '广告植入', desc: '批量放入你的推广素材', page: 'ad_add' },
+      { label: '批量改名', desc: '去广告词、替换、加前后缀', page: 'batch_rename' },
+      { label: 'AI 整理', desc: '自动归类和规范命名', page: 'smart_organize' },
     ],
   },
   {
     step: 4,
-    title: '第四步 · 批量分享、防失效测活与数据监控',
-    subtitle: '统一批量出链、全量红绿灯测活、一键补链复活，并对核心流量链接开启定时监控告警',
+    title: '4　分享与监控',
     color: 'from-emerald-600 to-teal-600',
     icon: Link2,
     actions: [
-      { label: '🎁 批量创建分享', desc: '多文件夹统一设有效期/提取码，按自定义模板导出', page: 'create_share' },
-      { label: '🔗 分享与链接测活', desc: '全量测活、在线看分享目录、红灯置顶一键补链与导出', page: 'shares' },
-      { label: '📊 分享数据监控', desc: '重点追踪自己发出的主力分享链接存活状态与失效告警', page: 'monitor' },
+      { label: '批量分享', desc: '一次生成多条分享链接', page: 'create_share' },
+      { label: '分享与测活', desc: '检查失效链接并补链', page: 'shares' },
+      { label: '数据监控', desc: '重点链接失效时提醒', page: 'monitor' },
     ],
   },
   {
     step: 5,
-    title: '第五步 · 自动追更、海报资源库与开放接口',
-    subtitle: '让连载剧集与课程自动追更，搭建高颜值海报资源库，并开放 API Key 对接群机器人',
+    title: '5　自动化',
     color: 'from-amber-500 to-orange-600',
     icon: RefreshCw,
     actions: [
-      { label: '🔁 自动同步任务', desc: '定时比对源分享增量变化并自动同步，查看基线历史', page: 'sync' },
-      { label: '📺 智能追更', desc: '按剧名/4K清晰度追连载 E01..E24，自动匹配封面出链', page: 'smart_follow' },
-      { label: '🗂️ 资源库与影视刮削', desc: '海报卡片库 + TMDB 批量刮削 + 共享口令导出', page: 'library' },
-      { label: '📡 订阅与口令导入', desc: '一键订阅精选源，或粘贴订阅码/口令批量导入', page: 'subscriptions' },
-      { label: '🔑 开放 API & 专业设置', desc: '签发 OpenAPI Key、查看日志通知、配置全部设置', page: 'api_keys' },
+      { label: '自动同步', desc: '源链接更新后自动转存', page: 'sync' },
+      { label: '智能追更', desc: '按剧名和清晰度追连载', page: 'smart_follow' },
+      { label: '资源库', desc: '用海报卡片整理资源', page: 'library' },
+      { label: '订阅导入', desc: '订阅频道或用口令导入', page: 'subscriptions' },
+      { label: 'API Key', desc: '让脚本和机器人调用', page: 'api_keys' },
     ],
   },
   {
     step: 6,
-    title: '第六步 · 极简多平台分发推广（电脑插件 + 手机极速发 + QQ群）',
-    subtitle: '零配置小白 10 秒上手：电脑用盘了嘛助手插件一键同步 22 个主流内容平台（覆盖 20+ 图文/社媒/知识/技术平台），手机 2 步复制跳 App 发帖，QQ 群 3 步极速群发！',
+    title: '6　发帖推广',
     color: 'from-rose-600 to-indigo-600',
     icon: Send,
     actions: [
-      { label: '💻 电脑插件一键发帖', desc: '导入新链接，通过盘了嘛助手浏览器插件一键同步 22 个主流内容平台（4 大分类）', page: 'push_posts' },
-      { label: '📱 手机 2 步极速发', desc: '自动生成高清推广配图卡 + 5 大平台文案，复制后直达跳转 App 发帖', page: 'push_mobile_express' },
-      { label: '💬 QQ 群极速群发', desc: '零配置 3 步傻瓜群发：选资源 → 勾群名 → 一键复制跳 QQ 打卡发送', page: 'push_qq_groups' },
-      { label: '📚 素材库与合集归并', desc: '把多条测活绿灯分享一键归并为高转化合集帖，直送三大分发入口', page: 'push_materials' },
+      { label: '电脑发帖', desc: '用浏览器插件同步到多个平台', page: 'push_posts' },
+      { label: '手机发帖', desc: '自动配图和文案，跳转 App 发布', page: 'push_mobile_express' },
+      { label: 'QQ 群发', desc: '复制消息，逐群标记进度', page: 'push_qq_groups' },
+      { label: '素材合集', desc: '把多条分享合成一篇', page: 'push_materials' },
     ],
   },
 ];
@@ -145,80 +134,27 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="guide-view">
-    <!-- Hero Banner -->
-    <section class="rounded-3xl bg-gradient-to-r from-[#1769F5] via-[#1254CC] to-[#1E3A8A] text-white p-6 sm:p-8 shadow-xl shadow-[#1769F5]/20 relative overflow-hidden">
-      <div class="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div class="space-y-2.5 max-w-2xl">
-          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold">
-            <GraduationCap class="w-4 h-4 text-[#F8B800]" />
-            盘了嘛工作台（Panlema Studio）· 11 大板块零精简全功能地图
-          </div>
-          <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">新人指引中心 · 6 阶段玩转网盘与多平台自动分发</h1>
-          <p class="text-sm sm:text-base text-blue-100 leading-relaxed">
-            所有专业功能一个没少，全部按「绑网盘 → 搜/转资源 → 清广告/改名 → 分享监控 → 自动追更 → 一键多平台分发推广」排好顺序。点任意卡片即可直达功能，每页顶部都有可折叠的 3 步提示条！
-          </p>
-        </div>
-
-        <div class="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0">
-          <button
-            type="button"
-            data-testid="guide-try-demo-btn"
-            class="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg transition"
-            @click="emit('tryDemo')"
-          >
-            <PlayCircle class="w-4 h-4" />
-            马上填入演示文案试跑一次
-          </button>
-          <button
-            type="button"
-            class="px-5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition"
-            @click="emit('openTour')"
-          >
-            <Sparkles class="w-4 h-4 text-amber-300" />
-            打开 10 秒弹窗速览卡
-          </button>
-        </div>
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <p class="text-sm text-slate-600 leading-relaxed">按顺序走一遍，或直接打开需要的功能。</p>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <button
+          type="button"
+          class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-semibold text-sm inline-flex items-center gap-1.5 transition"
+          @click="emit('openTour')"
+        >
+          快速了解
+        </button>
+        <button
+          type="button"
+          data-testid="guide-try-demo-btn"
+          class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm inline-flex items-center gap-1.5 transition"
+          @click="emit('tryDemo')"
+        >
+          <PlayCircle class="w-4 h-4" />
+          用示例试一次
+        </button>
       </div>
-    </section>
-
-    <!-- Dual Client Distribution Highlight Strip -->
-    <section class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-      <button
-        type="button"
-        data-testid="guide-goto-client_downloads"
-        class="studio-card p-5 text-left border-2 border-blue-200 bg-gradient-to-r from-blue-50/80 to-indigo-50/80 hover:border-blue-400 transition flex items-center justify-between gap-4 group"
-        @click="emit('navigate', 'client_downloads')"
-      >
-        <div class="flex items-start gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-blue-600/20">
-            <Download class="w-5 h-5" />
-          </div>
-          <div>
-            <div class="font-extrabold text-sm sm:text-base text-slate-900 group-hover:text-[#1769F5]">📦 桌面安装包 / 盘了嘛助手插件 / 手机桌标（三端分发中心）</div>
-            <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">下载 Chrome/Edge 盘了嘛助手插件包（一键同步 22 个主流内容平台，零配置上手），或手机扫码添加到主屏幕！</p>
-          </div>
-        </div>
-        <ArrowRight class="w-5 h-5 text-blue-600 shrink-0 group-hover:translate-x-0.5 transition" />
-      </button>
-
-      <button
-        type="button"
-        data-testid="guide-goto-push_mobile_express"
-        class="studio-card p-5 text-left border-2 border-emerald-200 bg-gradient-to-r from-emerald-50/80 to-teal-50/80 hover:border-emerald-400 transition flex items-center justify-between gap-4 group"
-        @click="emit('navigate', 'push_mobile_express')"
-      >
-        <div class="flex items-start gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-600/20">
-            <Smartphone class="w-5 h-5" />
-          </div>
-          <div>
-            <div class="font-extrabold text-sm sm:text-base text-slate-900 group-hover:text-emerald-700">📱 手机 2 步极速发社媒</div>
-            <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">实时生成小红书/抖音高清配图卡 + 5 大平台爆款文案，10 秒 0 风控直达 App 发帖！</p>
-          </div>
-        </div>
-        <ArrowRight class="w-5 h-5 text-emerald-600 shrink-0 group-hover:translate-x-0.5 transition" />
-      </button>
-    </section>
+    </div>
 
     <!-- Live Readiness Checklist -->
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -227,14 +163,14 @@ onMounted(async () => {
         <div>
           <div class="text-xs font-bold text-slate-500">已绑定网盘</div>
           <div class="text-lg font-extrabold text-slate-900">
-            {{ stats.totalAccounts }} 个 <span v-if="stats.realAccounts > 0" class="text-xs text-blue-600">(含 {{ stats.realAccounts }} 真实)</span>
+            {{ stats.totalAccounts }} 个
           </div>
         </div>
       </div>
       <div class="studio-card p-4 flex items-center gap-3 cursor-pointer hover:border-blue-300 transition" @click="emit('navigate', 'shares')">
         <CheckCircle2 class="w-7 h-7 shrink-0" :class="stats.expiredShares === 0 ? 'text-emerald-500' : 'text-rose-500'" />
         <div>
-          <div class="text-xs font-bold text-slate-500">链接管家</div>
+          <div class="text-xs font-bold text-slate-500">我的分享</div>
           <div class="text-lg font-extrabold text-slate-900">
             {{ stats.sharesCount }} 条 <span v-if="stats.expiredShares > 0" class="text-xs text-rose-600">({{ stats.expiredShares }} 失效)</span>
           </div>
@@ -243,15 +179,15 @@ onMounted(async () => {
       <div class="studio-card p-4 flex items-center gap-3 cursor-pointer hover:border-blue-300 transition" @click="emit('navigate', 'sync')">
         <CheckCircle2 class="w-7 h-7 shrink-0 text-blue-500" />
         <div>
-          <div class="text-xs font-bold text-slate-500">自动同步任务</div>
-          <div class="text-lg font-extrabold text-slate-900">{{ stats.syncCount }} 个运行中</div>
+          <div class="text-xs font-bold text-slate-500">自动同步</div>
+          <div class="text-lg font-extrabold text-slate-900">{{ stats.syncCount }} 个</div>
         </div>
       </div>
       <div class="studio-card p-4 flex items-center gap-3 cursor-pointer hover:border-blue-300 transition" @click="emit('navigate', 'library')">
         <BookOpen class="w-7 h-7 shrink-0 text-indigo-500" />
         <div>
-          <div class="text-xs font-bold text-slate-500">海报资源库</div>
-          <div class="text-lg font-extrabold text-slate-900">{{ stats.librariesCount }} 个专题库</div>
+          <div class="text-xs font-bold text-slate-500">资源库</div>
+          <div class="text-lg font-extrabold text-slate-900">{{ stats.librariesCount }} 个</div>
         </div>
       </div>
     </section>
@@ -265,7 +201,6 @@ onMounted(async () => {
           </div>
           <div>
             <h2 class="font-extrabold text-slate-900 text-base sm:text-lg">{{ stage.title }}</h2>
-            <p class="text-xs text-slate-500 mt-0.5">{{ stage.subtitle }}</p>
           </div>
         </div>
 
@@ -285,7 +220,6 @@ onMounted(async () => {
               </div>
               <p class="text-xs text-slate-500 mt-1 leading-relaxed">{{ act.desc }}</p>
             </div>
-            <span class="text-[11px] font-bold text-blue-600">直达该功能 →</span>
           </button>
         </div>
       </section>
