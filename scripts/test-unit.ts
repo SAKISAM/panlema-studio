@@ -3461,6 +3461,129 @@ async function runUnitTests() {
       clearBaiduCookieCache();
     });
 
+    // ── 30. Non-fatal cleanAds fallback on Baidu errno 132 in text-convert / pipeline ──
+    await test('文本转链/流水线清理广告遇到百度 errno:132 时不中断转存与建链，保留成功并附带明确提示', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+      const { clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 100, total: 1e12 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'tok_132_test' } });
+          }
+          if (opts.url.includes('pan.baidu.com/share/verify')) {
+            return jsonResp({ errno: 0, randsk: 'randsk_ok' });
+          }
+          if (opts.url.includes('pan.baidu.com/s/1i79U89n8g3X')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: '<script>locals.mset({"shareid":9001,"share_uk":8001,"bdstoken":"tok_132_test","file_list":[{"fs_id":5001,"server_filename":"PlotDoor","isdir":1,"path":"/PlotDoor"}]});</script>',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/share/list')) {
+            return jsonResp({
+              errno: 0,
+              share_id: 9001,
+              uk: 8001,
+              list: [{ fs_id: 5001, server_filename: 'PlotDoor', isdir: 1, path: '/PlotDoor' }],
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/share/transfer')) {
+            return jsonResp({
+              errno: 0,
+              extra: { list: [{ from: '/PlotDoor', to: '/来自：分享/文本转链/PlotDoor', to_fs_id: 6001 }] },
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            if (opts.url.includes(encodeURIComponent('/来自：分享/文本转链/PlotDoor'))) {
+              return jsonResp({
+                errno: 0,
+                list: [
+                  { fs_id: 6002, server_filename: 'PlotDoor.apk', isdir: 0, size: 12000000, path: '/来自：分享/文本转链/PlotDoor/PlotDoor.apk' },
+                  { fs_id: 6003, server_filename: '加微信免费领更多资源.txt', isdir: 0, size: 120, path: '/来自：分享/文本转链/PlotDoor/加微信免费领更多资源.txt' },
+                ],
+              });
+            }
+            if (opts.url.includes(encodeURIComponent('/来自：分享/文本转链'))) {
+              return jsonResp({
+                errno: 0,
+                list: [{ fs_id: 6001, server_filename: 'PlotDoor', isdir: 1, size: 0, path: '/来自：分享/文本转链/PlotDoor' }],
+              });
+            }
+            return jsonResp({ errno: 0, list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            return jsonResp({ errno: 0, fs_id: 6000, path: '/来自：分享/文本转链' });
+          }
+          // Baidu delete triggers errno: 132 safety verification!
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=delete')) {
+            return jsonResp({ errno: 132 });
+          }
+          if (opts.url.includes('pan.baidu.com/share/set')) {
+            return jsonResp({ errno: 0, link: 'https://pan.baidu.com/s/1NewPlotDoorLink', shareid: 777123 });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=ok132; STOKEN=ok132' }),
+      });
+
+      const tcRes = await handleMobileApiRequest('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: 'PlotDoor https://pan.baidu.com/s/1i79U89n8g3X?pwd=abcd 提取码: abcd',
+          targetAccountId: bAcc.data.account.id,
+          targetDirPath: '/来自：分享/文本转链',
+          cleanAds: true,
+          insertPromo: false,
+          cleanRename: false,
+        }),
+      });
+      assert.equal(tcRes.status, 200);
+      assert.equal(tcRes.data.status, 'success', 'Must succeed transfer + share despite Baidu errno 132 on ad delete');
+      assert.equal(tcRes.data.replacements[0].status, 'succeeded');
+      assert.ok(tcRes.data.replacements[0].newUrl.includes('1NewPlotDoorLink'));
+      assert.ok(tcRes.data.replacements[0].message.includes('清理广告已跳过'), 'Must clearly notify user that ad cleaning was skipped');
+      assert.ok(tcRes.data.replacements[0].message.includes('132'), 'Must mention errno 132 reason');
+      clearBaiduCookieCache();
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

@@ -328,29 +328,38 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
 
       itemSteps.push(makeStep('转存到我的网盘', 'done', `已转存 ${allTransferred.length} 项到「${effectiveAccount.name}」的 ${savedFolderPath}`));
 
-      // Clean ads
+      // Clean ads (non-fatal: files are already saved to user's drive; never abort transfer/share if Baidu errno 132 blocks delete)
       let adsRemovedCount = 0;
       const removedAdNames: string[] = [];
+      let adCleanSkippedNote = '';
       if (req.options.cleanAds) {
         const nonDirItems = allTransferred.filter((f) => !f.isDir);
         const adFiles = allTransferred.filter((f) => detectAdFile(f, settings).isAd);
         if (adFiles.length > 0 && nonDirItems.length > 0 && adFiles.length >= nonDirItems.length) {
           itemSteps.push(makeStep('清理他人广告', 'done', '检测到该分享本身即为主资源文件，已自动保护主文件免受误删'));
         } else if (adFiles.length > 0) {
-          if (isSandbox) {
-            sandbox.deleteSandboxFiles(effectiveAccount.id, adFiles.map((f) => f.id));
-          } else if (effectiveAccount.driveType === 'quark') {
-            await quarkClient.deleteQuarkFiles(effectiveAccount.cookie, adFiles.map((f) => f.id));
-          } else if (effectiveAccount.driveType === 'baidu') {
-            await baiduClient.deleteBaiduFiles(effectiveAccount.cookie, adFiles.map((f) => f.path));
+          try {
+            if (isSandbox) {
+              sandbox.deleteSandboxFiles(effectiveAccount.id, adFiles.map((f) => f.id));
+            } else if (effectiveAccount.driveType === 'quark') {
+              await quarkClient.deleteQuarkFiles(effectiveAccount.cookie, adFiles.map((f) => f.id));
+            } else if (effectiveAccount.driveType === 'baidu') {
+              await baiduClient.deleteBaiduFiles(effectiveAccount.cookie, adFiles.map((f) => f.path));
+            }
+            adsRemovedCount = adFiles.length;
+            removedAdNames.push(...adFiles.map((f) => f.name));
+            const removedSet = new Set(adFiles.map((f) => f.id));
+            savedFiles = savedFiles.filter((f) => !removedSet.has(f.id));
+            savedTopFids = savedTopFids.filter((id) => !removedSet.has(id));
+            allTransferred = allTransferred.filter((f) => !removedSet.has(f.id));
+            itemSteps.push(makeStep('清理他人广告', 'done', `自动删掉 ${adsRemovedCount} 个广告文件`));
+          } catch (cleanErr: any) {
+            const rawReason = String(cleanErr?.message || '删除接口受限');
+            adCleanSkippedNote = /132|安全验证/.test(rawReason)
+              ? '清理广告已跳过（百度触发删除安全验证 errno: 132，文件已完整转存，可在网盘内完成删除验证后再清广告）'
+              : `清理广告已跳过（${rawReason}），文件已完整转存`;
+            itemSteps.push(makeStep('清理他人广告', 'skipped', adCleanSkippedNote));
           }
-          adsRemovedCount = adFiles.length;
-          removedAdNames.push(...adFiles.map((f) => f.name));
-          const removedSet = new Set(adFiles.map((f) => f.id));
-          savedFiles = savedFiles.filter((f) => !removedSet.has(f.id));
-          savedTopFids = savedTopFids.filter((id) => !removedSet.has(id));
-          allTransferred = allTransferred.filter((f) => !removedSet.has(f.id));
-          itemSteps.push(makeStep('清理他人广告', 'done', `自动删掉 ${adsRemovedCount} 个广告文件`));
         } else {
           itemSteps.push(makeStep('清理他人广告', 'done', '扫描完成，目录干净无广告'));
         }
@@ -567,11 +576,12 @@ export async function runMobilePipeline(req: PipelineRunRequest): Promise<Pipeli
       if (promoInsertedName) totalPromoInserted++;
       totalRenamed += renamedCount;
 
-      const itemMessage = !req.options.createShare
+      const baseMessage = !req.options.createShare
         ? `文件已成功转存到「${effectiveAccount.name}」的 ${savedFolderPath}（仅转存模式）`
         : shareDegraded
         ? `文件已成功转存到目标目录 ${savedFolderPath}，但生成分享链接受限：${shareErrorMessage}`
         : '转链完成！已生成你的专属分享链接';
+      const itemMessage = adCleanSkippedNote ? `${baseMessage}；注：${adCleanSkippedNote}` : baseMessage;
 
       store.transferRecords.unshift({
         id: genId('tr'),
