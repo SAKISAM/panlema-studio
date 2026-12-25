@@ -303,7 +303,13 @@ export const api = {
     accountId: string;
     targetDirPath: string;
     targetDirId?: string;
-    files: Array<{ name: string; sizeBytes?: number; mimeType?: string; content?: string }>;
+    files: Array<{
+      name: string;
+      sizeBytes?: number;
+      mimeType?: string;
+      content?: string;
+      contentBase64?: string;
+    }>;
   }) {
     return request<{ records: UploadRecord[]; message: string }>('/api/uploads', {
       method: 'POST',

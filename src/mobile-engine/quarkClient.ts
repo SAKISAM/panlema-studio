@@ -423,9 +423,8 @@ export async function uploadQuarkBytes(
   mimeType = 'application/octet-stream',
   opts: { accountId?: string; parentPath?: string } = {}
 ): Promise<DriveFileItem> {
-  if (bytes.length === 0) throw new MobileFriendlyError('上传文件内容不能为空', 400);
-  if (bytes.length > 10 * 1024 * 1024) {
-    throw new MobileFriendlyError('直传单文件最大支持 10 MB', 400);
+  if (bytes.length > 25 * 1024 * 1024) {
+    throw new MobileFriendlyError('本地直传单文件最大支持 25 MB', 400);
   }
 
   const accountId = opts.accountId || '';
@@ -470,7 +469,7 @@ export async function uploadQuarkBytes(
     throw new MobileFriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
   }
 
-  if (!hashRes.data?.data?.finish) {
+  if (!hashRes.data?.data?.finish && bytes.length > 0) {
     const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
     const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
     const uploadedParts: Array<{ partNumber: number; etag: string }> = [];

@@ -18,7 +18,10 @@ const targetDirId = ref('');
 const selectedAccount = computed(
   () => accounts.value.find((a) => a.id === targetAccountId.value) || null
 );
-const pendingFiles = ref<Array<{ name: string; sizeBytes: number; mimeType: string; content?: string }>>([]);
+const pendingFiles = ref<
+  Array<{ name: string; sizeBytes: number; mimeType: string; content?: string; contentBase64?: string }>
+>([]);
+const MAX_DIRECT_UPLOAD_BYTES = 25 * 1024 * 1024;
 const rawRecords = ref<UploadRecord[]>([]);
 const records = computed(() => filterDemoList(rawRecords.value));
 const uploading = ref(false);
@@ -47,25 +50,49 @@ async function loadData() {
   }
 }
 
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(`读取文件「${file.name}」失败`));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function handleFileSelect(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const list = input.files;
   if (!list) return;
   for (let i = 0; i < list.length; i++) {
     const f = list[i];
+    if (f.size > MAX_DIRECT_UPLOAD_BYTES) {
+      toast.error(`「${f.name}」超过 25 MB 直传上限，大体积文件请使用网盘官方客户端上传`);
+      continue;
+    }
+    const isText =
+      f.type.startsWith('text/') || /\.(txt|md|json|csv|srt|ass|log|xml)$/i.test(f.name);
     let content: string | undefined;
-    if (f.size <= 4 * 1024 * 1024 && (f.type.startsWith('text/') || /\.(txt|md|json|csv|srt|ass|log|xml)$/i.test(f.name))) {
-      try {
+    let contentBase64: string | undefined;
+    try {
+      if (isText) {
         content = await f.text();
-      } catch {
-        // ignore read failure
+      } else {
+        contentBase64 = await readFileAsBase64(f);
       }
+    } catch (err: any) {
+      toast.error(err?.message || `读取文件「${f.name}」失败`);
+      continue;
     }
     pendingFiles.value.push({
       name: f.name,
-      sizeBytes: f.size || 1024,
-      mimeType: f.type || 'text/plain',
+      sizeBytes: f.size,
+      mimeType: f.type || (isText ? 'text/plain' : 'application/octet-stream'),
       content,
+      contentBase64,
     });
   }
   input.value = '';
@@ -75,14 +102,15 @@ function addPresetPromoFiles() {
   pendingFiles.value.push(
     {
       name: '防失联·免费领更多好资源.txt',
-      sizeBytes: 512,
+      sizeBytes: 96,
       mimeType: 'text/plain',
       content: '欢迎收藏我们的精选资源更新页，链接失效私信补链！',
     },
     {
-      name: '2026精选资源索引目录.pdf',
-      sizeBytes: 3_840_000,
-      mimeType: 'application/pdf',
+      name: '2026精选资源索引目录.txt',
+      sizeBytes: 120,
+      mimeType: 'text/plain',
+      content: '【2026 精选资源索引】\n1. AI 效率工具合集\n2. 考研考公真题包\n3. 持续更新防失联说明',
     }
   );
   toast.info('已添加 2 个演示上传文件到待传队列');
@@ -181,7 +209,7 @@ onMounted(() => {
       <label class="block rounded-2xl border-2 border-dashed border-[#D8D2C7] hover:border-blue-400 bg-[#FAF9F6] p-6 text-center cursor-pointer transition">
         <FileUp class="w-8 h-8 text-blue-600 mx-auto mb-2" />
         <div class="font-bold text-sm text-slate-800">选择文件，可多选</div>
-        <div class="text-xs text-slate-400 mt-1">文档、图片、视频、压缩包</div>
+        <div class="text-xs text-slate-400 mt-1">支持图片、文档、PDF、压缩包、文本等任意文件（单文件 ≤ 25 MB 真实直传云端）</div>
         <input type="file" multiple class="hidden" @change="handleFileSelect" />
       </label>
 

@@ -449,6 +449,16 @@ function insertExistingTemplateIntoText(tpl: PromoTemplate) {
   toast.success(`已在正文中插入「${tpl.fileName || tpl.name}」`);
 }
 
+function removeAssetReferencesFromContent(assetId: string) {
+  if (!assetId) return;
+  const escaped = assetId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\[图片:(?:[^\\]|]*\\|)?${escaped}\\]\\n?`, 'g');
+  content.value = String(content.value || '')
+    .replace(re, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function removeInlineImageByOccurrence(targetIdx: number) {
   let occ = 0;
   const next = String(content.value || '').replace(/\[图片:[^\]]+\]\n?/g, (full) => {
@@ -457,6 +467,44 @@ function removeInlineImageByOccurrence(targetIdx: number) {
     return keep ? full : '';
   });
   content.value = next.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+async function deleteInlineImageCompletely(assetId: string, label?: string) {
+  removeAssetReferencesFromContent(assetId);
+  const matchingTpl = templates.value.find((t) => t.type === 'image' && t.imageAssetId === assetId);
+  if (matchingTpl) {
+    await deleteImageTemplate(matchingTpl);
+  } else {
+    selectedImageIds.value = selectedImageIds.value.filter((id) => id !== assetId);
+    await api.deletePromoAsset(assetId).catch(() => {});
+    const nextUrls = { ...uploadedPreviewUrls.value };
+    delete nextUrls[assetId];
+    uploadedPreviewUrls.value = nextUrls;
+    toast.success(`已彻底删除图片「${label || assetId}」`);
+  }
+}
+
+async function cleanupUnusedPromoImages() {
+  const curContent = String(content.value || '');
+  const unused = imageTemplates.value.filter((tpl) => {
+    if (!tpl.imageAssetId) return false;
+    if (tpl.isDefault) return false;
+    if (curContent.includes(tpl.imageAssetId)) return false;
+    return true;
+  });
+  if (unused.length === 0) {
+    toast.info('当前没有可清理的闲置图片（默认图与正文已引用图片已自动保留）');
+    return;
+  }
+  const removeIds = new Set(unused.map((u) => u.id));
+  const removeAssetIds = new Set(unused.map((u) => u.imageAssetId!).filter(Boolean));
+  for (const assetId of removeAssetIds) {
+    await api.deletePromoAsset(assetId).catch(() => {});
+  }
+  templates.value = templates.value.filter((t) => !removeIds.has(t.id));
+  selectedImageIds.value = selectedImageIds.value.filter((id) => !removeAssetIds.has(id));
+  await api.updateSettings({ promoTemplates: templates.value });
+  toast.success(`已清理 ${unused.length} 张未使用的推广图片`);
 }
 
 async function handleImageFiles(fileList: FileList | File[]) {
@@ -551,7 +599,11 @@ async function saveTemplateFileName(tpl: PromoTemplate) {
 async function deleteImageTemplate(tpl: PromoTemplate) {
   templates.value = templates.value.filter((t) => t.id !== tpl.id);
   if (tpl.imageAssetId) {
+    removeAssetReferencesFromContent(tpl.imageAssetId);
     selectedImageIds.value = selectedImageIds.value.filter((id) => id !== tpl.imageAssetId);
+    const nextUrls = { ...uploadedPreviewUrls.value };
+    delete nextUrls[tpl.imageAssetId];
+    uploadedPreviewUrls.value = nextUrls;
     await api.deletePromoAsset(tpl.imageAssetId).catch(() => {});
   }
   await api.updateSettings({ promoTemplates: templates.value });
@@ -990,19 +1042,51 @@ onMounted(async () => {
               </div>
             </div>
 
-            <!-- Quick insert chips from already uploaded promo images -->
-            <div v-if="imageTemplates.length > 0" class="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span class="text-slate-400 font-semibold">已传图片：</span>
-              <button
-                v-for="imgTpl in imageTemplates.slice(0, 6)"
-                :key="`quick-${imgTpl.id}`"
-                type="button"
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold transition"
-                @click="insertExistingTemplateIntoText(imgTpl)"
-              >
-                <ImageIcon class="w-3 h-3 text-amber-600" />
-                + {{ imgTpl.fileName }}
-              </button>
+            <!-- Quick insert & delete chips from already uploaded promo images -->
+            <div v-if="imageTemplates.length > 0" class="rounded-xl bg-amber-50/40 border border-amber-200/80 p-2.5 space-y-2 text-[11px]" data-testid="promo-inline-image-library">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-slate-600 font-bold">已传图片（{{ imageTemplates.length }} 张 · 点图片插入正文，点 × 彻底删除）：</span>
+                <button
+                  v-if="imageTemplates.length >= 2"
+                  type="button"
+                  data-testid="promo-cleanup-unused-images-btn"
+                  class="text-rose-600 hover:underline font-bold shrink-0 inline-flex items-center gap-0.5"
+                  @click="cleanupUnusedPromoImages"
+                >
+                  <Trash2 class="w-3 h-3" /> 清理未用图片
+                </button>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 max-h-32 overflow-y-auto">
+                <div
+                  v-for="imgTpl in imageTemplates"
+                  :key="`quick-${imgTpl.id}`"
+                  class="inline-flex items-center rounded-lg bg-white border border-amber-200 overflow-hidden shadow-2xs"
+                >
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 hover:bg-amber-50 text-amber-950 font-bold transition"
+                    :title="`插入「${imgTpl.fileName}」到正文`"
+                    @click="insertExistingTemplateIntoText(imgTpl)"
+                  >
+                    <img
+                      :src="imgTpl.imageUrl || `/api/promo/assets/${imgTpl.imageAssetId}`"
+                      :alt="imgTpl.fileName"
+                      class="w-5 h-5 rounded object-cover border border-amber-200/80 shrink-0 bg-[#FAF9F6]"
+                    />
+                    <span class="max-w-[130px] truncate">+ {{ imgTpl.fileName }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :data-testid="`delete-inline-img-${imgTpl.imageAssetId}`"
+                    class="px-1.5 py-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border-l border-amber-200/80 transition"
+                    :title="`彻底删除图片「${imgTpl.fileName}」`"
+                    :aria-label="`删除图片 ${imgTpl.fileName}`"
+                    @click="deleteImageTemplate(imgTpl)"
+                  >
+                    <X class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div class="relative">
@@ -1048,14 +1132,21 @@ onMounted(async () => {
                       :alt="blk.label"
                       class="max-h-48 max-w-[260px] rounded-xl border border-slate-200 shadow-xs object-contain bg-white"
                     />
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center justify-center gap-2">
                       <span class="text-[11px] text-slate-400">{{ blk.label }}</span>
                       <button
                         type="button"
-                        class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition"
+                        class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition"
                         @click="removeInlineImageByOccurrence(blk.occurrenceIdx)"
                       >
-                        <X class="w-3 h-3" /> 移除此图
+                        <X class="w-3 h-3" /> 仅移出正文
+                      </button>
+                      <button
+                        type="button"
+                        class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition"
+                        @click="deleteInlineImageCompletely(blk.assetId, blk.label)"
+                      >
+                        <Trash2 class="w-3 h-3" /> 彻底删除原图
                       </button>
                     </div>
                   </div>

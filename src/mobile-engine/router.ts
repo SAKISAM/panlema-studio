@@ -6,7 +6,7 @@ import type {
   SmartOrganizePlanItem,
 } from '@shared/types';
 import * as baiduClient from './baiduClient';
-import { utf8ToUint8 } from './cryptoUtils';
+import { base64ToUint8, utf8ToUint8 } from './cryptoUtils';
 import {
   controlMobileCrossTransferJob,
   createMobileUcFolder,
@@ -2133,27 +2133,52 @@ export async function handleMobileApiRequest(
     if (method === 'GET' && path === '/api/uploads') return ok({ records: store.uploads });
     if (method === 'POST' && path === '/api/uploads') {
       const acc = findAccount(String(body?.accountId || ''));
-      const targetDirPath = String(body?.targetDirPath || '/');
+      const targetDirPath = String(body?.targetDirPath || '/').trim() || '/';
       const files: any[] = Array.isArray(body?.files) ? body.files : [];
+      if (files.length === 0) {
+        throw new MobileFriendlyError('请先选择至少一个要上传的文件', 400);
+      }
       const created = [];
 
       let quarkDirFid = String(body?.targetDirId || '');
-      if (acc.mode === 'real' && acc.driveType === 'quark' && (!quarkDirFid || quarkDirFid === 'root')) {
-        const ensured = await quarkClient.ensureQuarkFolderPath(acc.cookie, acc.id, targetDirPath);
-        quarkDirFid = ensured.fid;
-      } else if (acc.mode === 'real' && acc.driveType === 'baidu') {
-        await baiduClient.ensureBaiduFolderPath(acc.cookie, acc.id, targetDirPath);
+      let resolvedDirPath = targetDirPath;
+      if (acc.mode === 'real') {
+        if (acc.driveType !== 'quark' && acc.driveType !== 'baidu') {
+          throw new MobileFriendlyError(
+            '当前真实账号本地直传支持夸克网盘与百度网盘，其他网盘请使用对应官方 App 上传',
+            400
+          );
+        }
+        const hasAllPayloads = files.every(
+          (f) => typeof f.contentBase64 === 'string' || typeof f.content === 'string'
+        );
+        if (!hasAllPayloads) {
+          throw new MobileFriendlyError(
+            '未读取到文件内容，请重新选择本地文件（单文件 ≤ 25 MB），本系统绝不伪造上传成功',
+            400
+          );
+        }
+        if (acc.driveType === 'quark') {
+          if (!quarkDirFid || quarkDirFid === 'root') {
+            const ensured = await quarkClient.ensureQuarkFolderPath(acc.cookie, acc.id, targetDirPath);
+            quarkDirFid = ensured.fid;
+            resolvedDirPath = ensured.path;
+          }
+        } else if (acc.driveType === 'baidu') {
+          const ensured = await baiduClient.ensureBaiduFolderPath(acc.cookie, acc.id, targetDirPath);
+          resolvedDirPath = ensured.path;
+        }
       }
 
       for (const f of files) {
-        const fName = String(f.name || '未命名文件');
+        const fName = String(f.name || '未命名文件').trim() || '未命名文件';
         const fMime = String(f.mimeType || 'application/octet-stream');
         let status: 'success' | 'failed' = 'success';
         let msg = '已上传完成';
-        let actualSize = Number(f.sizeBytes || 0);
+        let actualSize = Math.max(0, Number(f.sizeBytes || 0));
 
         if (acc.mode === 'sandbox') {
-          const dest = sandbox.ensureSandboxFolderPath(acc.id, targetDirPath);
+          const dest = sandbox.ensureSandboxFolderPath(acc.id, resolvedDirPath);
           sandbox.createSandboxFile({
             accountId: acc.id,
             parentId: dest.id,
@@ -2163,20 +2188,26 @@ export async function handleMobileApiRequest(
             mimeType: fMime,
             content: typeof f.content === 'string' ? f.content : undefined,
           });
-        } else if (typeof f.content === 'string' && f.content.length > 0) {
-          const bytes = utf8ToUint8(f.content);
+          msg = `已上传至体验沙盒 ${dest.path}`;
+        } else {
+          const bytes =
+            typeof f.contentBase64 === 'string'
+              ? base64ToUint8(f.contentBase64)
+              : utf8ToUint8(String(f.content ?? ''));
           actualSize = bytes.length;
           if (acc.driveType === 'quark') {
-            await quarkClient.uploadQuarkBytes(acc.cookie, quarkDirFid || '0', fName, bytes, fMime, {
+            const up = await quarkClient.uploadQuarkBytes(acc.cookie, quarkDirFid || '0', fName, bytes, fMime, {
               accountId: acc.id,
-              parentPath: targetDirPath,
+              parentPath: resolvedDirPath,
             });
-            msg = `已真实直传至夸克网盘 ${targetDirPath}`;
+            actualSize = up.sizeBytes;
+            msg = `已真实直传至夸克网盘 ${up.path}`;
           } else if (acc.driveType === 'baidu') {
-            await baiduClient.uploadBaiduBytes(acc.cookie, targetDirPath, fName, bytes, fMime, {
+            const up = await baiduClient.uploadBaiduBytes(acc.cookie, resolvedDirPath, fName, bytes, fMime, {
               accountId: acc.id,
             });
-            msg = `已真实直传至百度网盘 ${targetDirPath}`;
+            actualSize = up.sizeBytes;
+            msg = `已真实直传至百度网盘 ${up.path}`;
           }
         }
 
@@ -2185,7 +2216,7 @@ export async function handleMobileApiRequest(
           accountId: acc.id,
           accountName: acc.name,
           driveType: acc.driveType,
-          targetDirPath,
+          targetDirPath: resolvedDirPath,
           fileName: fName,
           sizeBytes: actualSize,
           mimeType: fMime,
@@ -2198,7 +2229,7 @@ export async function handleMobileApiRequest(
       }
       store.uploads.unshift(...created);
       persistMobileStore();
-      return ok({ records: created, message: `已上传 ${created.length} 个文件` }, 201);
+      return ok({ records: created, message: `已真实上传 ${created.length} 个文件至 ${resolvedDirPath}` }, 201);
     }
     const delUploadMatch = path.match(/^\/api\/uploads\/([^/]+)$/);
     if (method === 'DELETE' && delUploadMatch) {

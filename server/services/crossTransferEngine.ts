@@ -20,6 +20,23 @@ import { getAccountRow, saveTaskRecord, type AccountRow } from './pipeline.js';
 
 export const REAL_CROSS_SUPPORTED_DRIVES = new Set<DriveType>(['quark', 'uc', 'baidu']);
 
+// Persist any auto-refreshed Desktop Baidu STOKEN cookie back to SQLite accounts table
+baiduAdapter.setDesktopBaiduCookieRefreshListener((oldCookie, newCookie) => {
+  try {
+    const rows = db
+      .prepare(`SELECT id, cookie FROM accounts WHERE drive_type = 'baidu' AND mode = 'real'`)
+      .all() as Array<{ id: string; cookie: string }>;
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      if (row.cookie && row.cookie.trim() === oldCookie.trim()) {
+        db.prepare(`UPDATE accounts SET cookie = ?, updated_at = ? WHERE id = ?`).run(newCookie, now, row.id);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+});
+
 interface ActiveJobRuntime {
   paused: boolean;
   controllers: Set<AbortController>;
@@ -1028,6 +1045,19 @@ export async function startCrossTransferJob(params: {
   assertAccountCrossTransferSupported(src, '来源');
   assertAccountCrossTransferSupported(dst, '目标');
 
+  if (dst.mode === 'real' && dst.drive_type === 'baidu') {
+    const ensured = await baiduAdapter.ensureDesktopBaiduWriteSession(dst.cookie);
+    if (ensured.refreshedCookie && ensured.refreshedCookie !== dst.cookie) {
+      dst.cookie = ensured.refreshedCookie;
+    }
+  }
+  if (src.mode === 'real' && src.drive_type === 'baidu') {
+    const ensured = await baiduAdapter.ensureDesktopBaiduWriteSession(src.cookie);
+    if (ensured.refreshedCookie && ensured.refreshedCookie !== src.cookie) {
+      src.cookie = ensured.refreshedCookie;
+    }
+  }
+
   const resolvedSelection = await resolveSelectedSourceItems(src, fileIds, sourceItems);
   if (resolvedSelection.length === 0) {
     throw new FriendlyError('未能定位选中的来源文件或文件夹，请刷新源目录列表后重试', 400);
@@ -1173,6 +1203,19 @@ export async function controlCrossTransferJob(
     }
     assertAccountCrossTransferSupported(src, '来源');
     assertAccountCrossTransferSupported(dst, '目标');
+
+    if (dst.mode === 'real' && dst.drive_type === 'baidu') {
+      const ensured = await baiduAdapter.ensureDesktopBaiduWriteSession(dst.cookie);
+      if (ensured.refreshedCookie && ensured.refreshedCookie !== dst.cookie) {
+        dst.cookie = ensured.refreshedCookie;
+      }
+    }
+    if (src.mode === 'real' && src.drive_type === 'baidu') {
+      const ensured = await baiduAdapter.ensureDesktopBaiduWriteSession(src.cookie);
+      if (ensured.refreshedCookie && ensured.refreshedCookie !== src.cookie) {
+        src.cookie = ensured.refreshedCookie;
+      }
+    }
 
     const items: CrossTransferFileProgress[] = currentJob.items.map((it) => {
       if (action === 'retry' && (it.status === 'failed' || it.status === 'transferring')) {

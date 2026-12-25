@@ -3584,6 +3584,101 @@ async function runUnitTests() {
       clearBaiduCookieCache();
     });
 
+    // ── 31. Real binary local upload (contentBase64) & strict anti-fake-upload guard + promo asset deletion ──
+    await test('手机端本地上传支持真实二进制文件（图片/PDF）直传网盘、严禁缺内容伪造成功，且支持彻底删除推广插图', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+      const { clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+
+      let uploadedToBaiduPath = '';
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) return jsonResp({ errno: 0, used: 100, total: 1e12 });
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) return jsonResp({ netdisk_name: 'Simon_L' });
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) return jsonResp({ errno: 0, result: { bdstoken: 'tok_upl' } });
+          if (opts.url.includes('pan.baidu.com/api/list')) return jsonResp({ errno: 0, list: [] });
+          if (opts.url.includes('pan.baidu.com/api/precreate')) return jsonResp({ errno: 0, uploadid: 'up_bin_1', return_type: 2, block_list: [] });
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            const m = String(opts.body || '').match(/path=([^&]+)/);
+            if (m) uploadedToBaiduPath = decodeURIComponent(m[1]);
+            return jsonResp({ errno: 0, fs_id: 889911, path: uploadedToBaiduPath || '/来自：分享/poster.png', size: 12 });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=ok_u; STOKEN=ok_u' }),
+      });
+
+      // 1) Missing payload on real account MUST fail (never fake success!)
+      const badUpl = await handleMobileApiRequest('/api/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bAcc.data.account.id,
+          targetDirPath: '/来自：分享',
+          files: [{ name: 'ghost.pdf', sizeBytes: 2048, mimeType: 'application/pdf' }],
+        }),
+      });
+      assert.equal(badUpl.status, 400, 'Must reject upload with missing file bytes instead of faking success');
+
+      // 2) Real binary base64 upload MUST actually upload to Baidu target folder
+      const fakePngBase64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]).toString('base64');
+      const okUpl = await handleMobileApiRequest('/api/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bAcc.data.account.id,
+          targetDirPath: '/来自：分享',
+          files: [{ name: 'poster.png', sizeBytes: 12, mimeType: 'image/png', contentBase64: fakePngBase64 }],
+        }),
+      });
+      assert.equal(okUpl.status, 201);
+      assert.equal(uploadedToBaiduPath, '/来自：分享/poster.png');
+      assert.ok(okUpl.data.records[0].message.includes('真实直传至百度网盘'));
+
+      // 3) Upload & delete promo image asset cleanly
+      const imgUp = await handleMobileApiRequest('/api/promo/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: 'qr.png',
+          base64: `data:image/png;base64,${fakePngBase64}`,
+          mimeType: 'image/png',
+          saveAsTemplate: true,
+        }),
+      });
+      assert.equal(imgUp.status, 201);
+      const assetId = imgUp.data.assetId;
+      const delRes = await handleMobileApiRequest(`/api/promo/assets/${encodeURIComponent(assetId)}`, {
+        method: 'DELETE',
+      });
+      assert.equal(delRes.status, 200);
+      assert.equal(delRes.data.ok, true);
+      clearBaiduCookieCache();
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

@@ -964,9 +964,6 @@ export async function uploadFile(
   if (Buffer.isBuffer(source)) {
     rawBuffer = source;
     totalSize = source.length;
-    if (totalSize === 0) {
-      throw new FriendlyError('上传文件内容不能为空', 400);
-    }
     md5 = crypto.createHash('md5').update(source).digest('hex');
     sha1 = crypto.createHash('sha1').update(source).digest('hex');
   } else {
@@ -980,9 +977,6 @@ export async function uploadFile(
       md5 = source.md5 || hashes.md5;
       sha1 = source.sha1 || hashes.sha1;
       totalSize = source.sizeBytes ?? hashes.size;
-    }
-    if (totalSize === 0) {
-      throw new FriendlyError('上传文件内容不能为空', 400);
     }
   }
 
@@ -1017,7 +1011,7 @@ export async function uploadFile(
     1024 * 1024,
     Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
   );
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / partSize));
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / partSize));
 
   const hashRes = await fetchJson(`${QUARK_BASE}/file/update/hash?pr=ucpro&fr=pc`, {
     method: 'POST',
@@ -1030,7 +1024,7 @@ export async function uploadFile(
     throw new FriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
   }
 
-  if (!hashRes.data?.data?.finish) {
+  if (!hashRes.data?.data?.finish && totalSize > 0) {
     const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
     const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
     const uploadedParts: Array<{ partNumber: number; etag: string }> = [];

@@ -230,7 +230,7 @@ apiRouter.post(
     const driveType = String(req.body?.driveType || 'quark') as DriveType;
     const mode = req.body?.mode === 'real' ? 'real' : 'sandbox';
     const customName = String(req.body?.name || '').trim();
-    const cookie = String(req.body?.cookie || '').trim();
+    let cookie = String(req.body?.cookie || '').trim();
 
     if (mode === 'sandbox') {
       const id = sandbox.createSandboxAccount(driveType, customName);
@@ -266,8 +266,10 @@ apiRouter.post(
         statusMessage = check.message;
       }
     } else if (driveType === 'baidu') {
+      baiduAdapter.clearDesktopBaiduCookieCache();
       const check = await baiduAdapter.verifyAccount(cookie);
       if (check.ok) {
+        cookie = baiduAdapter.resolveDesktopBaiduCookie(cookie) || cookie;
         nickname = check.nickname;
         usedBytes = check.usedBytes;
         totalBytes = check.totalBytes;
@@ -355,6 +357,10 @@ apiRouter.post(
       ok = r.ok;
       message = r.message;
       if (r.ok) {
+        const refreshed = baiduAdapter.resolveDesktopBaiduCookie(account.cookie);
+        if (refreshed && refreshed !== account.cookie) {
+          db.prepare('UPDATE accounts SET cookie = ?, updated_at = ? WHERE id = ?').run(refreshed, now, account.id);
+        }
         nickname = r.nickname;
         usedBytes = r.usedBytes;
         totalBytes = r.totalBytes;
