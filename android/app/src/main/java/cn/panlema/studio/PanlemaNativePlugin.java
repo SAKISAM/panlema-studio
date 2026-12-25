@@ -871,6 +871,7 @@ public class PanlemaNativePlugin extends Plugin {
                     ? new LinkedHashMap<>()
                     : collectProviderCookies(provider, null);
             final String initialResidualBduss = initialResidualCookies.get("BDUSS");
+            final String initialResidualStoken = initialResidualCookies.get("STOKEN");
             final String initialResidualPus = initialResidualCookies.get("__pus");
 
             final Runnable checkCookieStatus = () -> {
@@ -885,6 +886,13 @@ public class PanlemaNativePlugin extends Plugin {
                         && !initialResidualBduss.isEmpty()
                         && initialResidualBduss.equals(merged.get("BDUSS"))) {
                     return;
+                }
+                if ("baidu".equals(provider)
+                        && initialResidualStoken != null
+                        && !initialResidualStoken.isEmpty()
+                        && initialResidualStoken.equals(merged.get("STOKEN"))) {
+                    // Force fresh SSO hop instead of accepting stale pre-login HttpOnly STOKEN
+                    merged.remove("STOKEN");
                 }
                 if ("quark".equals(provider)
                         && initialResidualPus != null
@@ -1850,7 +1858,7 @@ public class PanlemaNativePlugin extends Plugin {
                 String k = p.substring(0, eq).trim();
                 String v = p.substring(eq + 1).trim();
                 if (k.isEmpty() || v.isEmpty()) continue;
-                if (skipStoken && "STOKEN".equalsIgnoreCase(k)) continue;
+                if (skipStoken && ("STOKEN".equalsIgnoreCase(k) || "STOKEN_BFESS".equalsIgnoreCase(k))) continue;
                 merged.put(k, v);
             }
         }

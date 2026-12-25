@@ -3286,6 +3286,118 @@ async function runUnitTests() {
       setBaiduCookieRefreshListener(null);
     });
 
+    // ── 28. 50% upload self-heal retry on precreate errno:-6 + diagnostic tag on hard failure ──
+    await test('百度 50% 写入阶段（precreate）遇到 errno:-6 自动二次续期重试，彻底失败时附带精准步骤/错误码标签', async () => {
+      const { uploadBaiduTempFile, clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+
+      let precreateCalls = 0;
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const ck = opts.headers?.Cookie || opts.headers?.cookie || '';
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return jsonResp({
+              errno: 0,
+              result: { bdstoken: ck.includes('FRESH_50_STOKEN') ? 'tok_fresh_50' : 'tok_stale_50' },
+            });
+          }
+          if (opts.url.includes('wappass.baidu.com/v3/login/api/auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?errno=0&stoken=fresh50' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main?errno=0')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: ['STOKEN=FRESH_50_STOKEN; Domain=.pan.baidu.com; Path=/; Secure; HttpOnly'],
+              data: '',
+            };
+          }
+          if (opts.url.includes('api/precreate')) {
+            precreateCalls++;
+            if (!ck.includes('FRESH_50_STOKEN')) {
+              return jsonResp({ errno: -6 });
+            }
+            return jsonResp({ errno: 0, uploadid: 'up_50_ok', return_type: 2, block_list: [] });
+          }
+          if (opts.url.includes('api/create')) {
+            assert.ok(ck.includes('FRESH_50_STOKEN'), 'create must use refreshed 50% STOKEN');
+            return jsonResp({ errno: 0, fs_id: 778899, path: '/盘了嘛/test.zip', size: 128 });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const uploaded = await uploadBaiduTempFile(
+        'BDUSS=ok_bduss; PTOKEN=ok_ptoken; STOKEN=STALE_50_STOKEN',
+        '/盘了嘛',
+        'test.zip',
+        { tempPath: '/virtual-sandbox/test.bin', sizeBytes: 128, blockMd5List: ['d41d8cd98f00b204e9800998ecf8427e'] }
+      );
+      assert.equal(precreateCalls, 2, 'Should auto-retry precreate once after refreshing STOKEN');
+      assert.equal(uploaded.path, '/盘了嘛/test.zip');
+
+      // When renewal cannot succeed (no PTOKEN), error MUST expose exact stage + errno + cookie flags
+      clearBaiduCookieCache();
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{"errno":0,"result":{"bdstoken":"tok1"}}' };
+          }
+          if (opts.url.includes('api/precreate')) {
+            return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{"errno":-6}' };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      await assert.rejects(
+        () =>
+          uploadBaiduTempFile(
+            'BDUSS=only_bduss; STOKEN=only_stoken',
+            '/盘了嘛',
+            'fail.zip',
+            { tempPath: '/virtual-sandbox/test.bin', sizeBytes: 128, blockMd5List: ['d41d8cd98f00b204e9800998ecf8427e'] }
+          ),
+        /\[precreate errno=-6 HTTP=200 B:1\/S:1\/P:0\]/
+      );
+      clearBaiduCookieCache();
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();

@@ -210,6 +210,7 @@ export async function handleMobileApiRequest(
           statusMessage = check.message;
         }
       } else if (driveType === 'baidu') {
+        baiduClient.clearBaiduCookieCache();
         const check = await baiduClient.verifyBaiduAccount(cookie);
         if (check.ok) {
           if (check.refreshedCookie) cookie = check.refreshedCookie;
