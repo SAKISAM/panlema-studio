@@ -32,6 +32,7 @@ import {
   PanelLeftOpen,
   ChevronDown,
   ChevronRight,
+  Menu,
   X,
   Send,
   BookMarked,
@@ -672,6 +673,15 @@ onUnmounted(() => {
       <!-- Global Top Header Bar (Desktop + Mobile) -->
       <header class="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAE6DF] px-3 sm:px-6 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 max-w-full overflow-x-clip">
         <div class="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            data-testid="mobile-menu-btn"
+            class="lg:hidden min-w-[44px] min-h-[44px] w-11 h-11 p-2 rounded-xl bg-[#FAF9F6] hover:bg-slate-100 border border-[#EAE6DF] text-slate-700 flex items-center justify-center shrink-0"
+            aria-label="打开完整菜单"
+            @click="openMobileDrawer"
+          >
+            <Menu class="w-5 h-5" />
+          </button>
           <BrandMark size="sm" badge class="lg:hidden shrink-0" />
           <div class="min-w-0">
             <h1 class="font-extrabold text-base sm:text-lg text-slate-900 truncate">{{ activePageTitle }}</h1>
