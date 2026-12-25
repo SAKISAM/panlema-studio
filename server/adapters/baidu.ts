@@ -1324,22 +1324,23 @@ export async function uploadFile(
     totalSize = source.sizeBytes ?? (await fs.promises.stat(filePath)).size;
   }
 
-  if (totalSize === 0) {
-    throw new FriendlyError('百度网盘上传文件内容不能为空', 400);
-  }
-
   const bdstoken = await getBdstoken(cookie, opts.signal);
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / BAIDU_PCS_BLOCK_SIZE));
+  const EMPTY_MD5 = 'd41d8cd98f00b204e9800998ecf8427e';
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / BAIDU_PCS_BLOCK_SIZE));
   const blockMd5List: string[] = [];
 
-  // Compute MD5 per 4MB block
-  for (let i = 0; i < chunksTotal; i++) {
-    const start = i * BAIDU_PCS_BLOCK_SIZE;
-    const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
-    const chunk = rawBuffer
-      ? rawBuffer.subarray(start, start + len)
-      : await readChunkRange(filePath, start, len);
-    blockMd5List.push(crypto.createHash('md5').update(chunk).digest('hex'));
+  if (totalSize === 0) {
+    blockMd5List.push(EMPTY_MD5);
+  } else {
+    // Compute MD5 per 4MB block
+    for (let i = 0; i < chunksTotal; i++) {
+      const start = i * BAIDU_PCS_BLOCK_SIZE;
+      const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
+      const chunk = rawBuffer
+        ? rawBuffer.subarray(start, start + len)
+        : await readChunkRange(filePath, start, len);
+      blockMd5List.push(crypto.createHash('md5').update(chunk).digest('hex'));
+    }
   }
 
   // 1. Precreate
@@ -1374,8 +1375,8 @@ export async function uploadFile(
   const uploadId = String(preData.uploadid || '');
   const uploadedBlockMd5s: string[] = [...blockMd5List];
 
-  // 2. Superfile2 chunk uploads (unless rapid upload return_type === 2)
-  if (preData.return_type !== 2) {
+  // 2. Superfile2 chunk uploads (unless rapid upload return_type === 2 or 0-byte empty file)
+  if (preData.return_type !== 2 && totalSize > 0) {
     if (!uploadId) {
       throw new FriendlyError(
         `百度网盘预上传未返回 uploadid（可能受百度 PCS 网页上传风控/签名边界限制）`,

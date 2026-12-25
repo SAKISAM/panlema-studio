@@ -893,11 +893,9 @@ export async function uploadQuarkTempFile(
   const parentPath = opts.parentPath || '/';
   const targetFid = parentFid === 'root' || !parentFid ? '0' : parentFid;
   const normalizedBase = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
-  const totalSize = Number(source.sizeBytes || 0);
-
-  if (totalSize <= 0) {
-    throw new MobileFriendlyError(`文件「${fileName}」大小为 0 字节，夸克网盘不支持上传空文件`, 400);
-  }
+  const totalSize = Math.max(0, Number(source.sizeBytes || 0));
+  const effectiveMd5 = totalSize === 0 ? 'd41d8cd98f00b204e9800998ecf8427e' : source.md5;
+  const effectiveSha1 = totalSize === 0 ? 'da39a3ee5e6b4b0d3255bfef95601890afd80709' : source.sha1;
 
   const now = Date.now();
   const preRes = await nativeJson(`${QUARK_BASE}/file/upload/pre?pr=ucpro&fr=pc`, {
@@ -929,19 +927,19 @@ export async function uploadQuarkTempFile(
     1024 * 1024,
     Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
   );
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / partSize));
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / partSize));
 
   const hashRes = await nativeJson(`${QUARK_BASE}/file/update/hash?pr=ucpro&fr=pc`, {
     method: 'POST',
     headers: buildHeaders(cookie, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ md5: source.md5, sha1: source.sha1, task_id: taskId }),
+    body: JSON.stringify({ md5: effectiveMd5, sha1: effectiveSha1, task_id: taskId }),
   });
 
   if (hashRes.data?.code !== 0) {
     throw new MobileFriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
   }
 
-  if (!hashRes.data?.data?.finish) {
+  if (!hashRes.data?.data?.finish && totalSize > 0) {
     const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
     const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
     const uploadedParts: Array<{ partNumber: number; etag: string }> = [];

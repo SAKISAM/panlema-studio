@@ -1454,18 +1454,17 @@ export async function uploadBaiduTempFile(
   const mimeType = opts.mimeType || 'application/octet-stream';
   const normalizedDir = normalizeBaiduDir(targetDirPath);
   const fullPath = normalizedDir === '/' ? `/${fileName}` : `${normalizedDir}/${fileName}`;
-  const totalSize = Number(source.sizeBytes || 0);
-
-  if (totalSize <= 0) {
-    throw new MobileFriendlyError(`文件「${fileName}」大小为 0 字节，百度网盘不支持上传空文件`, 400);
-  }
+  const totalSize = Math.max(0, Number(source.sizeBytes || 0));
+  const EMPTY_MD5 = 'd41d8cd98f00b204e9800998ecf8427e';
 
   let bdstoken = await getBaiduBdstoken(cookie);
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / BAIDU_PCS_BLOCK_SIZE));
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / BAIDU_PCS_BLOCK_SIZE));
   const blockMd5List =
-    Array.isArray(source.blockMd5List) && source.blockMd5List.length > 0
+    totalSize === 0
+      ? [EMPTY_MD5]
+      : Array.isArray(source.blockMd5List) && source.blockMd5List.length > 0
       ? source.blockMd5List
-      : Array.from({ length: chunksTotal }, () => 'd41d8cd98f00b204e9800998ecf8427e');
+      : Array.from({ length: chunksTotal }, () => EMPTY_MD5);
 
   const preBody = new URLSearchParams({
     path: fullPath,
@@ -1514,7 +1513,7 @@ export async function uploadBaiduTempFile(
   const uploadId = String(preData.uploadid || '');
   const uploadedBlockMd5s: string[] = [...blockMd5List];
 
-  if (preData.return_type !== 2) {
+  if (preData.return_type !== 2 && totalSize > 0) {
     if (!uploadId) {
       throw new MobileFriendlyError('百度网盘预上传未返回 uploadid，请检查账号登录状态', 400);
     }

@@ -3398,6 +3398,69 @@ async function runUnitTests() {
       clearBaiduCookieCache();
     });
 
+    // ── 29. Native 0-byte placeholder file upload to Baidu (skips superfile2, commits size=0 cleanly) ──
+    await test('百度 0 字节说明占位空文件原生直传（precreate size=0 + 跳过 superfile2 + create 落盘）', async () => {
+      const { uploadBaiduTempFile, clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+      let superfileCalled = false;
+      let createBodySeen = '';
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'tok_zero_ok' } });
+          }
+          if (opts.url.includes('api/precreate')) {
+            assert.ok(String(opts.body || '').includes('size=0'), 'precreate must pass size=0');
+            return jsonResp({ errno: 0, uploadid: 'up_zero_1', return_type: 1, block_list: [] });
+          }
+          if (opts.url.includes('superfile2')) {
+            superfileCalled = true;
+            return jsonResp({ error_code: 1 });
+          }
+          if (opts.url.includes('api/create')) {
+            createBodySeen = String(opts.body || '');
+            return jsonResp({
+              errno: 0,
+              fs_id: 1027557475428424,
+              path: '/黑猫/操作流程.txt',
+              size: 0,
+            });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const res = await uploadBaiduTempFile(
+        'BDUSS=ok_bduss; STOKEN=ok_stoken',
+        '/黑猫',
+        '操作流程.txt',
+        { tempPath: '/virtual-sandbox/empty.txt', sizeBytes: 0, blockMd5List: ['d41d8cd98f00b204e9800998ecf8427e'] }
+      );
+      assert.equal(superfileCalled, false, '0-byte file must skip superfile2 chunk upload');
+      assert.ok(createBodySeen.includes('size=0'), 'create must commit size=0');
+      assert.ok(createBodySeen.includes('d41d8cd98f00b204e9800998ecf8427e'), 'create must include empty MD5');
+      assert.equal(res.sizeBytes, 0);
+      assert.equal(res.path, '/黑猫/操作流程.txt');
+      clearBaiduCookieCache();
+    });
+
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
   } finally {
     server.close();
