@@ -538,7 +538,7 @@ onUnmounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="cross-transfer-view">
     <PageGuideBanner
       page-key="cross_transfer"
-      purpose="把文件从一个网盘搬到另一个网盘，经本机中转。"
+      purpose="支持夸克与百度网盘之间互相搬运文件，经本机中转。"
       :steps="['选来源网盘，勾选文件或文件夹', '选目标网盘和目录', '启动后在队列里查看进度，可暂停或重试']"
     />
 

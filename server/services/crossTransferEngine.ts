@@ -109,7 +109,7 @@ function assertAccountCrossTransferSupported(account: AccountRow, role: '来源'
   if (account.mode === 'sandbox') return;
   if (!REAL_CROSS_SUPPORTED_DRIVES.has(account.drive_type)) {
     throw new FriendlyError(
-      `${role}账号「${account.name}」（${DRIVE_NAMES[account.drive_type]}）暂不支持真实跨盘流式搬运；目前真实模式已支持夸克网盘、UC 网盘与百度网盘互传`,
+      `${role}账号「${account.name}」（${DRIVE_NAMES[account.drive_type]}）暂不支持真实跨盘流式搬运；目前真实模式已支持夸克网盘与百度网盘互传`,
       400
     );
   }

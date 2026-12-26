@@ -415,7 +415,7 @@ onMounted(() => {
         v-model="rawText"
         data-testid="raw-links-input"
         rows="5"
-        placeholder="群消息、小红书笔记或网盘链接，整段粘贴即可&#10;支持夸克、百度、阿里、迅雷、UC、天翼、移动、115"
+        placeholder="粘贴夸克或百度网盘分享链接（支持整段文案自动提取）"
         class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-4 text-sm sm:text-base text-slate-800 placeholder:text-slate-400 leading-relaxed focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
       />
 

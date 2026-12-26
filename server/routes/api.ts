@@ -423,7 +423,7 @@ apiRouter.get(
       files = await ucAdapter.listFiles(account.cookie, account.id, parentId, dirPath);
     } else {
       throw new FriendlyError(
-        `${DRIVE_NAMES[account.drive_type]}当前仅支持链接提取与测活，实时目录浏览请使用夸克、百度、UC 或体验沙盒账号`,
+        `${DRIVE_NAMES[account.drive_type]}暂不支持实时目录浏览，请使用夸克或百度网盘账号`,
         400
       );
     }

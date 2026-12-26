@@ -203,7 +203,7 @@ const handleCreateDirectory: AsyncHandler = async (req, res) => {
   }
 
   throw new FriendlyError(
-    '当前真实网盘暂不支持在线新建目录，请在夸克、UC、百度真实账号或对应官方客户端操作',
+    '当前真实网盘暂不支持在线新建目录，请使用夸克或百度网盘账号',
     400
   );
 };

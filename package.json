@@ -22,7 +22,7 @@
     "build:extension": "tsx scripts/build-extension.ts",
     "android:sync": "npm run build:web && npx cap sync android",
     "android:icons": "tsx scripts/generate-icons.ts",
-    "desktop:dev": "electron desktop/main.cjs",
+    "desktop:dev": "electron .",
     "desktop:pack:win": "electron-builder --win nsis --x64 --config electron-builder.yml --publish never",
     "desktop:pack:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --config electron-builder.yml --publish never",
     "desktop:pack:mac:all": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --x64 --config electron-builder.yml --publish never",

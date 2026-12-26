@@ -174,7 +174,7 @@ onMounted(() => {
           <textarea
             v-model="rawText"
             rows="6"
-            placeholder="每行一条，或整段粘贴"
+            placeholder="每行一条夸克或百度分享链接，或整段粘贴"
             class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             @blur="parseInput"
           />

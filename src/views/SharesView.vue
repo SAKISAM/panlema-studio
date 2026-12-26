@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { DriveType, PushDraftPayload, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
 import { isAndroidNative, nativeShareContent } from '@/mobile-engine/nativeBridge';
-import { DRIVE_LIST, DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
+import { CORE_DRIVE_LIST, DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -242,7 +242,7 @@ onMounted(() => {
     <div class="flex justify-end">
       <select v-model="driveFilter" class="px-3 py-1.5 rounded-xl border border-[#EAE6DF] bg-white text-xs font-bold">
         <option value="all">全部网盘</option>
-        <option v-for="d in DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
+        <option v-for="d in CORE_DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
       </select>
     </div>
 

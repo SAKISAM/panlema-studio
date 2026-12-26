@@ -825,7 +825,7 @@ async function handleCreateSandbox() {
               class="text-xs text-slate-500 hover:text-blue-600 font-semibold text-left sm:text-right"
               @click="switchTab('cookie')"
             >
-              想绑阿里 / 迅雷 / 115？点这里 →
+              想绑其他网盘？点这里 →
             </button>
           </div>
 

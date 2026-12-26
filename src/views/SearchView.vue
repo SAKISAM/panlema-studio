@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { DriveType, ResourceCatalogItem } from '@shared/types';
 import { api } from '@/api/client';
-import { DRIVE_LIST, DRIVE_MAP } from '@/constants/drives';
+import { CORE_DRIVE_LIST, DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -337,7 +337,7 @@ onMounted(async () => {
         </div>
         <select v-model="selectedDrive" class="px-4 py-3 rounded-2xl border border-[#DFDBD2] bg-white text-sm font-bold" @change="doSearch()">
           <option value="all">全部网盘</option>
-          <option v-for="d in DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
+          <option v-for="d in CORE_DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
         </select>
         <button
           type="button"

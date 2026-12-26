@@ -291,7 +291,7 @@ onMounted(() => {
               {{ item.shortName }} ×{{ item.count }}
             </span>
           </div>
-          <span v-else class="text-xs text-slate-400">群消息、公众号、小红书文案均可</span>
+          <span v-else class="text-xs text-slate-400">支持夸克、百度网盘链接原位替换</span>
         </div>
 
         <!-- Real-time Platform Mismatch Pre-Check Alert -->
@@ -326,7 +326,7 @@ onMounted(() => {
           v-model="rawText"
           data-testid="text-convert-input"
           rows="13"
-          placeholder="粘贴带网盘链接的整段文案"
+          placeholder="粘贴包含夸克或百度网盘链接的整段文案"
           class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-4 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
         />
       </section>

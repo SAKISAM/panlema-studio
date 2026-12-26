@@ -399,7 +399,7 @@ export async function handleMobileApiRequest(
       } else if (acc.driveType === 'baidu') {
         files = await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath);
       } else {
-        throw new MobileFriendlyError(`${DRIVE_NAMES[acc.driveType]}暂不支持实时目录浏览，请使用夸克、百度或 UC 网盘`, 400);
+        throw new MobileFriendlyError(`${DRIVE_NAMES[acc.driveType]}暂不支持实时目录浏览，请使用夸克或百度网盘`, 400);
       }
       const annotated = files.map((f) => {
         const ad = detectAdFile(f, store.settings);

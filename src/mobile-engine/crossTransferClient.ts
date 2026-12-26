@@ -403,7 +403,7 @@ function assertMobileCrossAccountSupported(acc: StoredAccountRecord, role: '来�
   if (acc.mode === 'sandbox') return;
   if (!MOBILE_REAL_CROSS_DRIVES.has(acc.driveType)) {
     throw new MobileFriendlyError(
-      `${role}账号「${acc.name}」（${DRIVE_NAMES[acc.driveType]}）暂不支持真实跨盘流式搬运；目前真实跨盘已支持夸克网盘、百度网盘与 UC 网盘互传`,
+      `${role}账号「${acc.name}」（${DRIVE_NAMES[acc.driveType]}）暂不支持真实跨盘流式搬运；目前真实跨盘已支持夸克网盘与百度网盘互传`,
       400
     );
   }

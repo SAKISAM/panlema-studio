@@ -467,10 +467,6 @@ onMounted(() => {
               <select v-model="driveType" class="w-full px-3 py-2.5 rounded-2xl border border-[#DFDBD2] bg-white text-xs sm:text-sm font-bold">
                 <option value="quark">夸克网盘</option>
                 <option value="baidu">百度网盘</option>
-                <option value="alipan">阿里云盘</option>
-                <option value="xunlei">迅雷云盘</option>
-                <option value="uc">UC网盘</option>
-                <option value="cloud189">天翼云盘</option>
               </select>
             </div>
           </div>
