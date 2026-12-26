@@ -762,7 +762,83 @@ async function runUnitTests() {
             return jsonResp({ errno: 0, result: { bdstoken: 'mob_bdstoken' } });
           }
           if (opts.url.includes('pan.baidu.com/api/create')) {
-            return jsonResp({ errno: 0, fs_id: 999, path: '/来自：分享' });
+            if (String(opts.body || '').includes('isdir=1')) {
+              const pMatch = decodeURIComponent(String(opts.body || '')).match(/path=([^&]+)/);
+              const createdPath = pMatch ? pMatch[1] : '/来自：分享';
+              return jsonResp({ errno: 0, fs_id: 999, path: createdPath });
+            }
+            const pMatch = decodeURIComponent(String(opts.body || '')).match(/path=([^&]+)/);
+            const filePath = pMatch ? pMatch[1] : '/手机跨盘/提示词优化文字版.docx';
+            return jsonResp({ errno: 0, fs_id: 1888, path: filePath, size: 11264 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            return jsonResp({ errno: 0, uploadid: 'mob_bd_upload_1', return_type: 1, block_list: [0] });
+          }
+          if (opts.url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return jsonResp({ servers: [{ server: 'https://nj02ct01.pcs.baidu.com' }] });
+          }
+          if (opts.url.includes('nj02ct01.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+            return jsonResp({ md5: 'mob_pcs_slice_md5_01' });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+            return jsonResp({ code: 0, data: {} }, 200, ['__puus=mob_refreshed_puus; Domain=.quark.cn; Path=/']);
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+            if (opts.url.includes('pdir_fid=q_mob_folder_test')) {
+              return jsonResp({
+                code: 0,
+                metadata: { _total: 1 },
+                data: {
+                  list: [
+                    {
+                      fid: 'q_mob_docx_1',
+                      file_name: '提示词优化文字版.docx',
+                      dir: false,
+                      file_type: 1,
+                      size: 24,
+                    },
+                  ],
+                },
+              });
+            }
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            return jsonResp({
+              code: 0,
+              data: [
+                {
+                  fid: 'q_mob_docx_1',
+                  file_name: '提示词优化文字版.docx',
+                  size: 24,
+                  download_url: 'https://dl-mob.quark.cn/redirect_file_1',
+                },
+              ],
+            });
+          }
+          if (opts.url === 'https://dl-mob.quark.cn/redirect_file_1') {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://cdn-mob.pds.quark.cn/real_docx_bytes' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url === 'https://cdn-mob.pds.quark.cn/real_docx_bytes') {
+            const cookieHdr = opts.headers?.Cookie || opts.headers?.cookie || '';
+            if (!cookieHdr.includes('__puus=mob_refreshed_puus')) {
+              return { status: 403, ok: false, finalUrl: opts.url, headers: {}, setCookies: [], data: '' };
+            }
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: { 'content-type': 'application/octet-stream' },
+              setCookies: [],
+              data: Buffer.from('Panlema Mobile Cross Doc').toString('base64'),
+            };
           }
           if (opts.url.includes('pan.baidu.com/api/list')) {
             return jsonResp({
@@ -807,32 +883,48 @@ async function runUnitTests() {
       assert.equal(quarkBind.status, 201);
       const mobQuarkId = quarkBind.data.account.id;
 
-      // 1) Real cross-transfer on Android MUST NOT fake success!
-      const fakeCheckJob = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+      // 1) Real streaming cross-transfer on Android (Quark folder -> Baidu dynamic PCS multipart upload)
+      const realMobJobRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
         method: 'POST',
         body: JSON.stringify({
           sourceAccountId: mobQuarkId,
           targetAccountId: mobBaiduId,
-          targetDirPath: '/跨盘',
-          fileIds: ['any_file_1'],
+          targetDirPath: '/手机跨盘接收',
+          fileIds: ['q_mob_folder_test'],
+          sourceItems: [
+            {
+              id: 'q_mob_folder_test',
+              name: '盘了嘛测试',
+              path: '/来自：分享/盘了嘛测试',
+              isDir: true,
+              sizeBytes: 0,
+            },
+          ],
+          waitForCompletion: true,
         }),
       });
-      assert.equal(fakeCheckJob.ok, false, 'Mobile router MUST NOT fake success for real cross-transfer');
-      assert.equal(fakeCheckJob.status, 400);
-      assert.ok(String(fakeCheckJob.data.error).includes('移动端'));
-      assert.equal(getMobileStore().crossTransferJobs.length, 0, 'Must not insert fake crossTransferJob');
+      assert.equal(realMobJobRes.ok, true, 'Android real Quark -> Baidu streaming cross-transfer should succeed');
+      assert.equal(realMobJobRes.status, 201);
+      assert.equal(realMobJobRes.data.job.status, 'success');
+      assert.equal(realMobJobRes.data.job.completedFiles, 1);
+      assert.equal(realMobJobRes.data.job.items[0].targetPath, '/手机跨盘接收/盘了嘛测试/提示词优化文字版.docx');
 
-      const fakeCheckDirect = await handleMobileApiRequest('/api/cross-transfer', {
+      // Unsupported drive (e.g. alipan) on Android MUST still reject honestly without fake job
+      const aliBind = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'alipan', mode: 'real', name: '手机阿里号', cookie: 'ali_token_1234567890123456' }),
+      });
+      const unsupportedRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
         method: 'POST',
         body: JSON.stringify({
-          sourceAccountId: mobQuarkId,
+          sourceAccountId: aliBind.data.account.id,
           targetAccountId: mobBaiduId,
           targetDirPath: '/跨盘',
           fileIds: ['any_file_1'],
         }),
       });
-      assert.equal(fakeCheckDirect.ok, false);
-      assert.equal(fakeCheckDirect.status, 400);
+      assert.equal(unsupportedRes.ok, false);
+      assert.equal(unsupportedRes.status, 400);
 
       // 2) Sandbox -> Sandbox on Android DOES perform real recursive copy
       const nestedDir = mobileSandbox.ensureSandboxFolderPath('acc_sandbox_quark', '/手机多层/子层');
@@ -908,7 +1000,7 @@ async function runUnitTests() {
       const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
         version: string;
       };
-      assert.equal(pkg.version, '1.0.3');
+      assert.equal(pkg.version, '1.0.4');
       assert.equal(APP_VERSION, pkg.version);
 
       const healthRes = await callLocalApi('/api/health');
@@ -2322,6 +2414,1269 @@ async function runUnitTests() {
         assert.ok(mTxt.includes('欢迎保存安卓测试资源'));
         assert.ok(mTxt.includes('长按识别二维码进群'));
       }
+    });
+
+    // ── 22. Android Mobile Baidu Full Tooling Parity & Same-Account Re-Auth Dedup ──
+    await test('Android 移动端百度全工具链对齐（清广告/图文广告植入/批量改名/批量建链/分享目录浏览/移动删除/重复授权去重）', async () => {
+      resetMobileStore();
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      const deletedPaths: string[] = [];
+      const renamedPairs: Array<{ path: string; newname: string }> = [];
+      const movedCalls: Array<{ path: string; dest: string }> = [];
+      const uploadedPaths: string[] = [];
+
+      setNativeBridgeMock({
+        async httpRequest(opts) {
+          const jsonResp = (payload: any, status = 200, setCookies: string[] = []) => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: { 'content-type': 'application/json' },
+            setCookies,
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 2048, total: 1099511627776 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'bd_tok_parity' } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({
+              errno: 0,
+              list: [
+                { fs_id: 3001, server_filename: '加微信领福利.url', isdir: 0, size: 128, path: '/来自：分享/加微信领福利.url' },
+                { fs_id: 3002, server_filename: '【公众号：某某】正片第01集.mp4', isdir: 0, size: 52428800, path: '/来自：分享/【公众号：某某】正片第01集.mp4' },
+              ],
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=delete')) {
+            const fl = JSON.parse(new URLSearchParams(String(opts.body || '')).get('filelist') || '[]');
+            deletedPaths.push(...fl);
+            return jsonResp({ errno: 0 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=rename')) {
+            const fl = JSON.parse(new URLSearchParams(String(opts.body || '')).get('filelist') || '[]');
+            renamedPairs.push(...fl);
+            return jsonResp({ errno: 0 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=move')) {
+            const fl = JSON.parse(new URLSearchParams(String(opts.body || '')).get('filelist') || '[]');
+            movedCalls.push(...fl);
+            return jsonResp({ errno: 0 });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            return jsonResp({ errno: 0, uploadid: 'bd_up_doc_1', return_type: 1, block_list: [0] });
+          }
+          if (opts.url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return jsonResp({ servers: [{ server: 'https://nj02ct01.pcs.baidu.com' }] });
+          }
+          if (opts.url.includes('nj02ct01.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+            return jsonResp({ md5: 'bd_doc_slice_md5' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            const params = new URLSearchParams(String(opts.body || ''));
+            const p = params.get('path') || '/来自：分享/防失联.docx';
+            if (params.get('isdir') !== '1') {
+              uploadedPaths.push(p);
+            }
+            return jsonResp({ errno: 0, fs_id: 4001, path: p, size: Number(params.get('size') || 1024) });
+          }
+          if (opts.url.includes('pan.baidu.com/share/set')) {
+            return jsonResp({ errno: 0, shareid: 889900, link: 'https://pan.baidu.com/s/1BaiduBatchParity' });
+          }
+          if (opts.url.includes('pan.baidu.com/share/verify')) {
+            return jsonResp({ errno: 0, randsk: 'enc%2Frandsk%3D1' });
+          }
+          if (opts.url.includes('pan.baidu.com/share/list')) {
+            return jsonResp({
+              errno: 0,
+              title: '正片第01集',
+              list: [{ fs_id: 3002, server_filename: '正片第01集.mp4', isdir: 0, size: 52428800, path: '/正片第01集.mp4' }],
+            });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: true, matched: true, cookie: 'BDUSS=bd_1; STOKEN=st_1', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: '', path: '' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // 1) Bind Baidu via browser-sync, then re-sync same Simon_L account -> must update in place (no duplicate card!)
+      const sync1 = await handleMobileApiRequest('/api/accounts/browser-sync', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'baidu', cookie: 'BDUSS=bd_old_123456; STOKEN=st_old' }),
+      });
+      assert.equal(sync1.status, 201);
+      assert.equal(sync1.data.action, 'created');
+      const bdAccId = sync1.data.account.id;
+      const countAfterFirst = getMobileStore().accounts.filter((a) => a.mode === 'real').length;
+
+      const sync2 = await handleMobileApiRequest('/api/accounts/browser-sync', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'baidu', cookie: 'BDUSS=bd_new_654321; STOKEN=st_new' }),
+      });
+      assert.equal(sync2.ok, true);
+      assert.equal(sync2.data.action, 'updated');
+      assert.equal(sync2.data.account.id, bdAccId);
+      assert.equal(getMobileStore().accounts.filter((a) => a.mode === 'real').length, countAfterFirst);
+
+      // 2) Baidu Ad-Remove scan & execute
+      const scanRes = await handleMobileApiRequest('/api/tools/ad-remove/scan', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: bdAccId, parentId: '/来自：分享', path: '/来自：分享', recursive: false }),
+      });
+      assert.equal(scanRes.ok, true);
+      assert.equal(scanRes.data.adFiles.length, 1);
+      assert.equal(scanRes.data.adFiles[0].name, '加微信领福利.url');
+
+      const delAdRes = await handleMobileApiRequest('/api/tools/ad-remove/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          fileIds: [scanRes.data.adFiles[0].id],
+          filePaths: [scanRes.data.adFiles[0].path],
+        }),
+      });
+      assert.equal(delAdRes.ok, true);
+      assert.equal(delAdRes.data.removedCount, 1);
+      assert.deepEqual(deletedPaths, ['/来自：分享/加微信领福利.url']);
+
+      // 3) Baidu Ad-Add promo insertion (inline-image .docx uploaded to Baidu PCS)
+      const real1x1Png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII=';
+      const upImg = await handleMobileApiRequest('/api/promo/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({ fileName: '群码.png', base64: real1x1Png, mimeType: 'image/png' }),
+      });
+      assert.equal(upImg.status, 201);
+
+      const adAddRes = await handleMobileApiRequest('/api/tools/ad-add/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          targetFolderIds: ['/来自：分享'],
+          targetFolderPaths: { '/来自：分享': '/来自：分享' },
+          mode: 'text',
+          fileName: '防失联说明.txt',
+          content: `扫码进群防失联\n[图片:群码.png|${upImg.data.assetId}]`,
+          recursive: false,
+        }),
+      });
+      assert.equal(adAddRes.ok, true);
+      assert.equal(adAddRes.data.insertedCount, 1);
+      assert.deepEqual(uploadedPaths, ['/来自：分享/防失联说明.docx']);
+
+      // 4) Baidu Batch Rename preview & execute
+      const renPrev = await handleMobileApiRequest('/api/tools/batch-rename/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          parentId: '/来自：分享',
+          path: '/来自：分享',
+          recursive: false,
+          applyCleanRules: false,
+          findText: '【公众号：某某】',
+          replaceText: '',
+        }),
+      });
+      assert.equal(renPrev.ok, true);
+      const changed = renPrev.data.preview.filter((p: any) => p.changed);
+      assert.equal(changed.length, 1);
+      assert.equal(changed[0].newName, '正片第01集.mp4');
+
+      const renExec = await handleMobileApiRequest('/api/tools/batch-rename/execute', {
+        method: 'POST',
+        body: JSON.stringify({ accountId: bdAccId, items: changed }),
+      });
+      assert.equal(renExec.ok, true);
+      assert.equal(renExec.data.renamedCount, 1);
+      assert.equal(renamedPairs[0].path, '/来自：分享/【公众号：某某】正片第01集.mp4');
+      assert.equal(renamedPairs[0].newname, '正片第01集.mp4');
+
+      // 5) Baidu File Move
+      const moveRes = await handleMobileApiRequest(`/api/accounts/${bdAccId}/files/move`, {
+        method: 'POST',
+        body: JSON.stringify({
+          fileIds: ['3002'],
+          filePaths: ['/来自：分享/正片第01集.mp4'],
+          targetDirPath: '/影视归档',
+        }),
+      });
+      assert.equal(moveRes.ok, true);
+      assert.equal(moveRes.data.movedCount, 1);
+      assert.equal(movedCalls[0].dest, '/影视归档');
+
+      // 6) Baidu Batch Create Share + ShareDirBrowse
+      const batchShareRes = await handleMobileApiRequest('/api/shares/batch-create', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bdAccId,
+          items: [{ fileId: '3002', title: '正片第01集', path: '/影视归档' }],
+          expireDays: 0,
+          passcodeMode: 'custom',
+          customPasscode: '2026',
+        }),
+      });
+      assert.equal(batchShareRes.status, 201);
+      const createdShareId = batchShareRes.data.shares[0].id;
+      assert.ok(batchShareRes.data.shares[0].shareUrl.includes('pan.baidu.com/s/1BaiduBatchParity'));
+
+      const browseRes = await handleMobileApiRequest(`/api/shares/${createdShareId}/browse`);
+      assert.equal(browseRes.ok, true);
+      assert.equal(browseRes.data.files.length, 1);
+      assert.equal(browseRes.data.files[0].name, '正片第01集.mp4');
+    });
+
+    // ── 23. Android Cross-Transfer Vue 3 Reactivity Detached Snapshot & Async Poll Regression ──
+    await test('Android 跨盘搬运 Vue 3 响应式快照隔离（禁止返回同一数组/对象引用导致队列(0)与 5% 假死）', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any, status = 200): NativeHttpResponse => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/member')) {
+            return jsonResp({ code: 0, data: { nickname: '有气质的大雁', total_capacity: 1e12, use_capacity: 1e9 } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 1000, total: 2e12 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+            if (opts.url.includes('pdir_fid=q_ext_dir')) {
+              return jsonResp({
+                code: 0,
+                metadata: { _total: 1 },
+                data: {
+                  list: [
+                    {
+                      fid: 'q_ext_zip',
+                      file_name: 'panlema-assistant-extension.zip',
+                      dir: false,
+                      file_type: 1,
+                      size: 40652,
+                    },
+                  ],
+                },
+              });
+            }
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+            return jsonResp({ code: 0, data: {} });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            await new Promise((r) => setTimeout(r, 40));
+            return jsonResp({
+              code: 0,
+              data: [
+                {
+                  fid: 'q_ext_zip',
+                  file_name: 'panlema-assistant-extension.zip',
+                  size: 40652,
+                  download_url: 'https://dl-test.quark.cn/panlema-assistant-extension.zip',
+                },
+              ],
+            });
+          }
+          if (opts.url === 'https://dl-test.quark.cn/panlema-assistant-extension.zip') {
+            await new Promise((r) => setTimeout(r, 40));
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: Buffer.from('PK\x03\x04panlema-extension-payload-39.7kb').toString('base64'),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({ errno: 0, list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'bd_tok_999' } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            return jsonResp({ errno: 0, uploadid: 'bd_up_999', return_type: 1, block_list: [0] });
+          }
+          if (opts.url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return jsonResp({ servers: [{ server: 'https://c3.pcs.baidu.com' }] });
+          }
+          if (opts.url.includes('c3.pcs.baidu.com/rest/2.0/pcs/superfile2')) {
+            return jsonResp({ md5: 'bd_chunk_md5_999' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            const pMatch = decodeURIComponent(String(opts.body || '')).match(/path=([^&]+)/);
+            const pathStr = pMatch ? pMatch[1] : '/跨盘搬运/盘了嘛浏览器插件/panlema-assistant-extension.zip';
+            return jsonResp({ errno: 0, fs_id: 889900, path: pathStr, size: 40652 });
+          }
+          return jsonResp({ code: 0, errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'quark' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // 1) Initial mount loadData() before creating job
+      const initialJobsRes = await handleMobileApiRequest('/api/cross-transfer-jobs');
+      assert.equal(initialJobsRes.data.jobs.length, 0);
+
+      const qAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'quark', mode: 'real', cookie: '__pus=q1; __puus=q2' }),
+      });
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=b1; STOKEN=b2' }),
+      });
+
+      // 2) Fire-and-poll (waitForCompletion omitted = false, identical to CrossTransferView.vue!)
+      const createRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: qAcc.data.account.id,
+          targetAccountId: bAcc.data.account.id,
+          targetDirPath: '/我的推广资源/跨盘搬运',
+          fileIds: ['q_ext_dir'],
+          sourceItems: [{ id: 'q_ext_dir', name: '盘了嘛浏览器插件', path: '/盘了嘛浏览器插件', isDir: true }],
+          concurrency: 2,
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      assert.equal(createRes.data.job.status, 'running');
+      assert.equal(createRes.data.job.items[0].progress, 5);
+
+      // 3) Immediately call GET /api/cross-transfer-jobs (simulating loadData() right after create)
+      const afterCreateListRes = await handleMobileApiRequest('/api/cross-transfer-jobs');
+      assert.notStrictEqual(
+        initialJobsRes.data.jobs,
+        afterCreateListRes.data.jobs,
+        'GET /api/cross-transfer-jobs MUST return a fresh array reference so Vue 3 ref triggers reactivity'
+      );
+      assert.equal(initialJobsRes.data.jobs.length, 0, 'Previous snapshot must remain immutable at length 0');
+      assert.equal(afterCreateListRes.data.jobs.length, 1, 'New snapshot must show 1 queued job immediately');
+
+      // 4) Poll until completion and assert each poll returns a distinct job object reference advancing 5% -> 100%
+      let finalJob: any = null;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        await new Promise((r) => setTimeout(r, 25));
+        const pollRes = await handleMobileApiRequest('/api/cross-transfer-jobs');
+        const currentJob = pollRes.data.jobs[0];
+        assert.notStrictEqual(
+          createRes.data.job,
+          currentJob,
+          'Polled job MUST be a distinct object reference from createRes.data.job so detailJob modal re-renders'
+        );
+        if (currentJob.status === 'success' || currentJob.status === 'failed') {
+          finalJob = currentJob;
+          break;
+        }
+      }
+
+      assert.ok(finalJob, 'Async cross-transfer job should finish within poll window');
+      assert.equal(finalJob.status, 'success');
+      assert.equal(finalJob.completedFiles, 1);
+      assert.equal(finalJob.items[0].progress, 100);
+      assert.equal(finalJob.items[0].chunksDone, 1);
+      assert.equal(
+        finalJob.items[0].targetPath,
+        '/我的推广资源/跨盘搬运/盘了嘛浏览器插件/panlema-assistant-extension.zip'
+      );
+      // And the initial snapshot returned by POST must still have its original 5% snapshot (proving zero shared mutation!)
+      assert.equal(createRes.data.job.items[0].progress, 5);
+    });
+
+    // ── 24. Android Baidu Login BDUSS-only -> Automatic pan.baidu.com STOKEN Exchange ──
+    await test('Android 百度登录仅拿到 BDUSS 时自动通过原生 HTTP 换取 pan.baidu.com 专属 STOKEN（防缺 STOKEN 登录失败）', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const cookieHdr = opts.headers?.Cookie || opts.headers?.cookie || '';
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            // Simulate real pan.baidu.com requirement: fails with errno -6 unless pan.baidu.com's REAL_PAN_STOKEN is present!
+            if (cookieHdr.includes('BDUSS=fresh_bduss_123') && cookieHdr.includes('STOKEN=REAL_PAN_STOKEN_777')) {
+              return {
+                status: 200,
+                ok: true,
+                finalUrl: opts.url,
+                headers: {},
+                setCookies: [],
+                data: JSON.stringify({ errno: 0, used: 12345, total: 9999999 }),
+              };
+            }
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ errno: -6 }),
+            };
+          }
+          if (opts.url.includes('passport.baidu.com/v3/login/api/auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?auth=ok' },
+              // Passport emits its own passport-scoped STOKEN which must NOT be accepted as pan.baidu.com's STOKEN!
+              setCookies: ['STOKEN=WRONG_PASSPORT_STOKEN; Domain=passport.baidu.com; Path=/; HttpOnly; Secure'],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: ['STOKEN=REAL_PAN_STOKEN_777; Domain=pan.baidu.com; Path=/; HttpOnly; Secure'],
+              data: '<html></html>',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ netdisk_name: 'Simon_Mobile' }),
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      // Browser-sync receives ONLY BDUSS (no STOKEN yet)
+      const syncRes = await handleMobileApiRequest('/api/accounts/browser-sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: 'baidu',
+          cookie: 'BDUSS=fresh_bduss_123',
+        }),
+      });
+      assert.equal(syncRes.status, 201);
+      assert.equal(syncRes.ok, true);
+      assert.equal(syncRes.data.account.status, 'online');
+      assert.equal(syncRes.data.account.nickname, 'Simon_Mobile');
+    });
+
+    // ── 25. Baidu Time-Desc Pagination & In-App Security Verification Session Sync ──
+    await test('Android 百度目录按最新时间倒序分页拉取（防新传输文件被名称排序沉底）与应用内删除安全验证会话写回', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      const requestedUrls: string[] = [];
+      let capturedVerifyWebOpts: any = null;
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          requestedUrls.push(opts.url);
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ errno: 0, used: 100, total: 999999 }),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ netdisk_name: 'Simon_L' }),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            const isPage1 = opts.url.includes('page=1');
+            const list = isPage1
+              ? Array.from({ length: 200 }, (_, i) => ({
+                  fs_id: 10000 + i,
+                  server_filename: i === 0 ? '盘了嘛浏览器插件' : `旧文件夹_${i}`,
+                  path: i === 0 ? '/盘了嘛浏览器插件' : `/旧文件夹_${i}`,
+                  isdir: 1,
+                  size: 0,
+                  server_mtime: 1798102746 - i * 60,
+                }))
+              : [
+                  {
+                    fs_id: 20001,
+                    server_filename: '第201个文件.zip',
+                    path: '/第201个文件.zip',
+                    isdir: 0,
+                    size: 4096,
+                    server_mtime: 1790000000,
+                  },
+                ];
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: JSON.stringify({ errno: 0, list }),
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView(opts) {
+          capturedVerifyWebOpts = opts;
+          return {
+            success: true,
+            cookie: 'BDUSS=bd1; STOKEN=st1; PANPSC=verified_panpsc_token_999',
+            provider: 'baidu',
+          };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const accRes = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=bd1; STOKEN=st1' }),
+      });
+      const accId = accRes.data.account.id;
+
+      const listRes = await handleMobileApiRequest(`/api/accounts/${accId}/files?parentId=root&path=/`);
+      assert.equal(listRes.ok, true);
+      assert.equal(listRes.data.files.length, 201, 'Should paginate past 200 items');
+      assert.equal(listRes.data.files[0].name, '盘了嘛浏览器插件', 'Newest transferred folder must appear at index 0');
+      assert.ok(
+        requestedUrls.some((u) => u.includes('order=time&desc=1') && u.includes('_=')),
+        'Baidu list query must request order=time&desc=1 with cache-buster'
+      );
+
+      const verifyRes = await handleMobileApiRequest(`/api/accounts/${accId}/baidu-security-verify`, {
+        method: 'POST',
+      });
+      assert.equal(verifyRes.ok, true);
+      assert.equal(verifyRes.data.ok, true);
+      assert.equal(capturedVerifyWebOpts?.verifyMode, true);
+      assert.ok(String(capturedVerifyWebOpts?.seedCookie || '').includes('BDUSS=bd1'));
+    });
+
+    // ── 26. Mid-Session Expired Baidu STOKEN Self-Healing During Cross-Transfer ──
+    await test('Android 跨网盘搬运途中百度旧 STOKEN 过期（errno:-6）自动丢弃旧 STOKEN 并静默续期完成搬运', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+
+      let baiduAccountVerifiedOnce = false;
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const ck = opts.headers?.Cookie || opts.headers?.cookie || '';
+          const jsonResp = (payload: any, status = 200, setCookies: string[] = []): NativeHttpResponse => ({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies,
+            data: JSON.stringify(payload),
+          });
+
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/member')) {
+            return jsonResp({ code: 0, data: { nickname: '有气质的大雁', total_capacity: 1e12, use_capacity: 1e9 } });
+          }
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            // Valid initially at login time
+            if (!baiduAccountVerifiedOnce && ck.includes('STOKEN=OLD_EXPIRED_STOKEN')) {
+              baiduAccountVerifiedOnce = true;
+              return jsonResp({ errno: 0, used: 100, total: 1e12 });
+            }
+            if (ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026')) {
+              return jsonResp({ errno: 0, used: 100, total: 1e12 });
+            }
+            return jsonResp({ errno: -6 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          // Hours later during cross-transfer, OLD_EXPIRED_STOKEN fails with errno -6!
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            if (ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026')) {
+              return jsonResp({ errno: 0, result: { bdstoken: 'renewed_bdstoken_888' } });
+            }
+            return jsonResp({ errno: -6 });
+          }
+          // SSO exchange must NOT receive OLD_EXPIRED_STOKEN, and mints RENEWED_FRESH_STOKEN_2026
+          if (opts.url.includes('passport.baidu.com/v3/login/api/auth')) {
+            assert.ok(!ck.includes('OLD_EXPIRED_STOKEN'), 'SSO exchange must strip expired STOKEN');
+            assert.ok(ck.includes('BDUSS=long_lived_bduss') && ck.includes('PTOKEN=long_lived_ptoken'));
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/login?auth=ok' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/login')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: ['STOKEN=RENEWED_FRESH_STOKEN_2026; Domain=.pan.baidu.com; Path=/; Secure; HttpOnly'],
+              data: '<html></html>',
+            };
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/sort')) {
+            if (opts.url.includes('pdir_fid=q_heimao')) {
+              return jsonResp({
+                code: 0,
+                metadata: { _total: 2 },
+                data: {
+                  list: [
+                    { fid: 'q_hm_1', file_name: '安卓.apk', dir: false, file_type: 1, size: 128 },
+                    { fid: 'q_hm_2', file_name: '说明.txt', dir: false, file_type: 1, size: 36 },
+                  ],
+                },
+              });
+            }
+            return jsonResp({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/config')) {
+            return jsonResp({ code: 0, data: {} });
+          }
+          if (opts.url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            return jsonResp({
+              code: 0,
+              data: [{ fid: 'q_hm_1', file_name: '安卓.apk', size: 32, download_url: 'https://dl-test.quark.cn/hm.bin' }],
+            });
+          }
+          if (opts.url === 'https://dl-test.quark.cn/hm.bin') {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: Buffer.from('heimao-binary-payload-data').toString('base64'),
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            return jsonResp({ errno: 0, list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/precreate')) {
+            assert.ok(ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026'), 'precreate must use auto-renewed STOKEN');
+            return jsonResp({ errno: 0, uploadid: 'up_renew_1', return_type: 2, block_list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            assert.ok(ck.includes('STOKEN=RENEWED_FRESH_STOKEN_2026'), 'api/create must use auto-renewed STOKEN');
+            return jsonResp({ errno: 0, fs_id: 991122, path: '/黑猫/安卓.apk', size: 32 });
+          }
+          return jsonResp({ errno: 0, code: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const qAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'quark', mode: 'real', cookie: '__pus=q1; __puus=q2' }),
+      });
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({
+          driveType: 'baidu',
+          mode: 'real',
+          cookie: 'BDUSS=long_lived_bduss; PTOKEN=long_lived_ptoken; STOKEN=OLD_EXPIRED_STOKEN',
+        }),
+      });
+
+      // Start cross-transfer hours later when OLD_EXPIRED_STOKEN has expired -> should silently self-heal & succeed!
+      const createRes = await handleMobileApiRequest('/api/cross-transfer-jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceAccountId: qAcc.data.account.id,
+          targetAccountId: bAcc.data.account.id,
+          targetDirPath: '/',
+          fileIds: ['q_heimao'],
+          sourceItems: [{ id: 'q_heimao', name: '黑猫', path: '/黑猫', isDir: true }],
+          concurrency: 2,
+          waitForCompletion: true,
+        }),
+      });
+      assert.equal(createRes.status, 201);
+
+      let finalJob = createRes.data.job;
+      for (let i = 0; i < 20 && finalJob.status === 'running'; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        const poll = await handleMobileApiRequest('/api/cross-transfer-jobs');
+        finalJob = poll.data.jobs[0];
+      }
+      assert.equal(finalJob.status, 'success', `Expected silent STOKEN renewal success, got: ${finalJob.summary}`);
+      assert.equal(finalJob.completedFiles, 2);
+    });
+
+    // ── 27. Android wappass return_type=5 STOKEN renewal & anti-offline protection ──
+    await test('安卓百度 wappass return_type=5 续期成功 + 无 PTOKEN 续期失败时绝不抹除原 STOKEN/BDUSS 导致掉线', async () => {
+      const { exchangeBaiduCookieForPanStoken, getBaiduBdstoken, setBaiduCookieRefreshListener } = await import(
+        '../src/mobile-engine/baiduClient.ts'
+      );
+
+      // Case A: wappass.baidu.com return_type=5 succeeds directly in 2 hops
+      const seenUrls: string[] = [];
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          seenUrls.push(opts.url);
+          if (opts.url.includes('wappass.baidu.com/v3/login/api/auth') && opts.url.includes('return_type=5')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?errmsg=Auth%20Login%20Sucess&errno=0&stoken=wap_tok' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main?errmsg=Auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: '/disk/main?_at_=123' },
+              setCookies: [
+                'STOKEN=WAP_MINTED_STOKEN_2026; Domain=.pan.baidu.com; Path=/; Secure; HttpOnly',
+                'csrfToken=csrf_wap_1; Domain=pan.baidu.com; Path=/',
+              ],
+              data: '',
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const wapRenewed = await exchangeBaiduCookieForPanStoken(
+        'BDUSS=wap_bduss_ok; PTOKEN=wap_ptoken_ok; STOKEN=EXPIRED_STOKEN'
+      );
+      assert.ok(seenUrls[0]?.includes('wappass.baidu.com/v3/login/api/auth?return_type=5'), 'Should try wappass return_type=5 first');
+      assert.ok(wapRenewed.includes('STOKEN=WAP_MINTED_STOKEN_2026'), 'Should mint new pan STOKEN via wappass');
+      assert.ok(wapRenewed.includes('BDUSS=wap_bduss_ok'), 'Must preserve BDUSS');
+
+      // Case B: No PTOKEN -> Baidu redirects with errno=2 and Set-Cookie: BDUSS=; expires=1970
+      // MUST return original rawCookie untouched and NEVER fire cookieRefreshListener!
+      let listenerFired = false;
+      setBaiduCookieRefreshListener(() => {
+        listenerFired = true;
+      });
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{"errno":-6}' };
+          }
+          if (opts.url.includes('/v3/login/api/auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?_retry_=1&errno=2' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main?_retry_=1')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [
+                'BDUSS=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.baidu.com; secure; httponly',
+                'BDUSS_BFESS=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.baidu.com; secure; httponly',
+              ],
+              data: '',
+            };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const originalCookie = 'BDUSS=keep_my_bduss; STOKEN=keep_my_existing_stoken';
+      const failedExchange = await exchangeBaiduCookieForPanStoken(originalCookie);
+      assert.equal(failedExchange, originalCookie, 'Failed exchange MUST return original cookie untouched (no STOKEN stripping!)');
+      await assert.rejects(() => getBaiduBdstoken(originalCookie), /BDUSS\/STOKEN/);
+      assert.equal(listenerFired, false, 'Failed STOKEN refresh must NEVER overwrite stored account cookie');
+      setBaiduCookieRefreshListener(null);
+    });
+
+    // ── 28. 50% upload self-heal retry on precreate errno:-6 + diagnostic tag on hard failure ──
+    await test('百度 50% 写入阶段（precreate）遇到 errno:-6 自动二次续期重试，彻底失败时附带精准步骤/错误码标签', async () => {
+      const { uploadBaiduTempFile, clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+
+      let precreateCalls = 0;
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const ck = opts.headers?.Cookie || opts.headers?.cookie || '';
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return jsonResp({
+              errno: 0,
+              result: { bdstoken: ck.includes('FRESH_50_STOKEN') ? 'tok_fresh_50' : 'tok_stale_50' },
+            });
+          }
+          if (opts.url.includes('wappass.baidu.com/v3/login/api/auth')) {
+            return {
+              status: 302,
+              ok: false,
+              finalUrl: opts.url,
+              headers: { location: 'https://pan.baidu.com/disk/main?errno=0&stoken=fresh50' },
+              setCookies: [],
+              data: '',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/disk/main?errno=0')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: ['STOKEN=FRESH_50_STOKEN; Domain=.pan.baidu.com; Path=/; Secure; HttpOnly'],
+              data: '',
+            };
+          }
+          if (opts.url.includes('api/precreate')) {
+            precreateCalls++;
+            if (!ck.includes('FRESH_50_STOKEN')) {
+              return jsonResp({ errno: -6 });
+            }
+            return jsonResp({ errno: 0, uploadid: 'up_50_ok', return_type: 2, block_list: [] });
+          }
+          if (opts.url.includes('api/create')) {
+            assert.ok(ck.includes('FRESH_50_STOKEN'), 'create must use refreshed 50% STOKEN');
+            return jsonResp({ errno: 0, fs_id: 778899, path: '/盘了嘛/test.zip', size: 128 });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const uploaded = await uploadBaiduTempFile(
+        'BDUSS=ok_bduss; PTOKEN=ok_ptoken; STOKEN=STALE_50_STOKEN',
+        '/盘了嘛',
+        'test.zip',
+        { tempPath: '/virtual-sandbox/test.bin', sizeBytes: 128, blockMd5List: ['d41d8cd98f00b204e9800998ecf8427e'] }
+      );
+      assert.equal(precreateCalls, 2, 'Should auto-retry precreate once after refreshing STOKEN');
+      assert.equal(uploaded.path, '/盘了嘛/test.zip');
+
+      // When renewal cannot succeed (no PTOKEN), error MUST expose exact stage + errno + cookie flags
+      clearBaiduCookieCache();
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{"errno":0,"result":{"bdstoken":"tok1"}}' };
+          }
+          if (opts.url.includes('api/precreate')) {
+            return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{"errno":-6}' };
+          }
+          return { status: 200, ok: true, finalUrl: opts.url, headers: {}, setCookies: [], data: '{}' };
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      await assert.rejects(
+        () =>
+          uploadBaiduTempFile(
+            'BDUSS=only_bduss; STOKEN=only_stoken',
+            '/盘了嘛',
+            'fail.zip',
+            { tempPath: '/virtual-sandbox/test.bin', sizeBytes: 128, blockMd5List: ['d41d8cd98f00b204e9800998ecf8427e'] }
+          ),
+        /\[precreate errno=-6 HTTP=200 B:1\/S:1\/P:0\]/
+      );
+      clearBaiduCookieCache();
+    });
+
+    // ── 29. Native 0-byte placeholder file upload to Baidu (skips superfile2, commits size=0 cleanly) ──
+    await test('百度 0 字节说明占位空文件原生直传（precreate size=0 + 跳过 superfile2 + create 落盘）', async () => {
+      const { uploadBaiduTempFile, clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+      let superfileCalled = false;
+      let createBodySeen = '';
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'tok_zero_ok' } });
+          }
+          if (opts.url.includes('api/precreate')) {
+            assert.ok(String(opts.body || '').includes('size=0'), 'precreate must pass size=0');
+            return jsonResp({ errno: 0, uploadid: 'up_zero_1', return_type: 1, block_list: [] });
+          }
+          if (opts.url.includes('superfile2')) {
+            superfileCalled = true;
+            return jsonResp({ error_code: 1 });
+          }
+          if (opts.url.includes('api/create')) {
+            createBodySeen = String(opts.body || '');
+            return jsonResp({
+              errno: 0,
+              fs_id: 1027557475428424,
+              path: '/黑猫/操作流程.txt',
+              size: 0,
+            });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const res = await uploadBaiduTempFile(
+        'BDUSS=ok_bduss; STOKEN=ok_stoken',
+        '/黑猫',
+        '操作流程.txt',
+        { tempPath: '/virtual-sandbox/empty.txt', sizeBytes: 0, blockMd5List: ['d41d8cd98f00b204e9800998ecf8427e'] }
+      );
+      assert.equal(superfileCalled, false, '0-byte file must skip superfile2 chunk upload');
+      assert.ok(createBodySeen.includes('size=0'), 'create must commit size=0');
+      assert.ok(createBodySeen.includes('d41d8cd98f00b204e9800998ecf8427e'), 'create must include empty MD5');
+      assert.equal(res.sizeBytes, 0);
+      assert.equal(res.path, '/黑猫/操作流程.txt');
+      clearBaiduCookieCache();
+    });
+
+    // ── 30. Non-fatal cleanAds fallback on Baidu errno 132 in text-convert / pipeline ──
+    await test('文本转链/流水线清理广告遇到百度 errno:132 时不中断转存与建链，保留成功并附带明确提示', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+      const { clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) {
+            return jsonResp({ errno: 0, used: 100, total: 1e12 });
+          }
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) {
+            return jsonResp({ netdisk_name: 'Simon_L' });
+          }
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return jsonResp({ errno: 0, result: { bdstoken: 'tok_132_test' } });
+          }
+          if (opts.url.includes('pan.baidu.com/share/verify')) {
+            return jsonResp({ errno: 0, randsk: 'randsk_ok' });
+          }
+          if (opts.url.includes('pan.baidu.com/s/1i79U89n8g3X')) {
+            return {
+              status: 200,
+              ok: true,
+              finalUrl: opts.url,
+              headers: {},
+              setCookies: [],
+              data: '<script>locals.mset({"shareid":9001,"share_uk":8001,"bdstoken":"tok_132_test","file_list":[{"fs_id":5001,"server_filename":"PlotDoor","isdir":1,"path":"/PlotDoor"}]});</script>',
+            };
+          }
+          if (opts.url.includes('pan.baidu.com/share/list')) {
+            return jsonResp({
+              errno: 0,
+              share_id: 9001,
+              uk: 8001,
+              list: [{ fs_id: 5001, server_filename: 'PlotDoor', isdir: 1, path: '/PlotDoor' }],
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/share/transfer')) {
+            return jsonResp({
+              errno: 0,
+              extra: { list: [{ from: '/PlotDoor', to: '/来自：分享/文本转链/PlotDoor', to_fs_id: 6001 }] },
+            });
+          }
+          if (opts.url.includes('pan.baidu.com/api/list')) {
+            if (opts.url.includes(encodeURIComponent('/来自：分享/文本转链/PlotDoor'))) {
+              return jsonResp({
+                errno: 0,
+                list: [
+                  { fs_id: 6002, server_filename: 'PlotDoor.apk', isdir: 0, size: 12000000, path: '/来自：分享/文本转链/PlotDoor/PlotDoor.apk' },
+                  { fs_id: 6003, server_filename: '加微信免费领更多资源.txt', isdir: 0, size: 120, path: '/来自：分享/文本转链/PlotDoor/加微信免费领更多资源.txt' },
+                ],
+              });
+            }
+            if (opts.url.includes(encodeURIComponent('/来自：分享/文本转链'))) {
+              return jsonResp({
+                errno: 0,
+                list: [{ fs_id: 6001, server_filename: 'PlotDoor', isdir: 1, size: 0, path: '/来自：分享/文本转链/PlotDoor' }],
+              });
+            }
+            return jsonResp({ errno: 0, list: [] });
+          }
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            return jsonResp({ errno: 0, fs_id: 6000, path: '/来自：分享/文本转链' });
+          }
+          // Baidu delete triggers errno: 132 safety verification!
+          if (opts.url.includes('pan.baidu.com/api/filemanager?opera=delete')) {
+            return jsonResp({ errno: 132 });
+          }
+          if (opts.url.includes('pan.baidu.com/share/set')) {
+            return jsonResp({ errno: 0, link: 'https://pan.baidu.com/s/1NewPlotDoorLink', shareid: 777123 });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=ok132; STOKEN=ok132' }),
+      });
+
+      const tcRes = await handleMobileApiRequest('/api/text-convert', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText: 'PlotDoor https://pan.baidu.com/s/1i79U89n8g3X?pwd=abcd 提取码: abcd',
+          targetAccountId: bAcc.data.account.id,
+          targetDirPath: '/来自：分享/文本转链',
+          cleanAds: true,
+          insertPromo: false,
+          cleanRename: false,
+        }),
+      });
+      assert.equal(tcRes.status, 200);
+      assert.equal(tcRes.data.status, 'success', 'Must succeed transfer + share despite Baidu errno 132 on ad delete');
+      assert.equal(tcRes.data.replacements[0].status, 'succeeded');
+      assert.ok(tcRes.data.replacements[0].newUrl.includes('1NewPlotDoorLink'));
+      assert.ok(tcRes.data.replacements[0].message.includes('清理广告已跳过'), 'Must clearly notify user that ad cleaning was skipped');
+      assert.ok(tcRes.data.replacements[0].message.includes('132'), 'Must mention errno 132 reason');
+      clearBaiduCookieCache();
+    });
+
+    // ── 31. Real binary local upload (contentBase64) & strict anti-fake-upload guard + promo asset deletion ──
+    await test('手机端本地上传支持真实二进制文件（图片/PDF）直传网盘、严禁缺内容伪造成功，且支持彻底删除推广插图', async () => {
+      setForceAndroidNative(true);
+      resetMobileStore();
+      await handleMobileApiRequest('/api/license/activate', {
+        method: 'POST',
+        body: JSON.stringify({ code: validVipCode }),
+      });
+      const { clearBaiduCookieCache } = await import('../src/mobile-engine/baiduClient.ts');
+      clearBaiduCookieCache();
+
+      let uploadedToBaiduPath = '';
+      setNativeBridgeMock({
+        async httpRequest(opts: NativeHttpRequestOptions): Promise<NativeHttpResponse> {
+          const jsonResp = (payload: any): NativeHttpResponse => ({
+            status: 200,
+            ok: true,
+            finalUrl: opts.url,
+            headers: {},
+            setCookies: [],
+            data: JSON.stringify(payload),
+          });
+          if (opts.url.includes('pan.baidu.com/api/quota')) return jsonResp({ errno: 0, used: 100, total: 1e12 });
+          if (opts.url.includes('pan.baidu.com/rest/2.0/xpan/nas')) return jsonResp({ netdisk_name: 'Simon_L' });
+          if (opts.url.includes('pan.baidu.com/api/gettemplatevariable')) return jsonResp({ errno: 0, result: { bdstoken: 'tok_upl' } });
+          if (opts.url.includes('pan.baidu.com/api/list')) return jsonResp({ errno: 0, list: [] });
+          if (opts.url.includes('pan.baidu.com/api/precreate')) return jsonResp({ errno: 0, uploadid: 'up_bin_1', return_type: 2, block_list: [] });
+          if (opts.url.includes('pan.baidu.com/api/create')) {
+            const m = String(opts.body || '').match(/path=([^&]+)/);
+            if (m) uploadedToBaiduPath = decodeURIComponent(m[1]);
+            return jsonResp({ errno: 0, fs_id: 889911, path: uploadedToBaiduPath || '/来自：分享/poster.png', size: 12 });
+          }
+          return jsonResp({ errno: 0 });
+        },
+        async openLoginWebView() {
+          return { success: false, cookie: '', provider: 'baidu' };
+        },
+        async saveImageToGallery() {
+          return { saved: true, uri: 'content://test/1' };
+        },
+        async shareContent() {
+          return { shared: true, copiedToClipboard: true };
+        },
+      });
+
+      const bAcc = await handleMobileApiRequest('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ driveType: 'baidu', mode: 'real', cookie: 'BDUSS=ok_u; STOKEN=ok_u' }),
+      });
+
+      // 1) Missing payload on real account MUST fail (never fake success!)
+      const badUpl = await handleMobileApiRequest('/api/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bAcc.data.account.id,
+          targetDirPath: '/来自：分享',
+          files: [{ name: 'ghost.pdf', sizeBytes: 2048, mimeType: 'application/pdf' }],
+        }),
+      });
+      assert.equal(badUpl.status, 400, 'Must reject upload with missing file bytes instead of faking success');
+
+      // 2) Real binary base64 upload MUST actually upload to Baidu target folder
+      const fakePngBase64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]).toString('base64');
+      const okUpl = await handleMobileApiRequest('/api/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: bAcc.data.account.id,
+          targetDirPath: '/来自：分享',
+          files: [{ name: 'poster.png', sizeBytes: 12, mimeType: 'image/png', contentBase64: fakePngBase64 }],
+        }),
+      });
+      assert.equal(okUpl.status, 201);
+      assert.equal(uploadedToBaiduPath, '/来自：分享/poster.png');
+      assert.ok(okUpl.data.records[0].message.includes('真实直传至百度网盘'));
+
+      // 3) Upload & delete promo image asset cleanly
+      const imgUp = await handleMobileApiRequest('/api/promo/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: 'qr.png',
+          base64: `data:image/png;base64,${fakePngBase64}`,
+          mimeType: 'image/png',
+          saveAsTemplate: true,
+        }),
+      });
+      assert.equal(imgUp.status, 201);
+      const assetId = imgUp.data.assetId;
+      const delRes = await handleMobileApiRequest(`/api/promo/assets/${encodeURIComponent(assetId)}`, {
+        method: 'DELETE',
+      });
+      assert.equal(delRes.status, 200);
+      assert.equal(delRes.data.ok, true);
+      clearBaiduCookieCache();
     });
 
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);

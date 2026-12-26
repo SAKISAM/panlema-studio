@@ -540,9 +540,6 @@ export async function uploadFile(
   if (Buffer.isBuffer(source)) {
     rawBuffer = source;
     totalSize = source.length;
-    if (totalSize === 0) {
-      throw new FriendlyError('UC 网盘上传文件内容不能为空', 400);
-    }
     md5 = crypto.createHash('md5').update(source).digest('hex');
     sha1 = crypto.createHash('sha1').update(source).digest('hex');
   } else {
@@ -556,9 +553,6 @@ export async function uploadFile(
       md5 = source.md5 || hashes.md5;
       sha1 = source.sha1 || hashes.sha1;
       totalSize = source.sizeBytes ?? hashes.size;
-    }
-    if (totalSize === 0) {
-      throw new FriendlyError('UC 网盘上传文件内容不能为空', 400);
     }
   }
 
@@ -595,7 +589,7 @@ export async function uploadFile(
     1024 * 1024,
     Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
   );
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / partSize));
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / partSize));
 
   // 2. Hash rapid-upload check
   const hashRes = await fetchJson(`${UC_BASE}/file/update/hash?${UC_QUERY}`, {
@@ -613,7 +607,7 @@ export async function uploadFile(
   }
 
   // 3. Multipart OSS upload + CompleteMultipartUpload if not rapid-uploaded
-  if (!hashRes.data?.data?.finish) {
+  if (!hashRes.data?.data?.finish && totalSize > 0) {
     const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
     if (!obj_key || !bucket || !upload_id || !auth_info) {
       throw new FriendlyError(`UC 网盘预上传未返回完整 OSS 分片参数（${fileName}）`, 502);

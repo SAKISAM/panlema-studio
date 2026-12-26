@@ -159,16 +159,9 @@ onMounted(async () => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="smart-organize-view">
     <PageGuideBanner
       page-key="smart_organize"
-      purpose="自动扫描杂乱网盘目录，用内置高精度智能引擎（或你自配的 DeepSeek / Qwen 大模型）输出「分类归档 + 规范重命名」方案，确认后一键整理。"
-      :steps="['选择需要整理的网盘账号和目录', '点「扫描并生成整理方案」预览每个文件的目标分类目录与新名字', '勾选确认无误后，点「一键执行智能整理」']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">AI 智能整理与影视刮削（SmartOrganize）</h1>
-        <p class="text-sm text-slate-500 mt-1">基础整理 0 依赖（未填大模型 Key 自动走内置高精度本地智能引擎），可选配 OpenAI 兼容模型与 TMDB 刮削。</p>
-      </div>
-
+      purpose="扫描杂乱目录，生成归类和改名方案，确认后执行。"
+      :steps="['选择网盘和目录', '生成方案，查看每个文件的新位置和新名字', '勾选要执行的项目，确认整理']"
+    >
       <button
         type="button"
         data-testid="smart-organize-open-scrape-btn"
@@ -176,14 +169,14 @@ onMounted(async () => {
         @click="showScrapeModal = true"
       >
         <Film class="w-4 h-4 text-amber-300" />
-        批量影视刮削（海报/评分）
+        影视刮削
       </button>
-    </div>
+    </PageGuideBanner>
 
     <section class="studio-card p-5 space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
         <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-600 mb-1">选择网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">网盘账号</label>
           <select v-model="accountId" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DFDBD2] bg-white text-sm font-semibold">
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
               {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
@@ -192,7 +185,7 @@ onMounted(async () => {
         </div>
 
         <div class="md:col-span-4">
-          <label class="block text-xs font-bold text-slate-600 mb-1">当前锁定整理目录</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">整理目录</label>
           <div class="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-xs font-mono font-bold text-indigo-800 truncate">
             {{ selectedDir.path }}
           </div>
@@ -208,7 +201,7 @@ onMounted(async () => {
           >
             <Loader2 v-if="scanning" class="w-4 h-4 animate-spin" />
             <Bot v-else class="w-4 h-4" />
-            生成智能整理方案
+            生成方案
           </button>
         </div>
       </div>
@@ -240,7 +233,7 @@ onMounted(async () => {
             </template>
           </div>
           <div class="flex items-center gap-2 text-xs">
-            <span class="text-slate-500">点击文件夹名进入子目录，左侧勾选框指定整理目录</span>
+            <span class="text-slate-500">点名称进入，勾选即设为整理目录</span>
             <button
               type="button"
               class="p-1.5 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
@@ -253,10 +246,10 @@ onMounted(async () => {
         </div>
 
         <div v-if="loadingDirs" class="py-5 flex items-center justify-center gap-2 text-xs text-slate-400">
-          <Loader2 class="w-4 h-4 animate-spin text-indigo-600" /> 正在读取子文件夹...
+          <Loader2 class="w-4 h-4 animate-spin text-indigo-600" /> 正在读取...
         </div>
         <div v-else-if="directories.length === 0" class="py-4 text-center text-xs text-slate-400">
-          当前目录下暂无更深层级子文件夹，可直接点击上方「生成智能整理方案」分析 {{ currentCrumb.path }}
+          没有子文件夹，可直接分析当前目录
         </div>
         <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-0.5">
           <div
@@ -298,7 +291,7 @@ onMounted(async () => {
       <div class="px-5 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6] flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2 text-sm font-extrabold text-slate-900">
           <Sparkles class="w-4 h-4 text-indigo-600" />
-          共生成 {{ plan.length }} 项整理方案（引擎：{{ engineUsed === 'llm' ? '自定义 AI 大模型' : '内置高精度本地智能规则引擎' }} · 已跳过 {{ adSkipped }} 个广告）
+          共 {{ plan.length }} 项（{{ engineUsed === 'llm' ? '自定义模型' : '内置规则' }} · 跳过 {{ adSkipped }} 个广告）
         </div>
         <button
           type="button"
@@ -309,7 +302,7 @@ onMounted(async () => {
         >
           <Loader2 v-if="applying" class="w-4 h-4 animate-spin" />
           <CheckCircle2 v-else class="w-4 h-4" />
-          一键执行整理（{{ selectedCount }} 项）
+          执行整理（{{ selectedCount }}）
         </button>
       </div>
 

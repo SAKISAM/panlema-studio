@@ -178,14 +178,9 @@ onMounted(async () => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="batch-rename-view">
     <PageGuideBanner
       page-key="batch_rename"
-      purpose="独立专业批量重命名工作台：自由组合 5 种改名规则（去广告词、查找替换、正则、前缀后缀、剧集 S01E01 规范化），先看对照表再执行。"
-      :steps="['选择网盘与目标文件夹', '勾选或填写需要组合生效的 5 类重命名规则', '点「生成改名前/后对照表」检查无误后，再一键执行改名']"
+      purpose="组合多条规则批量改名，先预览再执行。"
+      :steps="['选择网盘和目录', '设置需要的改名规则', '生成预览，核对后执行']"
     />
-
-    <div>
-      <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">批量重命名工作台（BatchRename）</h1>
-      <p class="text-sm text-slate-500 mt-1">5 大专业规则自由串联，所见即所得对照预览，绝不盲改文件名。</p>
-    </div>
 
     <section class="studio-card p-5 sm:p-6 space-y-5">
       <!-- Target Selector -->
@@ -199,14 +194,14 @@ onMounted(async () => {
           </select>
         </div>
         <div class="md:col-span-4">
-          <label class="block text-xs font-bold text-slate-600 mb-1">当前重命名目标目录</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">改名目录</label>
           <div class="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 text-xs font-mono font-bold text-indigo-800 truncate">
             {{ selectedDir.path }}
           </div>
         </div>
         <div class="md:col-span-3 flex items-center justify-end gap-3">
           <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
-            <input v-model="recursive" type="checkbox" class="rounded text-indigo-600" /> 包含子目录
+            <input v-model="recursive" type="checkbox" class="rounded text-indigo-600" /> 含子目录
           </label>
         </div>
       </div>
@@ -238,7 +233,7 @@ onMounted(async () => {
             </template>
           </div>
           <div class="flex items-center gap-2 text-xs">
-            <span class="text-slate-500">点击文件夹名进入子目录，左侧勾选框指定目标目录</span>
+            <span class="text-slate-500">点名称进入，勾选即设为改名目录</span>
             <button
               type="button"
               class="p-1.5 rounded-lg border border-[#DFDBD2] bg-white text-slate-600 hover:bg-slate-50"
@@ -251,10 +246,10 @@ onMounted(async () => {
         </div>
 
         <div v-if="loadingDirs" class="py-5 flex items-center justify-center gap-2 text-xs text-slate-400">
-          <Loader2 class="w-4 h-4 animate-spin text-indigo-600" /> 正在读取子文件夹...
+          <Loader2 class="w-4 h-4 animate-spin text-indigo-600" /> 正在读取...
         </div>
         <div v-else-if="directories.length === 0" class="py-4 text-center text-xs text-slate-400">
-          当前目录下暂无更深层级子文件夹，可直接预览 {{ currentCrumb.path }} 的改名对照表
+          没有子文件夹，可直接预览当前目录
         </div>
         <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-0.5">
           <div
@@ -295,13 +290,13 @@ onMounted(async () => {
         <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
           <label class="flex items-center gap-2 font-extrabold text-xs text-indigo-800 cursor-pointer">
             <input v-model="applyCleanRules" type="checkbox" class="rounded text-indigo-600" />
-            规则 1 · 自动清除广告词与水印
+            清除广告词
           </label>
-          <p class="text-[11px] text-slate-500">自动去掉【公众号】【免费领】、加V:xxx、网址前缀等常见别人水印。</p>
+          <p class="text-[11px] text-slate-500">去掉【公众号】、加V:xxx、网址前缀等。</p>
         </div>
 
         <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
-          <div class="font-extrabold text-xs text-slate-800">规则 2 · 普通查找与替换</div>
+          <div class="font-extrabold text-xs text-slate-800">查找替换</div>
           <div class="grid grid-cols-2 gap-2">
             <input v-model="findText" type="text" placeholder="查找文字" class="px-2.5 py-1.5 rounded-lg border border-[#DFDBD2] bg-white text-xs" />
             <input v-model="replaceText" type="text" placeholder="替换为" class="px-2.5 py-1.5 rounded-lg border border-[#DFDBD2] bg-white text-xs" />
@@ -309,7 +304,7 @@ onMounted(async () => {
         </div>
 
         <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
-          <div class="font-extrabold text-xs text-slate-800">规则 3 · 正则表达式替换</div>
+          <div class="font-extrabold text-xs text-slate-800">正则替换</div>
           <div class="grid grid-cols-2 gap-2">
             <input v-model="regexPattern" type="text" placeholder="正则如 _\d+p" class="px-2.5 py-1.5 rounded-lg border border-[#DFDBD2] bg-white text-xs font-mono" />
             <input v-model="regexReplacement" type="text" placeholder="替换结果" class="px-2.5 py-1.5 rounded-lg border border-[#DFDBD2] bg-white text-xs" />
@@ -317,7 +312,7 @@ onMounted(async () => {
         </div>
 
         <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
-          <div class="font-extrabold text-xs text-slate-800">规则 4 · 添加统一前缀 / 后缀</div>
+          <div class="font-extrabold text-xs text-slate-800">前缀 / 后缀</div>
           <div class="grid grid-cols-2 gap-2">
             <input v-model="prefix" type="text" placeholder="前缀如 [4K]" class="px-2.5 py-1.5 rounded-lg border border-[#DFDBD2] bg-white text-xs" />
             <input v-model="suffix" type="text" placeholder="后缀如 _纯净版" class="px-2.5 py-1.5 rounded-lg border border-[#DFDBD2] bg-white text-xs" />
@@ -327,7 +322,7 @@ onMounted(async () => {
         <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-2">
           <label class="flex items-center gap-2 font-extrabold text-xs text-indigo-800 cursor-pointer">
             <input v-model="normalizeEpisode" type="checkbox" class="rounded text-indigo-600" />
-            规则 5 · 剧集编号规范化 (S01E01)
+            剧集编号
           </label>
           <div class="flex items-center gap-2 text-xs text-slate-600">
             <span>季数：S</span>
@@ -346,7 +341,7 @@ onMounted(async () => {
           >
             <Loader2 v-if="previewing" class="w-4 h-4 animate-spin" />
             <Eye v-else class="w-4 h-4" />
-            生成改名前/后对照表
+            预览改名
           </button>
         </div>
       </div>
@@ -356,7 +351,7 @@ onMounted(async () => {
     <section v-if="previewItems.length > 0" class="studio-card overflow-hidden">
       <div class="px-5 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6] flex flex-wrap items-center justify-between gap-3">
         <div class="font-extrabold text-sm text-slate-900">
-          预览对照表：共 {{ previewItems.length }} 个文件，其中 <span class="text-indigo-700">{{ changedItems.length }}</span> 项发生变化
+          共 {{ previewItems.length }} 个文件，<span class="text-indigo-700">{{ changedItems.length }}</span> 个会改名
         </div>
         <button
           v-if="changedItems.length > 0"
@@ -368,7 +363,7 @@ onMounted(async () => {
         >
           <Loader2 v-if="executing" class="w-4 h-4 animate-spin" />
           <Wand2 v-else class="w-4 h-4" />
-          确认执行重命名（{{ selectedIds.length }} 项）
+          执行改名（{{ selectedIds.length }}）
         </button>
       </div>
 

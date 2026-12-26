@@ -203,7 +203,7 @@ const handleCreateDirectory: AsyncHandler = async (req, res) => {
   }
 
   throw new FriendlyError(
-    '当前真实网盘暂不支持在线新建目录，请在夸克、UC、百度真实账号或对应官方客户端操作',
+    '当前真实网盘暂不支持在线新建目录，请使用夸克或百度网盘账号',
     400
   );
 };
@@ -480,8 +480,13 @@ filesExtraRouter.post(
     const accountId = String(req.body?.accountId || '').trim();
     const targetDirPath = String(req.body?.targetDirPath || '/我的推广资源').trim() || '/我的推广资源';
     const targetDirId = String(req.body?.targetDirId || '').trim();
-    const filesInput: Array<{ name: string; sizeBytes?: number; mimeType?: string; content?: string }> =
-      Array.isArray(req.body?.files) ? req.body.files : [];
+    const filesInput: Array<{
+      name: string;
+      sizeBytes?: number;
+      mimeType?: string;
+      content?: string;
+      contentBase64?: string;
+    }> = Array.isArray(req.body?.files) ? req.body.files : [];
 
     const account = getAccountRow(accountId);
     if (!account) throw new FriendlyError('请选择要上传到的网盘账号', 404);
@@ -494,14 +499,16 @@ filesExtraRouter.post(
     if (account.mode === 'real') {
       if (account.drive_type !== 'quark' && account.drive_type !== 'baidu') {
         throw new FriendlyError(
-          `当前仅支持夸克/百度真实账号的文本/小文件云端直传（≤4MB），其他网盘大文件请使用官方客户端上传`,
+          `当前仅支持夸克/百度真实账号的云端直传（单文件 ≤ 25 MB），其他网盘请使用官方客户端上传`,
           400
         );
       }
-      const hasRealPayload = filesInput.every((f) => typeof f.content === 'string' && f.content.length > 0);
+      const hasRealPayload = filesInput.every(
+        (f) => typeof f.contentBase64 === 'string' || typeof f.content === 'string'
+      );
       if (!hasRealPayload) {
         throw new FriendlyError(
-          '网页直传需要读取文件内容（目前支持 4MB 以内文本/配置文件直传；大体积视频/压缩包请使用网盘官方客户端上传，本系统绝不伪造成功记录）',
+          '网页直传需要读取文件内容（支持图片/PDF/文档/压缩包/文本等 ≤ 25 MB 文件直传；超大文件请使用网盘官方客户端上传，本系统绝不伪造成功记录）',
           400
         );
       }
@@ -519,9 +526,16 @@ filesExtraRouter.post(
     for (const f of filesInput) {
       const name = String(f.name || '').trim();
       if (!name) continue;
-      const mimeType = String(f.mimeType || 'text/plain');
+      const mimeType = String(f.mimeType || 'application/octet-stream');
       const id = genId('upl');
-      let sizeBytes = Math.max(1, Number(f.sizeBytes || (f.content ? Buffer.byteLength(f.content, 'utf8') : 1024)));
+      const rawBuf =
+        typeof f.contentBase64 === 'string'
+          ? Buffer.from(
+              f.contentBase64.includes(',') ? f.contentBase64.slice(f.contentBase64.indexOf(',') + 1) : f.contentBase64,
+              'base64'
+            )
+          : Buffer.from(String(f.content ?? ''), 'utf8');
+      let sizeBytes = Math.max(0, Number(f.sizeBytes ?? rawBuf.length));
       let msg = '';
 
       if (account.mode === 'sandbox') {
@@ -531,7 +545,7 @@ filesExtraRouter.post(
           parentId: folder.id,
           parentPath: folder.path,
           name,
-          sizeBytes,
+          sizeBytes: Math.max(1, sizeBytes || rawBuf.length),
           mimeType,
           content: f.content || '',
         });
@@ -541,20 +555,18 @@ filesExtraRouter.post(
           account.cookie,
           realTargetFolder!.path,
           name,
-          Buffer.from(f.content!, 'utf8'),
+          rawBuf,
           { mimeType, accountId: account.id }
         );
         sizeBytes = uploaded.sizeBytes;
         msg = `已真实上传至百度云端 ${uploaded.path}`;
       } else {
-        const uploaded = await quarkAdapter.uploadSmallFile(
+        const uploaded = await quarkAdapter.uploadFile(
           account.cookie,
-          account.id,
           realTargetFolder!.fid,
-          realTargetFolder!.path,
           name,
-          f.content!,
-          mimeType
+          rawBuf,
+          { mimeType, accountId: account.id, parentPath: realTargetFolder!.path }
         );
         sizeBytes = uploaded.sizeBytes;
         msg = `已真实上传至夸克云端 ${uploaded.path} (fid: ${uploaded.id})`;

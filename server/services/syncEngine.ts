@@ -224,20 +224,25 @@ export async function runSyncTaskOnce(syncId: string): Promise<{
       newItems.map((it) => it.fid)
     );
     let saved = transferred.savedFiles;
+    let adCleanSkippedNote = '';
     if (row.auto_clean_ads) {
       const adFiles = saved.filter((f) => detectAdFile(f, settings).isAd);
       if (adFiles.length > 0) {
-        await quarkAdapter.deleteFiles(account.cookie, adFiles.map((f) => f.id));
-        adsCleaned = adFiles.length;
-        const adSet = new Set(adFiles.map((f) => f.id));
-        saved = saved.filter((f) => !adSet.has(f.id));
+        try {
+          await quarkAdapter.deleteFiles(account.cookie, adFiles.map((f) => f.id));
+          adsCleaned = adFiles.length;
+          const adSet = new Set(adFiles.map((f) => f.id));
+          saved = saved.filter((f) => !adSet.has(f.id));
+        } catch (cleanErr: any) {
+          adCleanSkippedNote = `（清理广告已跳过：${cleanErr?.message || '删除接口受限'}）`;
+        }
       }
     }
     for (const f of newItems) addedFiles.push(f.name);
     steps.push({
       title: '真实夸克增量转存完成',
       status: 'done',
-      detail: `已将 ${newItems.length} 项新增资源真实转存到夸克云端 ${ensured.path}${adsCleaned > 0 ? `，并清理 ${adsCleaned} 个广告文件` : ''}`,
+      detail: `已将 ${newItems.length} 项新增资源真实转存到夸克云端 ${ensured.path}${adsCleaned > 0 ? `，并清理 ${adsCleaned} 个广告文件` : ''}${adCleanSkippedNote}`,
       timestamp: new Date().toISOString(),
     });
   } else if (account.drive_type === 'baidu' && row.source_drive === 'baidu') {
@@ -290,20 +295,28 @@ export async function runSyncTaskOnce(syncId: string): Promise<{
       newItems.map((it) => it.fid)
     );
     let saved = transferred.savedFiles;
+    let adCleanSkippedNote = '';
     if (row.auto_clean_ads) {
       const adFiles = saved.filter((f) => detectAdFile(f, settings).isAd);
       if (adFiles.length > 0) {
-        await baiduAdapter.deleteFiles(account.cookie, adFiles.map((f) => f.path));
-        adsCleaned = adFiles.length;
-        const adSet = new Set(adFiles.map((f) => f.id));
-        saved = saved.filter((f) => !adSet.has(f.id));
+        try {
+          await baiduAdapter.deleteFiles(account.cookie, adFiles.map((f) => f.path));
+          adsCleaned = adFiles.length;
+          const adSet = new Set(adFiles.map((f) => f.id));
+          saved = saved.filter((f) => !adSet.has(f.id));
+        } catch (cleanErr: any) {
+          const rawMsg = String(cleanErr?.message || '删除接口受限');
+          adCleanSkippedNote = /132|安全验证/.test(rawMsg)
+            ? '（清理广告已跳过：百度触发删除安全验证 errno: 132，文件已完整转存）'
+            : `（清理广告已跳过：${rawMsg}）`;
+        }
       }
     }
     for (const f of newItems) addedFiles.push(f.name);
     steps.push({
       title: '真实百度增量转存完成',
       status: 'done',
-      detail: `已将 ${newItems.length} 项新增资源真实转存到百度云端 ${ensured.path}${adsCleaned > 0 ? `，并清理 ${adsCleaned} 个广告文件` : ''}`,
+      detail: `已将 ${newItems.length} 项新增资源真实转存到百度云端 ${ensured.path}${adsCleaned > 0 ? `，并清理 ${adsCleaned} 个广告文件` : ''}${adCleanSkippedNote}`,
       timestamp: new Date().toISOString(),
     });
   } else {

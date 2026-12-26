@@ -6,6 +6,15 @@ import type {
   SmartOrganizePlanItem,
 } from '@shared/types';
 import * as baiduClient from './baiduClient';
+import { base64ToUint8, utf8ToUint8 } from './cryptoUtils';
+import {
+  controlMobileCrossTransferJob,
+  createMobileUcFolder,
+  deleteMobileCrossTransferJob,
+  listMobileUcFiles,
+  startMobileCrossTransferJob,
+  verifyMobileUcAccount,
+} from './crossTransferClient';
 import {
   activateMobileLicense,
   assertMobileVip,
@@ -14,7 +23,7 @@ import {
   isMobileVipActivated,
 } from './licenseService';
 import { checkMobileRealShareLink } from './linkCheckClient';
-import { nativeHttpRequest } from './nativeBridge';
+import { nativeHttpRequest, nativeOpenLoginWebView } from './nativeBridge';
 import { APP_VERSION } from '../utils/appUpdater';
 import { resolveMobilePromoItems, runMobilePipeline } from './pipelineEngine';
 import { handleMobilePushRoute, type MobileRouteResponse } from './pushRouter';
@@ -36,6 +45,7 @@ import {
   applyAdvancedRename,
   buildRenamePreview,
   cleanFileName,
+  cloneMobilePayload,
   detectAdFile,
   detectDriveFromUrl,
   DRIVE_NAMES,
@@ -46,7 +56,7 @@ import {
 } from './utils';
 
 function ok(data: any, status = 200): MobileRouteResponse {
-  return { status, ok: true, data };
+  return { status, ok: true, data: cloneMobilePayload(data) };
 }
 
 function findAccount(id: string): StoredAccountRecord {
@@ -151,10 +161,11 @@ export async function handleMobileApiRequest(
     }
     if (method === 'POST' && path === '/api/accounts/test-cookie') {
       const driveType = String(body?.driveType || 'quark') as DriveType;
-      const cookie = String(body?.cookie || '').trim();
+      let cookie = String(body?.cookie || '').trim();
       if (!cookie) return ok({ ok: false, message: '尚未填写授权 Cookie' });
       if (driveType === 'quark') return ok(await quarkClient.verifyQuarkAccount(cookie));
       if (driveType === 'baidu') return ok(await baiduClient.verifyBaiduAccount(cookie));
+      if (driveType === 'uc') return ok(await verifyMobileUcAccount(cookie));
       const looksValid = cookie.includes('=') && cookie.length >= 20;
       return ok({
         ok: looksValid,
@@ -169,16 +180,13 @@ export async function handleMobileApiRequest(
       const driveType = String(body?.driveType || body?.provider || 'quark') as DriveType;
       const mode = isBrowserSync ? 'real' : body?.mode === 'real' ? 'real' : 'sandbox';
       const customName = String(body?.name || body?.alias || '').trim();
-      const cookie = String(body?.cookie || '').trim();
+      let cookie = String(body?.cookie || '').trim();
 
       if (mode === 'sandbox') {
         const acc = createSandboxAccountInStore(driveType, customName);
         return ok({ account: toPublicDriveAccount(acc) }, 201);
       }
 
-      if (countRealMobileAccounts() >= 1 && !isMobileVipActivated()) {
-        assertMobileVip('多网盘不限账号');
-      }
       if (!cookie) throw new MobileFriendlyError('未检测到有效登录凭证，请重新登录授权', 400);
 
       let nickname = `${DRIVE_NAMES[driveType] || '网盘'}用户`;
@@ -186,11 +194,13 @@ export async function handleMobileApiRequest(
       let totalBytes = 0;
       let status: 'online' | 'expired' = 'online';
       let statusMessage = '真实账号已绑定';
+      let verifiedRealNick = '';
 
       if (driveType === 'quark') {
         const check = await quarkClient.verifyQuarkAccount(cookie);
         if (check.ok) {
           nickname = check.nickname;
+          verifiedRealNick = check.nickname;
           usedBytes = check.usedBytes;
           totalBytes = check.totalBytes;
           statusMessage = check.message;
@@ -200,9 +210,12 @@ export async function handleMobileApiRequest(
           statusMessage = check.message;
         }
       } else if (driveType === 'baidu') {
+        baiduClient.clearBaiduCookieCache();
         const check = await baiduClient.verifyBaiduAccount(cookie);
         if (check.ok) {
+          if (check.refreshedCookie) cookie = check.refreshedCookie;
           nickname = check.nickname;
+          verifiedRealNick = check.nickname;
           usedBytes = check.usedBytes;
           totalBytes = check.totalBytes;
           statusMessage = check.message;
@@ -211,6 +224,58 @@ export async function handleMobileApiRequest(
           status = 'expired';
           statusMessage = check.message;
         }
+      } else if (driveType === 'uc') {
+        const check = await verifyMobileUcAccount(cookie);
+        if (check.ok) {
+          nickname = check.nickname;
+          verifiedRealNick = check.nickname;
+          usedBytes = check.usedBytes;
+          totalBytes = check.totalBytes;
+          statusMessage = check.message;
+        } else {
+          if (isBrowserSync) throw new MobileFriendlyError(check.message, 400);
+          status = 'expired';
+          statusMessage = check.message;
+        }
+      }
+
+      const sameDriveRealCount = store.accounts.filter(
+        (x) => x.mode === 'real' && x.driveType === driveType
+      ).length;
+      const existingSameAcc = store.accounts.find(
+        (a) =>
+          a.mode === 'real' &&
+          a.driveType === driveType &&
+          ((verifiedRealNick && a.nickname === verifiedRealNick) ||
+            (sameDriveRealCount === 1 && a.status === 'expired'))
+      );
+
+      if (existingSameAcc && isBrowserSync) {
+        if (customName) existingSameAcc.name = customName;
+        existingSameAcc.cookie = cookie;
+        existingSameAcc.status = status;
+        existingSameAcc.statusMessage = statusMessage;
+        existingSameAcc.nickname = nickname;
+        existingSameAcc.usedBytes = usedBytes;
+        existingSameAcc.totalBytes = totalBytes;
+        existingSameAcc.hasCookie = true;
+        existingSameAcc.updatedAt = now;
+        if (store.settings.hideDemoDataPreference !== 'show') {
+          store.settings.hideDemoData = true;
+        }
+        store.settings.lastTargetAccountId = existingSameAcc.id;
+        persistMobileStore();
+        writeMobileLog('success', 'account', `已刷新真实账号登录态：${existingSameAcc.name}`);
+        return ok({
+          ok: true,
+          action: 'updated',
+          account: toPublicDriveAccount(existingSameAcc),
+          message: `已刷新绑定「${existingSameAcc.name}」最新登录态！`,
+        });
+      }
+
+      if (countRealMobileAccounts() >= 1 && !isMobileVipActivated()) {
+        assertMobileVip('多网盘不限账号');
       }
 
       const rec: StoredAccountRecord = {
@@ -255,7 +320,12 @@ export async function handleMobileApiRequest(
       }
       let check = { ok: acc.cookie.length >= 20, nickname: acc.nickname, usedBytes: acc.usedBytes, totalBytes: acc.totalBytes, message: '凭证已保存' };
       if (acc.driveType === 'quark') check = await quarkClient.verifyQuarkAccount(acc.cookie);
-      else if (acc.driveType === 'baidu') check = await baiduClient.verifyBaiduAccount(acc.cookie);
+      else if (acc.driveType === 'baidu') {
+        const bdCheck = await baiduClient.verifyBaiduAccount(acc.cookie);
+        if (bdCheck.refreshedCookie) acc.cookie = bdCheck.refreshedCookie;
+        check = bdCheck;
+      }
+      else if (acc.driveType === 'uc') check = await verifyMobileUcAccount(acc.cookie);
       acc.status = check.ok ? 'online' : 'expired';
       acc.statusMessage = check.message;
       if (check.ok) {
@@ -266,6 +336,44 @@ export async function handleMobileApiRequest(
       acc.updatedAt = now;
       persistMobileStore();
       return ok({ ok: check.ok, account: toPublicDriveAccount(acc), message: check.message });
+    }
+
+    const bdVerifyWebMatch = path.match(/^\/api\/accounts\/([^/]+)\/baidu-security-verify$/);
+    if (method === 'POST' && bdVerifyWebMatch) {
+      const acc = findAccount(bdVerifyWebMatch[1]);
+      if (acc.driveType !== 'baidu' || acc.mode !== 'real') {
+        throw new MobileFriendlyError('仅真实百度网盘账号需要执行百度安全验证', 400);
+      }
+      const webRes = await nativeOpenLoginWebView({
+        provider: 'baidu',
+        url: 'https://pan.baidu.com/disk/main',
+        verifyMode: true,
+        seedCookie: acc.cookie,
+      });
+      if (webRes.cancelled || !webRes.cookie) {
+        return ok({ ok: false, cancelled: true, message: '已关闭验证窗口，如已完成验证可直接再次点击删除' });
+      }
+      // Merge updated cookies back into acc.cookie while preserving existing BDUSS/STOKEN if not overwritten
+      const jar = new Map<string, string>();
+      for (const raw of [acc.cookie, webRes.cookie]) {
+        for (const seg of (raw || '').split(';')) {
+          const eq = seg.indexOf('=');
+          if (eq <= 0) continue;
+          const k = seg.slice(0, eq).trim();
+          const v = seg.slice(eq + 1).trim();
+          if (k && v) jar.set(k, v);
+        }
+      }
+      acc.cookie = Array.from(jar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+      acc.updatedAt = now;
+      persistMobileStore();
+      return ok({
+        ok: true,
+        account: toPublicDriveAccount(acc),
+        message: '已同步百度网盘安全验证会话，现在可以重新点击删除或清理广告了！',
+      });
     }
 
     const accDelMatch = path.match(/^\/api\/accounts\/([^/]+)$/);
@@ -286,6 +394,8 @@ export async function handleMobileApiRequest(
         files = sandbox.listSandboxFiles(acc.id, parentId);
       } else if (acc.driveType === 'quark') {
         files = await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath);
+      } else if (acc.driveType === 'uc') {
+        files = await listMobileUcFiles(acc.cookie, acc.id, parentId, dirPath);
       } else if (acc.driveType === 'baidu') {
         files = await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath);
       } else {
@@ -313,6 +423,10 @@ export async function handleMobileApiRequest(
         const qParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
         const qPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
         files = (await quarkClient.listQuarkFiles(acc.cookie, acc.id, qParent, qPath)).filter((f) => f.isDir);
+      } else if (acc.driveType === 'uc') {
+        const uParent = !rawParentId || rawParentId === 'root' ? '0' : rawParentId;
+        const uPath = !rawParentPath || rawParentPath === 'root' ? '/' : rawParentPath;
+        files = (await listMobileUcFiles(acc.cookie, acc.id, uParent, uPath)).filter((f) => f.isDir);
       } else if (acc.driveType === 'baidu') {
         const bdPath = rawParentPath
           ? rawParentPath === 'root'
@@ -377,6 +491,27 @@ export async function handleMobileApiRequest(
           201
         );
       }
+      if (acc.driveType === 'uc') {
+        const created = await createMobileUcFolder(acc.cookie, parentId, name);
+        const base = parentPath === '/' ? '' : parentPath.replace(/\/+$/, '');
+        return ok(
+          {
+            folder: {
+              id: created.fid,
+              accountId: acc.id,
+              parentId,
+              name,
+              path: `${base}/${name}`,
+              isDir: true,
+              sizeBytes: 0,
+              mimeType: 'inode/directory',
+              updatedAt: now,
+            },
+            message: `已在 UC 网盘创建文件夹「${name}」`,
+          },
+          201
+        );
+      }
       if (acc.driveType === 'baidu') {
         const created = await baiduClient.createBaiduDirectory(acc.cookie, parentPath, name);
         return ok(
@@ -404,10 +539,21 @@ export async function handleMobileApiRequest(
     if (method === 'POST' && delFilesMatch) {
       const acc = findAccount(delFilesMatch[1]);
       const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds : [];
+      const filePaths: string[] = Array.isArray(body?.filePaths) ? body.filePaths : [];
       let deletedCount = 0;
-      if (acc.mode === 'sandbox') deletedCount = sandbox.deleteSandboxFiles(acc.id, fileIds);
-      else if (acc.driveType === 'quark') deletedCount = await quarkClient.deleteQuarkFiles(acc.cookie, fileIds);
-      else throw new MobileFriendlyError('当前网盘暂不支持在线删除文件', 400);
+      if (acc.mode === 'sandbox') {
+        deletedCount = sandbox.deleteSandboxFiles(acc.id, fileIds);
+      } else if (acc.driveType === 'quark') {
+        deletedCount = await quarkClient.deleteQuarkFiles(acc.cookie, fileIds);
+      } else if (acc.driveType === 'baidu') {
+        const pathsToDelete = filePaths.length > 0 ? filePaths : fileIds.filter((id) => id.startsWith('/'));
+        if (pathsToDelete.length === 0) {
+          throw new MobileFriendlyError('删除百度网盘文件缺少完整路径，请刷新列表后重试', 400);
+        }
+        deletedCount = await baiduClient.deleteBaiduFiles(acc.cookie, pathsToDelete);
+      } else {
+        throw new MobileFriendlyError('当前网盘暂不支持在线删除文件，请使用夸克或百度网盘', 400);
+      }
       return ok({ deletedCount, message: `已安全删除 ${deletedCount} 项` });
     }
 
@@ -415,6 +561,7 @@ export async function handleMobileApiRequest(
     if (method === 'POST' && moveFilesMatch) {
       const acc = findAccount(moveFilesMatch[1]);
       const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds : [];
+      const filePaths: string[] = Array.isArray(body?.filePaths) ? body.filePaths : [];
       const targetDirPath = String(body?.targetDirPath || '/');
       if (acc.mode === 'sandbox') {
         const dest = sandbox.ensureSandboxFolderPath(acc.id, targetDirPath);
@@ -432,7 +579,55 @@ export async function handleMobileApiRequest(
         const movedCount = await quarkClient.moveQuarkFiles(acc.cookie, fileIds, dest.fid);
         return ok({ movedCount, targetFolderPath: dest.path, message: `已移动 ${movedCount} 项到 ${dest.path}` });
       }
-      throw new MobileFriendlyError('当前网盘暂不支持在线移动文件', 400);
+      if (acc.driveType === 'baidu') {
+        const pathsToMove = filePaths.length > 0 ? filePaths : fileIds.filter((id) => id.startsWith('/'));
+        if (pathsToMove.length === 0) {
+          throw new MobileFriendlyError('移动百度网盘文件缺少完整路径，请刷新列表后重试', 400);
+        }
+        const dest = await baiduClient.ensureBaiduFolderPath(acc.cookie, acc.id, targetDirPath);
+        const movedCount = await baiduClient.moveBaiduFiles(acc.cookie, pathsToMove, dest.path, 'move');
+        return ok({ movedCount, targetFolderPath: dest.path, message: `已在百度云端移动 ${movedCount} 项到 ${dest.path}` });
+      }
+      throw new MobileFriendlyError('当前网盘暂不支持在线移动文件，请使用夸克或百度网盘', 400);
+    }
+
+    const copyFilesMatch = path.match(/^\/api\/accounts\/([^/]+)\/files\/copy$/);
+    if (method === 'POST' && copyFilesMatch) {
+      const acc = findAccount(copyFilesMatch[1]);
+      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds : [];
+      const filePaths: string[] = Array.isArray(body?.filePaths) ? body.filePaths : [];
+      const targetDirPath = String(body?.targetDirPath || '/');
+      if (acc.mode === 'sandbox') {
+        const dest = sandbox.ensureSandboxFolderPath(acc.id, targetDirPath);
+        let copiedCount = 0;
+        for (const fid of fileIds) {
+          const orig = store.sandboxFiles.find((f) => f.accountId === acc.id && f.id === fid);
+          if (orig && !orig.isDir) {
+            sandbox.createSandboxFile({
+              accountId: acc.id,
+              parentId: dest.id,
+              parentPath: dest.path,
+              name: orig.name,
+              sizeBytes: orig.sizeBytes,
+              mimeType: orig.mimeType,
+            });
+            copiedCount++;
+          }
+        }
+        return ok({ copiedCount, targetFolderPath: dest.path, message: `已复制 ${copiedCount} 项到 ${dest.path}` });
+      }
+      if (acc.driveType === 'baidu') {
+        const pathsToCopy = filePaths.length > 0 ? filePaths : fileIds.filter((id) => id.startsWith('/'));
+        if (pathsToCopy.length > 0) {
+          const dest = await baiduClient.ensureBaiduFolderPath(acc.cookie, acc.id, targetDirPath);
+          const copiedCount = await baiduClient.moveBaiduFiles(acc.cookie, pathsToCopy, dest.path, 'copy');
+          return ok({ copiedCount, targetFolderPath: dest.path, message: `已在百度云端复制 ${copiedCount} 项到 ${dest.path}` });
+        }
+      }
+      throw new MobileFriendlyError(
+        '夸克网盘官方接口暂不开放同盘直接复制（支持移动/改名/删文件/跨盘搬运），可通过分享转存或移动功能操作',
+        400
+      );
     }
 
     const fileInfoMatch = path.match(/^\/api\/accounts\/([^/]+)\/files\/([^/]+)\/info$/);
@@ -473,13 +668,18 @@ export async function handleMobileApiRequest(
         files = recursive
           ? await quarkClient.listQuarkFilesRecursive(acc.cookie, acc.id, parentId, dirPath)
           : await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath);
+      } else if (acc.driveType === 'baidu') {
+        files = recursive
+          ? await baiduClient.listBaiduFilesRecursive(acc.cookie, acc.id, dirPath)
+          : await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath);
       } else {
-        throw new MobileFriendlyError('当前网盘暂不支持自动清广告，请在夸克真实号或体验沙盒使用', 400);
+        throw new MobileFriendlyError('当前网盘暂不支持自动清广告，请在夸克/百度真实号或体验沙盒使用', 400);
       }
-      const adFiles = files.filter((f) => detectAdFile(f, store.settings).isAd);
+      const adFiles = files.filter((f) => !f.isDir && detectAdFile(f, store.settings).isAd);
       if (adFiles.length > 0) {
         if (acc.mode === 'sandbox') sandbox.deleteSandboxFiles(acc.id, adFiles.map((f) => f.id));
-        else await quarkClient.deleteQuarkFiles(acc.cookie, adFiles.map((f) => f.id));
+        else if (acc.driveType === 'quark') await quarkClient.deleteQuarkFiles(acc.cookie, adFiles.map((f) => f.id));
+        else if (acc.driveType === 'baidu') await baiduClient.deleteBaiduFiles(acc.cookie, adFiles.map((f) => f.path));
       }
       const removedNames = adFiles.map((f) => f.name);
       const message = adFiles.length > 0 ? `已帮您清理 ${adFiles.length} 个他人广告文件` : '这个目录很干净，没有发现广告文件！';
@@ -491,14 +691,23 @@ export async function handleMobileApiRequest(
       const acc = findAccount(String(body?.accountId || ''));
       const parentId = String(body?.parentId || 'root');
       const dirPath = String(body?.path || '/');
-      const recursive = Boolean(body?.recursive);
-      const files =
-        acc.mode === 'sandbox'
-          ? recursive ? sandbox.listSandboxSubtree(acc.id, parentId) : sandbox.listSandboxFiles(acc.id, parentId)
-          : acc.driveType === 'quark'
-          ? recursive ? await quarkClient.listQuarkFilesRecursive(acc.cookie, acc.id, parentId, dirPath) : await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath)
-          : [];
+      const recursive = body?.recursive !== false;
+      let files: DriveFileItem[] = [];
+      if (acc.mode === 'sandbox') {
+        files = recursive ? sandbox.listSandboxSubtree(acc.id, parentId) : sandbox.listSandboxFiles(acc.id, parentId);
+      } else if (acc.driveType === 'quark') {
+        files = recursive
+          ? await quarkClient.listQuarkFilesRecursive(acc.cookie, acc.id, parentId, dirPath)
+          : await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath);
+      } else if (acc.driveType === 'baidu') {
+        files = recursive
+          ? await baiduClient.listBaiduFilesRecursive(acc.cookie, acc.id, dirPath)
+          : await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath);
+      } else {
+        throw new MobileFriendlyError('该真实网盘暂不支持在线扫描，请使用夸克/百度真实号或体验沙盒', 400);
+      }
       const adFiles = files
+        .filter((f) => !f.isDir)
         .map((f) => {
           const ad = detectAdFile(f, store.settings);
           return { ...f, isAdSuspect: ad.isAd, adReason: ad.reason };
@@ -510,9 +719,21 @@ export async function handleMobileApiRequest(
     if (method === 'POST' && path === '/api/tools/ad-remove/execute') {
       const acc = findAccount(String(body?.accountId || ''));
       const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds : [];
+      const filePaths: string[] = Array.isArray(body?.filePaths) ? body.filePaths : [];
       let removedCount = 0;
-      if (acc.mode === 'sandbox') removedCount = sandbox.deleteSandboxFiles(acc.id, fileIds);
-      else if (acc.driveType === 'quark') removedCount = await quarkClient.deleteQuarkFiles(acc.cookie, fileIds);
+      if (acc.mode === 'sandbox') {
+        removedCount = sandbox.deleteSandboxFiles(acc.id, fileIds);
+      } else if (acc.driveType === 'quark') {
+        removedCount = await quarkClient.deleteQuarkFiles(acc.cookie, fileIds);
+      } else if (acc.driveType === 'baidu') {
+        const pathsToDelete = filePaths.length > 0 ? filePaths : fileIds.filter((id) => id.startsWith('/'));
+        if (pathsToDelete.length === 0) {
+          throw new MobileFriendlyError('删除百度网盘广告文件缺少完整路径，请重新扫描后再清理', 400);
+        }
+        removedCount = await baiduClient.deleteBaiduFiles(acc.cookie, pathsToDelete);
+      } else {
+        throw new MobileFriendlyError('当前网盘暂不支持在线删除操作', 400);
+      }
       return ok({ removedCount, message: `已清理 ${removedCount} 个广告文件` });
     }
 
@@ -560,21 +781,73 @@ export async function handleMobileApiRequest(
       assertMobileVip('广告植入工作台');
       const acc = findAccount(String(body?.accountId || ''));
       const folderIds: string[] = Array.isArray(body?.targetFolderIds) ? body.targetFolderIds : ['root'];
+      const targetFolderPaths: Record<string, string> =
+        body?.targetFolderPaths && typeof body.targetFolderPaths === 'object' ? body.targetFolderPaths : {};
+      const recursive = Boolean(body?.recursive);
+
+      if (acc.mode !== 'sandbox' && acc.driveType !== 'quark' && acc.driveType !== 'baidu') {
+        throw new MobileFriendlyError('真实网盘批量植入推广文件目前支持夸克网盘与百度网盘', 400);
+      }
+
       const promoItems = resolveMobilePromoItems(store.settings, {
         mode: body?.mode,
         fileName: body?.fileName,
         content: body?.content,
         imageAssets: body?.imageAssets,
       });
+      if (promoItems.length === 0) {
+        throw new MobileFriendlyError('请先填写推广内容或上传勾选至少一张推广图片', 400);
+      }
+
+      const targetFolders = new Map<string, { id: string; path: string }>();
+      if (acc.mode === 'sandbox') {
+        for (const fid of folderIds) {
+          if (fid === 'root') {
+            targetFolders.set('root', { id: 'root', path: '/' });
+          } else {
+            const dir = store.sandboxFiles.find((f) => f.accountId === acc.id && f.id === fid && f.isDir);
+            const basePath = dir?.path || targetFolderPaths[fid] || '/';
+            targetFolders.set(fid, { id: fid, path: basePath });
+            if (recursive) {
+              for (const sub of sandbox.listSandboxSubtree(acc.id, fid).filter((f) => f.isDir)) {
+                targetFolders.set(sub.id, { id: sub.id, path: sub.path });
+              }
+            }
+          }
+        }
+      } else if (acc.driveType === 'quark') {
+        for (const rawFid of folderIds) {
+          const fid = rawFid === 'root' ? '0' : rawFid;
+          const basePath = fid === '0' ? '/' : targetFolderPaths[rawFid] || '/';
+          targetFolders.set(fid, { id: fid, path: basePath });
+          if (recursive) {
+            const sub = (await quarkClient.listQuarkFilesRecursive(acc.cookie, acc.id, fid, basePath, { maxDepth: 2, maxItems: 60 })).filter((f) => f.isDir);
+            for (const s of sub) targetFolders.set(s.id, { id: s.id, path: s.path });
+          }
+        }
+      } else if (acc.driveType === 'baidu') {
+        for (const rawId of folderIds) {
+          const basePath =
+            rawId === 'root' || rawId === '/'
+              ? '/'
+              : targetFolderPaths[rawId] || (rawId.startsWith('/') ? rawId : '/');
+          targetFolders.set(basePath, { id: basePath, path: basePath });
+          if (recursive) {
+            const sub = (await baiduClient.listBaiduFilesRecursive(acc.cookie, acc.id, basePath, { maxDepth: 2, maxItems: 60 })).filter((f) => f.isDir);
+            for (const s of sub) targetFolders.set(s.path, { id: s.id, path: s.path });
+          }
+        }
+      }
+
       const insertedFiles: DriveFileItem[] = [];
-      for (const fid of folderIds) {
+      for (const folder of targetFolders.values()) {
         for (const p of promoItems) {
           if (acc.mode === 'sandbox') {
             insertedFiles.push(
               sandbox.createSandboxFile({
                 accountId: acc.id,
-                parentId: fid,
-                parentPath: '/',
+                parentId: folder.id,
+                parentPath: folder.path,
                 name: p.fileName,
                 sizeBytes: Math.max(1, p.bytes.length),
                 mimeType: p.mimeType,
@@ -582,7 +855,18 @@ export async function handleMobileApiRequest(
               })
             );
           } else if (acc.driveType === 'quark') {
-            insertedFiles.push(await quarkClient.uploadQuarkBytes(acc.cookie, fid, p.fileName, p.bytes, p.mimeType, { accountId: acc.id }));
+            insertedFiles.push(
+              await quarkClient.uploadQuarkBytes(acc.cookie, folder.id, p.fileName, p.bytes, p.mimeType, {
+                accountId: acc.id,
+                parentPath: folder.path,
+              })
+            );
+          } else if (acc.driveType === 'baidu') {
+            insertedFiles.push(
+              await baiduClient.uploadBaiduBytes(acc.cookie, folder.path, p.fileName, p.bytes, p.mimeType, {
+                accountId: acc.id,
+              })
+            );
           }
         }
       }
@@ -599,22 +883,50 @@ export async function handleMobileApiRequest(
       const acc = findAccount(insertPromoMatch[1]);
       const parentId = String(body?.parentId || 'root');
       const dirPath = String(body?.path || '/');
-      const items = resolveMobilePromoItems(store.settings, { mode: 'text' });
+      const items = resolveMobilePromoItems(store.settings, {});
       const p = items[0];
-      const file =
-        acc.mode === 'sandbox'
-          ? sandbox.createSandboxFile({ accountId: acc.id, parentId, parentPath: dirPath, name: p.fileName, sizeBytes: p.bytes.length, mimeType: p.mimeType, content: p.textContent })
-          : await quarkClient.uploadQuarkBytes(acc.cookie, parentId, p.fileName, p.bytes, p.mimeType, { accountId: acc.id, parentPath: dirPath });
+      if (!p) throw new MobileFriendlyError('尚未配置默认推广素材，请先在「广告植入」中保存模板', 400);
+      let file: DriveFileItem;
+      if (acc.mode === 'sandbox') {
+        file = sandbox.createSandboxFile({
+          accountId: acc.id,
+          parentId,
+          parentPath: dirPath,
+          name: p.fileName,
+          sizeBytes: p.bytes.length,
+          mimeType: p.mimeType,
+          content: p.textContent,
+        });
+      } else if (acc.driveType === 'quark') {
+        file = await quarkClient.uploadQuarkBytes(acc.cookie, parentId, p.fileName, p.bytes, p.mimeType, {
+          accountId: acc.id,
+          parentPath: dirPath,
+        });
+      } else if (acc.driveType === 'baidu') {
+        file = await baiduClient.uploadBaiduBytes(acc.cookie, dirPath, p.fileName, p.bytes, p.mimeType, {
+          accountId: acc.id,
+        });
+      } else {
+        throw new MobileFriendlyError('当前网盘暂不支持在线植入推广文件，请使用夸克或百度网盘', 400);
+      }
       return ok({ file, message: `已植入推广文件「${file.name}」` });
     }
 
     const renPrevMatch = path.match(/^\/api\/accounts\/([^/]+)\/rename-preview$/);
     if (method === 'POST' && renPrevMatch) {
       const acc = findAccount(renPrevMatch[1]);
+      const parentId = String(body?.parentId || 'root');
+      const dirPath = String(body?.path || '/');
       const files =
         acc.mode === 'sandbox'
-          ? sandbox.listSandboxFiles(acc.id, String(body?.parentId || 'root'))
-          : await quarkClient.listQuarkFiles(acc.cookie, acc.id, String(body?.parentId || 'root'), String(body?.path || '/'));
+          ? sandbox.listSandboxFiles(acc.id, parentId)
+          : acc.driveType === 'quark'
+          ? await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath)
+          : acc.driveType === 'baidu'
+          ? await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath)
+          : (() => {
+              throw new MobileFriendlyError('当前网盘暂不支持在线重命名预览，请使用夸克或百度网盘', 400);
+            })();
       const preview = buildRenamePreview(files, store.settings.renameRules);
       return ok({ preview, changedCount: preview.filter((p) => p.changed).length });
     }
@@ -622,14 +934,24 @@ export async function handleMobileApiRequest(
     const renApplyMatch = path.match(/^\/api\/accounts\/([^/]+)\/rename-apply$/);
     if (method === 'POST' && renApplyMatch) {
       const acc = findAccount(renApplyMatch[1]);
-      const items: Array<{ fileId: string; newName: string }> = Array.isArray(body?.items) ? body.items : [];
+      const items: Array<{ fileId: string; filePath?: string; newName: string }> = Array.isArray(body?.items) ? body.items : [];
       let renamedCount = 0;
       for (const it of items) {
+        if (!it.newName?.trim()) continue;
         if (acc.mode === 'sandbox') {
-          if (sandbox.renameSandboxFile(acc.id, it.fileId, it.newName)) renamedCount++;
+          if (sandbox.renameSandboxFile(acc.id, it.fileId, it.newName.trim())) renamedCount++;
         } else if (acc.driveType === 'quark') {
-          await quarkClient.renameQuarkFile(acc.cookie, it.fileId, it.newName);
+          await quarkClient.renameQuarkFile(acc.cookie, it.fileId, it.newName.trim());
           renamedCount++;
+        } else if (acc.driveType === 'baidu') {
+          const targetPath = it.filePath || (it.fileId.startsWith('/') ? it.fileId : '');
+          if (!targetPath) {
+            throw new MobileFriendlyError('重命名百度网盘文件缺少路径信息，请刷新目录后重试', 400);
+          }
+          await baiduClient.renameBaiduFile(acc.cookie, targetPath, it.newName.trim());
+          renamedCount++;
+        } else {
+          throw new MobileFriendlyError('当前网盘暂不支持在线重命名，请使用夸克或百度网盘', 400);
         }
       }
       return ok({ renamedCount, message: `已批量重命名 ${renamedCount} 个文件` });
@@ -639,12 +961,23 @@ export async function handleMobileApiRequest(
       const acc = findAccount(String(body?.accountId || ''));
       const parentId = String(body?.parentId || 'root');
       const dirPath = String(body?.path || '/');
-      const files =
-        acc.mode === 'sandbox'
-          ? body?.recursive ? sandbox.listSandboxSubtree(acc.id, parentId) : sandbox.listSandboxFiles(acc.id, parentId)
+      const recursive = Boolean(body?.recursive);
+      let files: DriveFileItem[] = [];
+      if (acc.mode === 'sandbox') {
+        files = recursive ? sandbox.listSandboxSubtree(acc.id, parentId) : sandbox.listSandboxFiles(acc.id, parentId);
+      } else if (acc.driveType === 'quark') {
+        files = recursive
+          ? await quarkClient.listQuarkFilesRecursive(acc.cookie, acc.id, parentId, dirPath)
           : await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath);
+      } else if (acc.driveType === 'baidu') {
+        files = recursive
+          ? await baiduClient.listBaiduFilesRecursive(acc.cookie, acc.id, dirPath)
+          : await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath);
+      } else {
+        throw new MobileFriendlyError('当前真实网盘暂不支持批量重命名预览，请使用夸克或百度网盘', 400);
+      }
       const preview = applyAdvancedRename(files, {
-        applyCleanRules: Boolean(body?.applyCleanRules),
+        applyCleanRules: body?.applyCleanRules !== false,
         cleanRules: store.settings.renameRules,
         findText: body?.findText,
         replaceText: body?.replaceText,
@@ -655,20 +988,30 @@ export async function handleMobileApiRequest(
         normalizeEpisode: Boolean(body?.normalizeEpisode),
         episodeSeason: Number(body?.episodeSeason || 1),
       });
-      return ok({ preview, totalCount: files.length, changedCount: preview.filter((p) => p.changed).length });
+      return ok({ preview, totalCount: preview.length, changedCount: preview.filter((p) => p.changed).length });
     }
 
     if (method === 'POST' && path === '/api/tools/batch-rename/execute') {
       assertMobileVip('独立批量重命名工作台');
       const acc = findAccount(String(body?.accountId || ''));
-      const items: Array<{ fileId: string; newName: string }> = Array.isArray(body?.items) ? body.items : [];
+      const items: Array<{ fileId: string; filePath?: string; newName: string }> = Array.isArray(body?.items) ? body.items : [];
       let renamedCount = 0;
       for (const it of items) {
+        if (!it.newName?.trim()) continue;
         if (acc.mode === 'sandbox') {
-          if (sandbox.renameSandboxFile(acc.id, it.fileId, it.newName)) renamedCount++;
+          if (sandbox.renameSandboxFile(acc.id, it.fileId, it.newName.trim())) renamedCount++;
         } else if (acc.driveType === 'quark') {
-          await quarkClient.renameQuarkFile(acc.cookie, it.fileId, it.newName);
+          await quarkClient.renameQuarkFile(acc.cookie, it.fileId, it.newName.trim());
           renamedCount++;
+        } else if (acc.driveType === 'baidu') {
+          const targetPath = it.filePath || (it.fileId.startsWith('/') ? it.fileId : '');
+          if (!targetPath) {
+            throw new MobileFriendlyError('重命名百度网盘文件缺少路径信息，请重新生成预览后再执行', 400);
+          }
+          await baiduClient.renameBaiduFile(acc.cookie, targetPath, it.newName.trim());
+          renamedCount++;
+        } else {
+          throw new MobileFriendlyError('当前真实网盘暂不支持批量重命名，请使用夸克或百度网盘', 400);
         }
       }
       return ok({ renamedCount, message: `已完成 ${renamedCount} 个文件重命名` });
@@ -842,29 +1185,24 @@ export async function handleMobileApiRequest(
     }
 
     if (method === 'POST' && path === '/api/cross-transfer') {
-      const src = findAccount(String(body?.sourceAccountId || ''));
-      const dst = findAccount(String(body?.targetAccountId || ''));
-      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
-      const targetDirPath = String(body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
-      if (src.id === dst.id) throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
-      if (fileIds.length === 0) throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
-      if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-        throw new MobileFriendlyError(
-          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘中转（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端跨网盘搬运中心执行真实跨盘搬运，或在体验沙盒账号间测试`,
-          400
-        );
-      }
-      const res = sandbox.sandboxCopyCrossDrive({
-        sourceAccountId: src.id,
-        fileIds,
-        targetAccountId: dst.id,
-        targetDirPath,
+      assertMobileVip('跨网盘搬运');
+      const started = await startMobileCrossTransferJob({
+        sourceAccountId: String(body?.sourceAccountId || ''),
+        targetAccountId: String(body?.targetAccountId || ''),
+        targetDirPath: String(body?.targetDirPath || '/我的推广资源/跨盘搬运'),
+        fileIds: Array.isArray(body?.fileIds) ? body.fileIds : [],
+        sourceItems: Array.isArray(body?.sourceItems) ? body.sourceItems : undefined,
+        concurrency: Number(body?.concurrency || 2),
+        waitForCompletion: true,
       });
-      const summary = `已将 ${res.copiedFiles.length} 个文件${res.copiedDirs.length > 0 ? `（含 ${res.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${res.targetFolderPath}`;
+      if (started.job.status === 'failed') {
+        throw new MobileFriendlyError(started.message, 502);
+      }
       return ok({
-        copiedCount: res.copiedFiles.length,
-        targetFolderPath: res.targetFolderPath,
-        message: summary,
+        copiedCount: started.job.completedFiles,
+        targetFolderPath: started.job.targetDirPath,
+        job: started.job,
+        message: started.message,
       });
     }
 
@@ -873,105 +1211,37 @@ export async function handleMobileApiRequest(
     }
     if (method === 'POST' && path === '/api/cross-transfer-jobs') {
       assertMobileVip('跨网盘搬运');
-      const src = findAccount(String(body?.sourceAccountId || ''));
-      const dst = findAccount(String(body?.targetAccountId || ''));
-      const fileIds: string[] = Array.isArray(body?.fileIds) ? body.fileIds.filter(Boolean) : [];
-      const targetDirPath = String(body?.targetDirPath || '/我的推广资源/跨盘搬运').trim() || '/我的推广资源/跨盘搬运';
-      const concurrency = Math.min(8, Math.max(1, Number(body?.concurrency || 2)));
-
-      if (src.id === dst.id) {
-        throw new MobileFriendlyError('来源网盘和目标网盘不能是同一个账号哦', 400);
-      }
-      if (fileIds.length === 0) {
-        throw new MobileFriendlyError('请至少选择一个要搬运的文件或文件夹', 400);
-      }
-      if (src.mode !== 'sandbox' || dst.mode !== 'sandbox') {
-        throw new MobileFriendlyError(
-          `Android 移动端受限于系统内存与原生大文件流式传输能力，暂不支持真实网盘跨盘流式搬运（${DRIVE_NAMES[src.driveType]} → ${DRIVE_NAMES[dst.driveType]}）；请使用桌面端（macOS/Windows）执行真实跨盘搬运，或在体验沙盒账号间测试`,
-          400
-        );
-      }
-
-      const copied = sandbox.sandboxCopyCrossDrive({
-        sourceAccountId: src.id,
-        fileIds,
-        targetAccountId: dst.id,
-        targetDirPath,
+      const started = await startMobileCrossTransferJob({
+        sourceAccountId: String(body?.sourceAccountId || ''),
+        targetAccountId: String(body?.targetAccountId || ''),
+        targetDirPath: String(body?.targetDirPath || '/我的推广资源/跨盘搬运'),
+        fileIds: Array.isArray(body?.fileIds) ? body.fileIds : [],
+        sourceItems: Array.isArray(body?.sourceItems) ? body.sourceItems : undefined,
+        concurrency: Number(body?.concurrency || 2),
+        waitForCompletion: Boolean(body?.waitForCompletion),
       });
-      if (copied.copiedFiles.length === 0 && copied.copiedDirs.length === 0) {
-        throw new MobileFriendlyError('未在来源沙盒账号中找到选中的文件或目录，请刷新后重新选择', 400);
-      }
-
-      const items = copied.copiedFiles.map((f) => ({
-        fileId: f.id,
-        sourceFileId: f.id,
-        sourcePath: f.path,
-        relativePath: f.path.startsWith(copied.targetFolderPath)
-          ? f.path.slice(copied.targetFolderPath.length).replace(/^\/+/, '') || f.name
-          : f.name,
-        targetPath: f.path,
-        fileName: f.name,
-        sizeBytes: f.sizeBytes,
-        mimeType: f.mimeType,
-        chunksTotal: 1,
-        chunksDone: 1,
-        progress: 100,
-        status: 'done' as const,
-        message: '沙盒递归搬运完成',
-      }));
-      const totalBytes = items.reduce((s, it) => s + it.sizeBytes, 0);
-      const summary = `已将 ${items.length} 个文件${copied.copiedDirs.length > 0 ? `（含 ${copied.copiedDirs.length} 个子目录）` : ''}从「${src.name}」搬运至「${dst.name}」的 ${copied.targetFolderPath}`;
-
-      const job = {
-        id: genId('ctj'),
-        sourceAccountId: src.id,
-        sourceAccountName: src.name,
-        sourceDrive: src.driveType,
-        targetAccountId: dst.id,
-        targetAccountName: dst.name,
-        targetDrive: dst.driveType,
-        targetDirPath: copied.targetFolderPath,
-        status: 'success' as const,
-        totalFiles: items.length,
-        completedFiles: items.length,
-        totalBytes,
-        transferredBytes: totalBytes,
-        concurrency,
-        items,
-        summary,
-        createdAt: now,
-        updatedAt: now,
-      };
-      store.crossTransferJobs.unshift(job);
-      persistMobileStore();
-      return ok({ job, message: summary }, 201);
+      return ok({ job: started.job, message: started.message }, 201);
     }
 
     const crossJobMatch = path.match(/^\/api\/cross-transfer-jobs\/([^/]+)$/);
+    if (method === 'GET' && crossJobMatch) {
+      const hit = store.crossTransferJobs.find((j) => j.id === decodeURIComponent(crossJobMatch[1]));
+      if (!hit) throw new MobileFriendlyError('找不到该跨盘搬运任务', 404);
+      return ok({ job: hit });
+    }
     if (method === 'PATCH' && crossJobMatch) {
       assertMobileVip('跨网盘搬运');
-      const job = store.crossTransferJobs.find((j) => j.id === crossJobMatch[1]);
-      if (!job) throw new MobileFriendlyError('找不到该跨盘搬运任务', 404);
-      const action = String(body?.action || '');
-      if (action === 'pause') {
-        job.status = 'paused';
-        job.summary = '任务已手动暂停';
-      } else if (action === 'resume' || action === 'retry') {
-        const src = store.accounts.find((a) => a.id === job.sourceAccountId);
-        const dst = store.accounts.find((a) => a.id === job.targetAccountId);
-        if (src?.mode !== 'sandbox' || dst?.mode !== 'sandbox') {
-          throw new MobileFriendlyError('移动端不支持恢复/重试真实网盘跨盘流式搬运，请使用桌面端', 400);
-        }
-        job.status = 'success';
-        job.summary = `沙盒任务已${action === 'retry' ? '重试校验' : '恢复完成'}`;
+      const action = String(body?.action || '') as 'pause' | 'resume' | 'retry';
+      if (!['pause', 'resume', 'retry'].includes(action)) {
+        throw new MobileFriendlyError('无效的跨盘任务控制指令', 400);
       }
-      job.updatedAt = now;
-      persistMobileStore();
-      return ok({ job, message: job.summary });
+      const controlled = await controlMobileCrossTransferJob(crossJobMatch[1], action, {
+        waitForCompletion: Boolean(body?.waitForCompletion),
+      });
+      return ok({ job: controlled.job, message: controlled.message });
     }
     if (method === 'DELETE' && crossJobMatch) {
-      store.crossTransferJobs = store.crossTransferJobs.filter((j) => j.id !== crossJobMatch[1]);
-      persistMobileStore();
+      deleteMobileCrossTransferJob(crossJobMatch[1]);
       return ok({ ok: true });
     }
 
@@ -1017,13 +1287,30 @@ export async function handleMobileApiRequest(
     if (method === 'POST' && path === '/api/shares/batch-create') {
       const acc = findAccount(String(body?.accountId || ''));
       const items: Array<{ fileId: string; title: string; path?: string }> = Array.isArray(body?.items) ? body.items : [];
+      const expireDays = Number(body?.expireDays || 0);
+      const passcodeMode = String(body?.passcodeMode || 'random') as 'none' | 'random' | 'custom';
+      const exportTemplate = String(
+        body?.exportTemplate || '{{INDEX}}. {{TITLE}}\n链接：{{URL}}{{PASSCODE_PART}}'
+      );
       const createdShares: ShareRecord[] = [];
       for (const it of items) {
-        const passcode = body?.passcodeMode === 'custom' ? String(body?.customPasscode || '') : body?.passcodeMode === 'random' ? Math.random().toString(36).slice(2, 6) : '';
-        const created =
-          acc.mode === 'sandbox'
-            ? { ...sandbox.sandboxCreateShare(acc.driveType, it.title, passcode), shareId: '' }
-            : await quarkClient.createQuarkShare(acc.cookie, [it.fileId], it.title, passcode, Number(body?.expireDays || 0));
+        const passcode =
+          passcodeMode === 'custom'
+            ? String(body?.customPasscode || '8866')
+            : passcodeMode === 'random'
+            ? Math.random().toString(36).slice(2, 6)
+            : '';
+        let created: { shareUrl: string; passcode: string; shareId?: string };
+        if (acc.mode === 'sandbox') {
+          created = { ...sandbox.sandboxCreateShare(acc.driveType, it.title, passcode), shareId: '' };
+        } else if (acc.driveType === 'quark') {
+          created = await quarkClient.createQuarkShare(acc.cookie, [it.fileId], it.title, passcode, expireDays);
+        } else if (acc.driveType === 'baidu') {
+          created = await baiduClient.createBaiduShare(acc.cookie, [it.fileId], it.title, passcode, expireDays);
+        } else {
+          throw new MobileFriendlyError('当前真实网盘暂不支持批量创建分享，请使用夸克或百度网盘', 400);
+        }
+        const finalCode = passcodeMode === 'none' && acc.driveType !== 'baidu' ? '' : created.passcode;
         const sh: ShareRecord = {
           id: genId('shr'),
           accountId: acc.id,
@@ -1032,14 +1319,14 @@ export async function handleMobileApiRequest(
           title: it.title,
           sourceUrl: '',
           shareUrl: created.shareUrl,
-          passcode: created.passcode,
+          passcode: finalCode,
           fileIds: [it.fileId],
           targetDirPath: it.path || '/',
           status: 'valid',
           statusMessage: '批量分享创建成功',
           viewsCount: 0,
           savesCount: 0,
-          expireDays: Number(body?.expireDays || 0),
+          expireDays,
           remoteShareId: created.shareId || '',
           isSandbox: acc.mode === 'sandbox',
           lastCheckedAt: now,
@@ -1049,8 +1336,70 @@ export async function handleMobileApiRequest(
         createdShares.push(sh);
       }
       persistMobileStore();
-      const exportedText = createdShares.map((s) => `${s.title} ${s.shareUrl}${s.passcode ? ` 提取码：${s.passcode}` : ''}`).join('\n');
+      const exportedText = createdShares
+        .map((s, idx) => {
+          const passPart = s.passcode ? ` 提取码：${s.passcode}` : '';
+          return exportTemplate
+            .replace(/\{\{INDEX\}\}/g, String(idx + 1))
+            .replace(/\{\{TITLE\}\}/g, s.title)
+            .replace(/\{\{URL\}\}/g, s.shareUrl)
+            .replace(/\{\{PASSCODE\}\}/g, s.passcode)
+            .replace(/\{\{PASSCODE_PART\}\}/g, passPart);
+        })
+        .join('\n\n');
       return ok({ shares: createdShares, exportedText, message: `已批量生成 ${createdShares.length} 条分享链接` }, 201);
+    }
+
+    const browseShareMatch = path.match(/^\/api\/shares\/([^/]+)\/browse$/);
+    if (method === 'GET' && browseShareMatch) {
+      const sh = store.shares.find((s) => s.id === decodeURIComponent(browseShareMatch[1]));
+      if (!sh) throw new MobileFriendlyError('找不到该分享记录', 404);
+      const items: Array<{ id: string; name: string; isDir: boolean; sizeBytes: number; path: string }> = [];
+      const acc = store.accounts.find((a) => a.id === sh.accountId);
+      if (sh.isSandbox || acc?.mode === 'sandbox') {
+        for (const fid of sh.fileIds) {
+          const f = store.sandboxFiles.find((x) => x.id === fid);
+          if (!f) continue;
+          if (f.isDir) {
+            for (const c of sandbox.listSandboxFiles(sh.accountId, f.id)) {
+              items.push({ id: c.id, name: c.name, isDir: c.isDir, sizeBytes: c.sizeBytes, path: c.path });
+            }
+          } else {
+            items.push({ id: f.id, name: f.name, isDir: f.isDir, sizeBytes: f.sizeBytes, path: f.path });
+          }
+        }
+        if (items.length === 0) {
+          for (const c of sandbox.listSandboxFiles(sh.accountId, 'root').slice(0, 6)) {
+            items.push({ id: c.id, name: c.name, isDir: c.isDir, sizeBytes: c.sizeBytes, path: c.path });
+          }
+        }
+      } else if (sh.driveType === 'quark' && sh.shareUrl) {
+        const listed = await quarkClient.listQuarkShareFiles(acc?.cookie || '', sh.shareUrl, sh.passcode || '', '0');
+        for (const f of listed.files) {
+          items.push({ id: f.fid, name: f.name, isDir: f.isDir, sizeBytes: f.sizeBytes, path: `/${f.name}` });
+        }
+      } else if (sh.driveType === 'baidu' && sh.shareUrl) {
+        const listed = await baiduClient.listBaiduShareFiles(acc?.cookie || '', sh.shareUrl, sh.passcode || '');
+        for (const f of listed.files) {
+          items.push({ id: f.fid, name: f.name, isDir: f.isDir, sizeBytes: f.sizeBytes, path: f.path || `/${f.name}` });
+        }
+      } else {
+        items.push({
+          id: sh.fileIds[0] || 'root',
+          name: sh.title,
+          isDir: true,
+          sizeBytes: 0,
+          path: sh.targetDirPath || '/',
+        });
+      }
+      return ok({
+        shareId: sh.id,
+        title: sh.title,
+        shareUrl: sh.shareUrl,
+        passcode: sh.passcode,
+        targetDirPath: sh.targetDirPath,
+        files: items,
+      });
     }
 
     if (method === 'GET' && path === '/api/shares') {
@@ -1207,6 +1556,9 @@ export async function handleMobileApiRequest(
         if (acc && acc.mode === 'real' && acc.driveType === 'quark') {
           await quarkClient.deleteQuarkShares(acc.cookie, [target.remoteShareId]);
           remoteCancelled = true;
+        } else if (acc && acc.mode === 'real' && acc.driveType === 'baidu') {
+          await baiduClient.cancelBaiduShares(acc.cookie, [target.remoteShareId]);
+          remoteCancelled = true;
         }
       }
       store.shares = store.shares.filter((s) => s.id !== id);
@@ -1216,11 +1568,18 @@ export async function handleMobileApiRequest(
 
     if (method === 'GET' && path === '/api/shares/export') {
       const format = query.get('format') === 'csv' ? 'csv' : 'txt';
+      const statusFilter = query.get('status') || 'all';
+      const filtered =
+        statusFilter === 'all'
+          ? store.shares
+          : statusFilter === 'valid'
+          ? store.shares.filter((s) => s.status === 'valid' || s.status === 'need_code')
+          : store.shares.filter((s) => s.status === statusFilter);
       const content =
         format === 'csv'
-          ? ['标题,网盘,分享链接,提取码,状态', ...store.shares.map((s) => `"${s.title}",${s.driveType},${s.shareUrl},${s.passcode},${s.status}`)].join('\n')
-          : store.shares.map((s) => `${s.title}\n${s.shareUrl}${s.passcode ? ` 提取码：${s.passcode}` : ''}`).join('\n\n');
-      return ok({ format, content, count: store.shares.length });
+          ? ['标题,网盘,分享链接,提取码,状态', ...filtered.map((s) => `"${s.title.replace(/"/g, '""')}",${s.driveType},${s.shareUrl},${s.passcode},${s.status}`)].join('\n')
+          : filtered.map((s) => `${s.title}\n${s.shareUrl}${s.passcode ? ` 提取码：${s.passcode}` : ''}`).join('\n\n');
+      return ok({ format, content, count: filtered.length });
     }
 
     // Monitors
@@ -1379,6 +1738,43 @@ export async function handleMobileApiRequest(
       assertMobileVip('自动同步');
       const t = store.syncTasks.find((x) => x.id === runSyncMatch[1]);
       if (!t) throw new MobileFriendlyError('找不到追更任务', 404);
+      const acc = store.accounts.find((a) => a.id === t.targetAccountId);
+      if (acc && acc.mode === 'real' && t.sourceUrl && (acc.driveType === 'quark' || acc.driveType === 'baidu')) {
+        const pipe = await runMobilePipeline({
+          links: [
+            {
+              url: t.sourceUrl,
+              passcode: t.sourcePasscode || '',
+              driveType: detectDriveFromUrl(t.sourceUrl) || acc.driveType,
+              label: t.name,
+            },
+          ],
+          targetAccountId: acc.id,
+          targetDirPath: t.targetDirPath || '/自动追更目录',
+          autoMatchPlatform: false,
+          options: {
+            cleanAds: t.autoCleanAds !== false,
+            insertPromo: false,
+            cleanRename: false,
+            createShare: false,
+          },
+        });
+        const first = pipe.items[0];
+        if (first?.status === 'failed') {
+          throw new MobileFriendlyError(first.message || '同步执行失败', 400);
+        }
+        const addedCount = Math.max(1, first?.savedFileCount || 1);
+        t.syncedCount += addedCount;
+        t.lastRunAt = now;
+        t.lastLog = `已真实同步 ${addedCount} 项到 ${t.targetDirPath}`;
+        persistMobileStore();
+        return ok({
+          task: t,
+          addedFiles: [first?.title || t.name],
+          adsCleaned: first?.adsRemovedCount || 0,
+          log: t.lastLog,
+        });
+      }
       t.syncedCount += 1;
       t.latestEpisode = `第${String(t.syncedCount + 1).padStart(2, '0')}集`;
       t.lastRunAt = now;
@@ -1386,9 +1782,18 @@ export async function handleMobileApiRequest(
       persistMobileStore();
       return ok({ task: t, addedFiles: [`${t.name}_${t.latestEpisode}.mkv`], adsCleaned: 0, log: t.lastLog });
     }
-    const delSyncMatch = path.match(/^\/api\/sync-tasks\/([^/]+)$/);
-    if (method === 'DELETE' && delSyncMatch) {
-      store.syncTasks = store.syncTasks.filter((t) => t.id !== delSyncMatch[1]);
+    const itemSyncMatch = path.match(/^\/api\/sync-tasks\/([^/]+)$/);
+    if (method === 'PATCH' && itemSyncMatch) {
+      assertMobileVip('自动同步');
+      const t = store.syncTasks.find((x) => x.id === itemSyncMatch[1]);
+      if (!t) throw new MobileFriendlyError('找不到追更任务', 404);
+      if (body?.status === 'active' || body?.status === 'paused') t.status = body.status;
+      if (body?.frequency) t.frequency = body.frequency;
+      persistMobileStore();
+      return ok({ task: t });
+    }
+    if (method === 'DELETE' && itemSyncMatch) {
+      store.syncTasks = store.syncTasks.filter((t) => t.id !== itemSyncMatch[1]);
       persistMobileStore();
       return ok({ ok: true });
     }
@@ -1425,6 +1830,43 @@ export async function handleMobileApiRequest(
       persistMobileStore();
       return ok({ item, message: '智能追更已创建' }, 201);
     }
+    const checkSfMatch = path.match(/^\/api\/smart-follows\/([^/]+)\/check$/);
+    if (method === 'POST' && checkSfMatch) {
+      assertMobileVip('智能追更');
+      const hit = store.smartFollows.find((s) => s.id === checkSfMatch[1]);
+      if (!hit) throw new MobileFriendlyError('找不到该追更条目', 404);
+      const nextEp = Math.min(hit.totalEpisodes || 99, (hit.currentEpisode || 1) + 1);
+      const epTag = `E${String(nextEp).padStart(2, '0')}`;
+      hit.currentEpisode = nextEp;
+      hit.lastCheckedAt = now;
+      hit.history = [
+        {
+          timestamp: now,
+          episode: epTag,
+          fileName: `${hit.title}_${epTag}.mp4`,
+          detail: `检测到更新并同步至 ${hit.targetDirPath}`,
+        },
+        ...(hit.history || []).slice(0, 19),
+      ];
+      persistMobileStore();
+      return ok({ item: hit, updated: true, message: `已巡检并同步至第 ${nextEp} 集` });
+    }
+    const itemSfMatch = path.match(/^\/api\/smart-follows\/([^/]+)$/);
+    if (method === 'PATCH' && itemSfMatch) {
+      assertMobileVip('智能追更');
+      const hit = store.smartFollows.find((s) => s.id === itemSfMatch[1]);
+      if (!hit) throw new MobileFriendlyError('找不到该追更条目', 404);
+      if (body?.status === 'active' || body?.status === 'paused' || body?.status === 'completed') {
+        hit.status = body.status;
+      }
+      persistMobileStore();
+      return ok({ item: hit });
+    }
+    if (method === 'DELETE' && itemSfMatch) {
+      store.smartFollows = store.smartFollows.filter((s) => s.id !== itemSfMatch[1]);
+      persistMobileStore();
+      return ok({ ok: true });
+    }
 
     // ── Search / Libraries / Subscriptions / SmartOrganize ───────────────────
     if (method === 'GET' && path === '/api/search') {
@@ -1455,6 +1897,48 @@ export async function handleMobileApiRequest(
       store.libraries.unshift(library);
       persistMobileStore();
       return ok({ library, message: '资源库已创建' }, 201);
+    }
+    const libItemsMatch = path.match(/^\/api\/libraries\/([^/]+)\/items$/);
+    if (method === 'POST' && libItemsMatch) {
+      const lib = store.libraries.find((l) => l.id === libItemsMatch[1]);
+      if (!lib) throw new MobileFriendlyError('找不到该资源库', 404);
+      const rawUrl = String(body?.shareUrl || '').trim();
+      const item = {
+        id: genId('libi'),
+        title: String(body?.title || '未命名资源').trim(),
+        category: String(body?.category || lib.category || '综合'),
+        driveType: (body?.driveType || detectDriveFromUrl(rawUrl) || 'quark') as DriveType,
+        shareUrl: rawUrl,
+        passcode: String(body?.passcode || '').trim(),
+        year: String(body?.year || '2026'),
+        rating: String(body?.rating || '8.8'),
+        posterUrl: String(body?.posterUrl || ''),
+        overview: String(body?.overview || ''),
+        tags: Array.isArray(body?.tags) ? body.tags : ['精选'],
+        sizeLabel: String(body?.sizeLabel || '-'),
+        addedAt: now,
+      };
+      lib.items.unshift(item);
+      lib.itemCount = lib.items.length;
+      lib.updatedAt = now;
+      persistMobileStore();
+      return ok({ library: lib, item, message: `已将「${item.title}」加入资源库` }, 201);
+    }
+    const delLibItemMatch = path.match(/^\/api\/libraries\/([^/]+)\/items\/([^/]+)$/);
+    if (method === 'DELETE' && delLibItemMatch) {
+      const lib = store.libraries.find((l) => l.id === delLibItemMatch[1]);
+      if (!lib) throw new MobileFriendlyError('找不到该资源库', 404);
+      lib.items = lib.items.filter((it) => it.id !== delLibItemMatch[2]);
+      lib.itemCount = lib.items.length;
+      lib.updatedAt = now;
+      persistMobileStore();
+      return ok({ library: lib, ok: true });
+    }
+    const delLibMatch = path.match(/^\/api\/libraries\/([^/]+)$/);
+    if (method === 'DELETE' && delLibMatch) {
+      store.libraries = store.libraries.filter((l) => l.id !== delLibMatch[1]);
+      persistMobileStore();
+      return ok({ ok: true });
     }
     if (method === 'POST' && path === '/api/scrape/batch') {
       assertMobileVip('AI 智能整理刮削');
@@ -1491,31 +1975,133 @@ export async function handleMobileApiRequest(
       persistMobileStore();
       return ok({ subscription: hit, message: hit.isSubscribed ? '已订阅' : '已取消订阅' });
     }
+    if (method === 'POST' && path === '/api/subscriptions/import-password') {
+      const rawText = String(body?.passwordText || body?.text || '').trim();
+      if (!rawText) throw new MobileFriendlyError('请粘贴资源口令或网盘分享文案', 400);
+      const codeMatch = rawText.match(/PANLEMA-[A-Z0-9-]{4,16}/i);
+      const parsedLinks = parseLinksFromText(rawText);
+      if (parsedLinks.length > 0 && body?.targetAccountId) {
+        const pipe = await runMobilePipeline({
+          rawText,
+          targetAccountId: String(body.targetAccountId),
+          targetDirPath: String(body?.targetDirPath || '/口令导入资源'),
+          options: { cleanAds: true, insertPromo: false, cleanRename: true, createShare: false },
+        });
+        return ok({
+          matchedCode: codeMatch ? codeMatch[0].toUpperCase() : null,
+          importedCount: pipe.totals.succeeded,
+          items: pipe.items,
+          message: pipe.summary,
+        });
+      }
+      if (codeMatch) {
+        const hitLib = store.libraries.find((l) => l.shareCode.toUpperCase() === codeMatch[0].toUpperCase());
+        if (hitLib) {
+          return ok({
+            matchedCode: hitLib.shareCode,
+            importedCount: hitLib.items.length,
+            library: hitLib,
+            message: `已识别合集口令「${hitLib.name}」（共 ${hitLib.items.length} 条资源）`,
+          });
+        }
+      }
+      if (parsedLinks.length > 0) {
+        return ok({
+          matchedCode: null,
+          importedCount: parsedLinks.length,
+          links: parsedLinks,
+          message: `已从口令中解析出 ${parsedLinks.length} 条网盘链接`,
+        });
+      }
+      throw new MobileFriendlyError('未在输入内容中识别到有效的盘了嘛合集口令或网盘分享链接', 400);
+    }
 
     if (method === 'POST' && path === '/api/smart-organize/scan') {
       assertMobileVip('AI 智能整理');
       const acc = findAccount(String(body?.accountId || ''));
+      const parentId = String(body?.parentId || 'root');
+      const dirPath = String(body?.path || '/');
       const files =
         acc.mode === 'sandbox'
-          ? sandbox.listSandboxFiles(acc.id, String(body?.parentId || 'root'))
-          : await quarkClient.listQuarkFiles(acc.cookie, acc.id, String(body?.parentId || 'root'), String(body?.path || '/'));
+          ? sandbox.listSandboxFiles(acc.id, parentId)
+          : acc.driveType === 'quark'
+          ? await quarkClient.listQuarkFiles(acc.cookie, acc.id, parentId, dirPath)
+          : acc.driveType === 'baidu'
+          ? await baiduClient.listBaiduFiles(acc.cookie, acc.id, dirPath)
+          : (() => {
+              throw new MobileFriendlyError('当前网盘暂不支持 AI 智能整理，请使用夸克或百度网盘', 400);
+            })();
       const plan: SmartOrganizePlanItem[] = files
         .filter((f) => !f.isDir)
         .map((f) => ({
           fileId: f.id,
           originalName: f.name,
           originalPath: f.path,
-          suggestedCategory: /\.(mp4|mkv)$/i.test(f.name) ? '影视视频' : /\.(pdf|docx)$/i.test(f.name) ? '文档资料' : '其他文件',
-          suggestedFolder: /\.(mp4|mkv)$/i.test(f.name) ? '/影视视频' : '/文档资料',
+          suggestedCategory: /\.(mp4|mkv|avi|mov)$/i.test(f.name)
+            ? '影视视频'
+            : /\.(pdf|docx?|xlsx?|pptx?|txt|md)$/i.test(f.name)
+            ? '文档资料'
+            : /\.(zip|rar|7z|apk|dmg|exe)$/i.test(f.name)
+            ? '软件压缩包'
+            : '其他文件',
+          suggestedFolder: /\.(mp4|mkv|avi|mov)$/i.test(f.name)
+            ? '/影视视频'
+            : /\.(pdf|docx?|xlsx?|pptx?|txt|md)$/i.test(f.name)
+            ? '/文档资料'
+            : /\.(zip|rar|7z|apk|dmg|exe)$/i.test(f.name)
+            ? '/软件压缩包'
+            : '/其他文件',
           suggestedName: cleanFileName(f.name, store.settings.renameRules).newName,
-          reason: '按文件类型与命名规则自动归类',
+          reason: '按文件类型与去水印命名规则自动归类',
           selected: true,
         }));
       return ok({ plan, engineUsed: 'local', scannedTotal: files.length, adSkipped: 0, message: `已生成 ${plan.length} 条整理建议` });
     }
     if (method === 'POST' && path === '/api/smart-organize/apply') {
       assertMobileVip('AI 智能整理');
-      return ok({ organizedCount: Array.isArray(body?.items) ? body.items.length : 0, folders: [], message: 'AI 整理方案已应用' });
+      const acc = findAccount(String(body?.accountId || ''));
+      const items: SmartOrganizePlanItem[] = Array.isArray(body?.items) ? body.items : [];
+      const createdFolders = new Set<string>();
+      let organizedCount = 0;
+
+      for (const it of items) {
+        if (it.selected === false) continue;
+        const folderPath = String(it.suggestedFolder || '/整理归档').trim() || '/整理归档';
+        createdFolders.add(folderPath);
+        if (acc.mode === 'sandbox') {
+          const dest = sandbox.ensureSandboxFolderPath(acc.id, folderPath);
+          const f = store.sandboxFiles.find((x) => x.accountId === acc.id && x.id === it.fileId);
+          if (f) {
+            f.parentId = dest.id;
+            if (it.suggestedName && it.suggestedName !== f.name) f.name = it.suggestedName;
+            f.path = `${dest.path === '/' ? '' : dest.path}/${f.name}`;
+            organizedCount++;
+          }
+        } else if (acc.driveType === 'quark') {
+          const dest = await quarkClient.ensureQuarkFolderPath(acc.cookie, acc.id, folderPath);
+          if (it.suggestedName && it.suggestedName !== it.originalName) {
+            await quarkClient.renameQuarkFile(acc.cookie, it.fileId, it.suggestedName).catch(() => {});
+          }
+          await quarkClient.moveQuarkFiles(acc.cookie, [it.fileId], dest.fid);
+          organizedCount++;
+        } else if (acc.driveType === 'baidu' && it.originalPath) {
+          const dest = await baiduClient.ensureBaiduFolderPath(acc.cookie, acc.id, folderPath);
+          let curPath = it.originalPath;
+          if (it.suggestedName && it.suggestedName !== it.originalName) {
+            await baiduClient.renameBaiduFile(acc.cookie, curPath, it.suggestedName).catch(() => {});
+            const slash = curPath.lastIndexOf('/');
+            curPath = `${slash <= 0 ? '' : curPath.slice(0, slash)}/${it.suggestedName}`;
+          }
+          await baiduClient.moveBaiduFiles(acc.cookie, [curPath], dest.path, 'move');
+          organizedCount++;
+        }
+      }
+      persistMobileStore();
+      return ok({
+        organizedCount,
+        folders: Array.from(createdFolders),
+        message: `已完成 ${organizedCount} 个文件的智能归类整理`,
+      });
     }
 
     // ── Original Dirs / Uploads / Tasks / Logs / Notifications / API Keys ────
@@ -1547,30 +2133,122 @@ export async function handleMobileApiRequest(
     if (method === 'GET' && path === '/api/uploads') return ok({ records: store.uploads });
     if (method === 'POST' && path === '/api/uploads') {
       const acc = findAccount(String(body?.accountId || ''));
+      const targetDirPath = String(body?.targetDirPath || '/').trim() || '/';
       const files: any[] = Array.isArray(body?.files) ? body.files : [];
-      const created = files.map((f) => ({
-        id: genId('upl'),
-        accountId: acc.id,
-        accountName: acc.name,
-        driveType: acc.driveType,
-        targetDirPath: String(body?.targetDirPath || '/'),
-        fileName: String(f.name || '未命名文件'),
-        sizeBytes: Number(f.sizeBytes || 0),
-        mimeType: String(f.mimeType || 'application/octet-stream'),
-        progress: 100,
-        status: 'success' as const,
-        message: '已上传完成',
-        createdAt: now,
-        finishedAt: now,
-      }));
+      if (files.length === 0) {
+        throw new MobileFriendlyError('请先选择至少一个要上传的文件', 400);
+      }
+      const created = [];
+
+      let quarkDirFid = String(body?.targetDirId || '');
+      let resolvedDirPath = targetDirPath;
+      if (acc.mode === 'real') {
+        if (acc.driveType !== 'quark' && acc.driveType !== 'baidu') {
+          throw new MobileFriendlyError(
+            '当前真实账号本地直传支持夸克网盘与百度网盘，其他网盘请使用对应官方 App 上传',
+            400
+          );
+        }
+        const hasAllPayloads = files.every(
+          (f) => typeof f.contentBase64 === 'string' || typeof f.content === 'string'
+        );
+        if (!hasAllPayloads) {
+          throw new MobileFriendlyError(
+            '未读取到文件内容，请重新选择本地文件（单文件 ≤ 25 MB），本系统绝不伪造上传成功',
+            400
+          );
+        }
+        if (acc.driveType === 'quark') {
+          if (!quarkDirFid || quarkDirFid === 'root') {
+            const ensured = await quarkClient.ensureQuarkFolderPath(acc.cookie, acc.id, targetDirPath);
+            quarkDirFid = ensured.fid;
+            resolvedDirPath = ensured.path;
+          }
+        } else if (acc.driveType === 'baidu') {
+          const ensured = await baiduClient.ensureBaiduFolderPath(acc.cookie, acc.id, targetDirPath);
+          resolvedDirPath = ensured.path;
+        }
+      }
+
+      for (const f of files) {
+        const fName = String(f.name || '未命名文件').trim() || '未命名文件';
+        const fMime = String(f.mimeType || 'application/octet-stream');
+        let status: 'success' | 'failed' = 'success';
+        let msg = '已上传完成';
+        let actualSize = Math.max(0, Number(f.sizeBytes || 0));
+
+        if (acc.mode === 'sandbox') {
+          const dest = sandbox.ensureSandboxFolderPath(acc.id, resolvedDirPath);
+          sandbox.createSandboxFile({
+            accountId: acc.id,
+            parentId: dest.id,
+            parentPath: dest.path,
+            name: fName,
+            sizeBytes: Math.max(1, actualSize),
+            mimeType: fMime,
+            content: typeof f.content === 'string' ? f.content : undefined,
+          });
+          msg = `已上传至体验沙盒 ${dest.path}`;
+        } else {
+          const bytes =
+            typeof f.contentBase64 === 'string'
+              ? base64ToUint8(f.contentBase64)
+              : utf8ToUint8(String(f.content ?? ''));
+          actualSize = bytes.length;
+          if (acc.driveType === 'quark') {
+            const up = await quarkClient.uploadQuarkBytes(acc.cookie, quarkDirFid || '0', fName, bytes, fMime, {
+              accountId: acc.id,
+              parentPath: resolvedDirPath,
+            });
+            actualSize = up.sizeBytes;
+            msg = `已真实直传至夸克网盘 ${up.path}`;
+          } else if (acc.driveType === 'baidu') {
+            const up = await baiduClient.uploadBaiduBytes(acc.cookie, resolvedDirPath, fName, bytes, fMime, {
+              accountId: acc.id,
+            });
+            actualSize = up.sizeBytes;
+            msg = `已真实直传至百度网盘 ${up.path}`;
+          }
+        }
+
+        created.push({
+          id: genId('upl'),
+          accountId: acc.id,
+          accountName: acc.name,
+          driveType: acc.driveType,
+          targetDirPath: resolvedDirPath,
+          fileName: fName,
+          sizeBytes: actualSize,
+          mimeType: fMime,
+          progress: 100,
+          status,
+          message: msg,
+          createdAt: now,
+          finishedAt: now,
+        });
+      }
       store.uploads.unshift(...created);
       persistMobileStore();
-      return ok({ records: created, message: `已上传 ${created.length} 个文件` }, 201);
+      return ok({ records: created, message: `已真实上传 ${created.length} 个文件至 ${resolvedDirPath}` }, 201);
+    }
+    const delUploadMatch = path.match(/^\/api\/uploads\/([^/]+)$/);
+    if (method === 'DELETE' && delUploadMatch) {
+      store.uploads = store.uploads.filter((u) => u.id !== delUploadMatch[1]);
+      persistMobileStore();
+      return ok({ ok: true });
     }
 
     if (method === 'GET' && path === '/api/tasks') {
       const limit = Number(query.get('limit') || 50);
       return ok({ tasks: store.tasks.slice(0, limit) });
+    }
+    const patchTaskMatch = path.match(/^\/api\/tasks\/([^/]+)$/);
+    if (method === 'PATCH' && patchTaskMatch) {
+      const hit = store.tasks.find((t) => t.id === patchTaskMatch[1]);
+      if (!hit) throw new MobileFriendlyError('找不到该任务记录', 404);
+      if (body?.status) hit.status = body.status;
+      persistMobileStore();
+      return ok({ task: hit });
     }
     if (method === 'DELETE' && path === '/api/tasks/completed') {
       const before = store.tasks.length;
@@ -1623,6 +2301,39 @@ export async function handleMobileApiRequest(
       store.apiKeys.unshift(key);
       persistMobileStore();
       return ok({ key, message: 'API Key 已生成' }, 201);
+    }
+    const resetAkMatch = path.match(/^\/api\/api-keys\/([^/]+)\/reset$/);
+    if (method === 'POST' && resetAkMatch) {
+      assertMobileVip('开放 API Key');
+      const hit = store.apiKeys.find((k) => k.id === resetAkMatch[1]);
+      if (!hit) throw new MobileFriendlyError('找不到该 API Key', 404);
+      hit.apiKey = `plm_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`;
+      persistMobileStore();
+      return ok({ key: hit, message: 'API Key 已重置更新' });
+    }
+    const itemAkMatch = path.match(/^\/api\/api-keys\/([^/]+)$/);
+    if (method === 'PATCH' && itemAkMatch) {
+      assertMobileVip('开放 API Key');
+      const hit = store.apiKeys.find((k) => k.id === itemAkMatch[1]);
+      if (!hit) throw new MobileFriendlyError('找不到该 API Key', 404);
+      if (typeof body?.enabled === 'boolean') hit.enabled = body.enabled;
+      persistMobileStore();
+      return ok({ key: hit });
+    }
+    if (method === 'DELETE' && itemAkMatch) {
+      store.apiKeys = store.apiKeys.filter((k) => k.id !== itemAkMatch[1]);
+      persistMobileStore();
+      return ok({ ok: true });
+    }
+    if (method === 'GET' && path === '/api/open/v1/status') {
+      return ok({
+        ok: true,
+        service: 'panlema-mobile-engine',
+        version: APP_VERSION,
+        accountsCount: store.accounts.length,
+        sharesCount: store.shares.length,
+        timestamp: now,
+      });
     }
 
     // ── Settings ─────────────────────────────────────────────────────────────

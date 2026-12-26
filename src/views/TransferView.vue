@@ -210,7 +210,7 @@ function fillSampleText() {
   rawText.value = SAMPLE_MESSY_TEXT;
   result.value = null;
   void doParse(SAMPLE_MESSY_TEXT);
-  toast.info('已填入演示文案！下面已自动挑出 3 条链接并去重，点大蓝按钮就能跑全流程');
+  toast.info('已填入示例，点「转存并生成分享」试一次');
 }
 
 function clearInput() {
@@ -239,7 +239,7 @@ async function handleRunPipeline(createShare = true) {
     return;
   }
   if (parsedLinks.value.length === 0 && !rawText.value.trim()) {
-    toast.error('还没粘贴链接哦！点一下「点我填入一段杂乱测试文案」立刻试试');
+    toast.error('请先粘贴链接，或点「试试示例」');
     return;
   }
 
@@ -379,60 +379,26 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto">
     <PageGuideBanner
       page-key="transfer"
-      purpose="四合一全自动效率主页：整段粘贴别人发的杂乱链接文案，自动转存 → 清他人广告 → 塞我的推广 → 去水印改名 → 生成新链接！"
-      :steps="['粘贴杂乱文案（或点右上角填入测试文案）', '确认 3 个默认全开的自动化美化开关', '选接收网盘后点大蓝按钮，跑完一键复制新链接和推广话术']"
-    />
-    <!-- Friendly Header -->
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <div
-          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold mb-2"
-          :class="
-            selectedAccount?.mode === 'real'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-              : 'bg-blue-50 border-blue-100 text-blue-700'
-          "
-        >
-          <Zap class="w-3.5 h-3.5" />
-          {{
-            selectedAccount?.mode === 'real'
-              ? `真实网盘就绪 · 当前默认写入 ${selectedAccount.name}`
-              : '四合一全自动流水线 · 粘贴一次全搞定'
-          }}
-        </div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">一键转链工作台</h1>
-        <p class="text-sm text-slate-500 mt-1">
-          把别人发的群消息、小红书、微博整段粘贴进来，自动转存 → 清广告 → 塞推广 → 去水印 → 出新链。
-        </p>
-      </div>
+      purpose="粘贴别人的资源文案，自动转存、清广告，换成你自己的分享链接。"
+      :steps="['粘贴整段文案，链接和提取码会自动识别', '按需关闭清广告、植入推广或改名', '选好网盘后开始，完成后复制新链接']"
+    >
       <button
-        v-if="!hasRealAccounts || !hideDemoData"
         type="button"
         data-testid="fill-sample-btn"
-        class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-sm transition shrink-0 shadow-xs"
+        class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-semibold text-sm transition"
         @click="fillSampleText"
       >
-        <Sparkles class="w-4 h-4 text-amber-600" />
-        点我填入一段杂乱测试文案
+        <Sparkles class="w-4 h-4 text-amber-500" />
+        试试示例
       </button>
-      <button
-        v-else
-        type="button"
-        data-testid="fill-sample-btn"
-        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-500 hover:text-slate-700 font-semibold text-xs transition shrink-0"
-        @click="fillSampleText"
-      >
-        <Sparkles class="w-3.5 h-3.5 text-slate-400" />
-        填入演示样例
-      </button>
-    </div>
+    </PageGuideBanner>
 
     <!-- Step 1: Giant Paste Box + Real-Time Parsed Link Cards -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <span class="w-7 h-7 rounded-xl bg-blue-600 text-white text-sm font-extrabold flex items-center justify-center">1</span>
-          <h2 class="text-base sm:text-lg font-bold text-slate-900">粘贴别人发的杂乱文案（支持夸克/百度/阿里/迅雷/UC/天翼/移动/115）</h2>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">粘贴文案</h2>
         </div>
         <button
           v-if="rawText"
@@ -449,26 +415,22 @@ onMounted(() => {
         v-model="rawText"
         data-testid="raw-links-input"
         rows="5"
-        :placeholder="
-          selectedAccount?.mode === 'real'
-            ? '直接把整段群消息、小红书笔记或别人发的夸克/网盘分享链接粘贴到这里，自动挑出链接与提取码，一键转存到你的真实网盘并生成专属新链接。'
-            : '直接把整段群消息、小红书笔记或网盘分享文案粘贴到这里就行，不用自己删废话、不用手动拆提取码！\n\n不会试？点右上角橙色的「点我填入一段杂乱测试文案」按钮，5 秒亲眼看效果 👉'
-        "
+        placeholder="粘贴夸克或百度网盘分享链接（支持整段文案自动提取）"
         class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-4 text-sm sm:text-base text-slate-800 placeholder:text-slate-400 leading-relaxed focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
       />
 
       <!-- Live Parsed Cards -->
       <div v-if="parsing" class="flex items-center gap-2 text-xs text-slate-500">
         <Loader2 class="w-4 h-4 animate-spin text-blue-600" />
-        正在帮你挑出里面的网盘链接和提取码...
+        正在识别链接...
       </div>
 
       <div v-else-if="parsedLinks.length > 0" class="space-y-2.5">
         <div class="flex items-center justify-between">
           <span class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-            ✓ 已自动识别并去重 {{ parsedLinks.length }} 条网盘链接
+            已识别 {{ parsedLinks.length }} 条链接
           </span>
-          <span class="text-xs text-slate-400">可随时修改标题或提取码</span>
+          <span class="text-xs text-slate-400">标题和提取码可直接改</span>
         </div>
 
         <div class="grid grid-cols-1 gap-2.5" data-testid="parsed-links-list">
@@ -523,153 +485,116 @@ onMounted(() => {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2.5">
           <span class="w-7 h-7 rounded-xl bg-blue-600 text-white text-sm font-extrabold flex items-center justify-center">2</span>
-          <h2 class="text-base sm:text-lg font-bold text-slate-900">三合一自动美化（默认全开，小白不用调）</h2>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">自动处理</h2>
         </div>
-        <span class="text-xs text-emerald-700 font-semibold flex items-center gap-1">
-          <ShieldCheck class="w-4 h-4" />
-          已按最佳实践自动配好
-        </span>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <!-- Switch 1 -->
-        <button
-          type="button"
-          class="text-left rounded-2xl p-4 border-2 transition flex flex-col justify-between gap-3"
-          :class="
-            cleanAds
-              ? 'border-blue-500 bg-blue-50/50 shadow-xs'
-              : 'border-[#EAE6DF] bg-[#FAF9F6] opacity-75'
-          "
-          @click="cleanAds = !cleanAds"
-        >
-          <div class="flex items-start justify-between gap-2 w-full">
-            <div class="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
-              <Eraser class="w-5 h-5" />
-            </div>
-            <span
-              class="px-2.5 py-0.5 rounded-full text-xs font-bold"
-              :class="cleanAds ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'"
-            >
-              {{ cleanAds ? '已开启' : '已关闭' }}
+        <div class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-4 space-y-3">
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="cleanAds"
+            class="w-full text-left flex items-start gap-3"
+            @click="cleanAds = !cleanAds"
+          >
+            <Eraser class="w-5 h-5 mt-0.5 shrink-0" :class="cleanAds ? 'text-[#1769F5]' : 'text-slate-400'" />
+            <span class="min-w-0 flex-1">
+              <span class="block font-bold text-slate-900 text-sm">清理广告</span>
+              <span class="block text-xs text-slate-500 mt-1 leading-relaxed">删除夹带的二维码图、进群说明和网址文件</span>
             </span>
-          </div>
-          <div>
-            <div class="font-bold text-slate-900 text-base">🧹 自动清理他人广告</div>
-            <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-              自动删掉别人夹带的二维码图片、进群说明、网址快捷方式，绝不帮别人打广告。
-            </p>
-          </div>
-        </button>
-
-        <!-- Switch 2 -->
-        <div
-          class="text-left rounded-2xl p-4 border-2 transition flex flex-col justify-between gap-3 cursor-pointer"
-          :class="
-            insertPromo
-              ? 'border-blue-500 bg-blue-50/50 shadow-xs'
-              : 'border-[#EAE6DF] bg-[#FAF9F6] opacity-75'
-          "
-          @click="insertPromo = !insertPromo"
-        >
-          <div class="flex items-start justify-between gap-2 w-full">
-            <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-              <Megaphone class="w-5 h-5" />
-            </div>
             <span
-              class="px-2.5 py-0.5 rounded-full text-xs font-bold"
-              :class="insertPromo ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'"
+              class="relative w-10 h-6 rounded-full transition-colors shrink-0"
+              :class="cleanAds ? 'bg-[#1769F5]' : 'bg-slate-300'"
+              aria-hidden="true"
             >
-              {{ insertPromo ? '已开启' : '已关闭' }}
+              <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform" :class="cleanAds ? 'translate-x-4' : ''" />
             </span>
+          </button>
+        </div>
+        <div class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-4 space-y-3">
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="insertPromo"
+            class="w-full text-left flex items-start gap-3"
+            @click="insertPromo = !insertPromo"
+          >
+            <Megaphone class="w-5 h-5 mt-0.5 shrink-0" :class="insertPromo ? 'text-[#1769F5]' : 'text-slate-400'" />
+            <span class="min-w-0 flex-1">
+              <span class="block font-bold text-slate-900 text-sm">植入推广</span>
+              <span class="block text-xs text-slate-500 mt-1 leading-relaxed">放入你自己的推广文件</span>
+            </span>
+            <span
+              class="relative w-10 h-6 rounded-full transition-colors shrink-0"
+              :class="insertPromo ? 'bg-[#1769F5]' : 'bg-slate-300'"
+              aria-hidden="true"
+            >
+              <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform" :class="insertPromo ? 'translate-x-4' : ''" />
+            </span>
+          </button>
+          <div v-if="insertPromo" class="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              data-testid="transfer-promo-mode-text"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold border transition"
+              :class="promoMode === 'text' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
+              @click="selectPromoMode('text')"
+            >
+              文本
+            </button>
+            <button
+              type="button"
+              data-testid="transfer-promo-mode-image"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold border transition inline-flex items-center gap-1"
+              :class="promoMode === 'image' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
+              @click="selectPromoMode('image')"
+            >
+              图片{{ defaultPromoImage ? '' : '（未上传）' }}
+              <span v-if="!isVip" class="px-1 rounded bg-amber-100 text-amber-800 text-[9px] font-black">VIP</span>
+            </button>
+            <button
+              type="button"
+              data-testid="transfer-promo-mode-both"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold border transition inline-flex items-center gap-1"
+              :class="promoMode === 'both' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
+              @click="selectPromoMode('both')"
+            >
+              图文
+              <span v-if="!isVip" class="px-1 rounded bg-amber-100 text-amber-800 text-[9px] font-black">VIP</span>
+            </button>
           </div>
-          <div class="space-y-2">
-            <div class="font-bold text-slate-900 text-base">📢 自动塞进我的推广文件</div>
-            <p class="text-xs text-slate-600 leading-relaxed">
-              支持文本说明、真实二维码/海报图片或图文双插（自动直传云端）。
-            </p>
-            <div v-if="insertPromo" class="flex flex-wrap gap-1 pt-0.5" @click.stop>
-              <button
-                type="button"
-                data-testid="transfer-promo-mode-text"
-                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition"
-                :class="promoMode === 'text' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
-                @click="selectPromoMode('text')"
-              >
-                文本
-              </button>
-              <button
-                type="button"
-                data-testid="transfer-promo-mode-image"
-                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition inline-flex items-center gap-1"
-                :class="promoMode === 'image' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-600 border-[#DFDBD2]'"
-                @click="selectPromoMode('image')"
-              >
-                图片{{ defaultPromoImage ? '' : '(未传)' }}
-                <span v-if="!isVip" class="px-1 rounded bg-amber-100 text-amber-800 text-[9px] font-black">VIP</span>
-              </button>
-              <button
-                type="button"
-                data-testid="transfer-promo-mode-both"
-                class="px-2 py-0.5 rounded-lg text-[11px] font-bold border transition inline-flex items-center gap-1"
-                :class="promoMode === 'both' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-[#DFDBD2]'"
-                @click="selectPromoMode('both')"
-              >
-                图文双插
-                <span v-if="!isVip" class="px-1 rounded bg-amber-100 text-amber-800 text-[9px] font-black">VIP</span>
-              </button>
-            </div>
-            <div v-if="insertPromo && (promoMode === 'image' || promoMode === 'both') && defaultPromoImage" class="flex items-center gap-2 pt-1" @click.stop>
-              <img
-                :src="defaultPromoImage.imageUrl || `/api/promo/assets/${defaultPromoImage.imageAssetId}`"
-                :alt="defaultPromoImage.fileName"
-                class="w-8 h-8 rounded-lg object-cover border border-amber-300 bg-white shrink-0"
-              />
-              <span class="text-[11px] font-bold text-amber-900 truncate">{{ defaultPromoImage.fileName }}</span>
-            </div>
+          <div v-if="insertPromo && (promoMode === 'image' || promoMode === 'both') && defaultPromoImage" class="flex items-center gap-2 pt-1">
+            <img
+              :src="defaultPromoImage.imageUrl || `/api/promo/assets/${defaultPromoImage.imageAssetId}`"
+              :alt="defaultPromoImage.fileName"
+              class="w-8 h-8 rounded-lg object-cover border border-amber-300 bg-white shrink-0"
+            />
+            <span class="text-[11px] font-bold text-amber-900 truncate">{{ defaultPromoImage.fileName }}</span>
           </div>
         </div>
-
-        <!-- Switch 3 -->
-        <button
-          type="button"
-          class="text-left rounded-2xl p-4 border-2 transition flex flex-col justify-between gap-3"
-          :class="
-            cleanRename
-              ? 'border-blue-500 bg-blue-50/50 shadow-xs'
-              : 'border-[#EAE6DF] bg-[#FAF9F6] opacity-75'
-          "
-          @click="cleanRename = !cleanRename"
-        >
-          <div class="flex items-start justify-between gap-2 w-full">
-            <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
-              <Wand2 class="w-5 h-5" />
-            </div>
-            <span
-              class="px-2.5 py-0.5 rounded-full text-xs font-bold"
-              :class="cleanRename ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'"
-            >
-              {{ cleanRename ? '已开启' : '已关闭' }}
+        <div class="rounded-2xl border border-[#EAE6DF] bg-[#FAF9F6] p-4 space-y-3">
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="cleanRename"
+            class="w-full text-left flex items-start gap-3"
+            @click="cleanRename = !cleanRename"
+          >
+            <Wand2 class="w-5 h-5 mt-0.5 shrink-0" :class="cleanRename ? 'text-[#1769F5]' : 'text-slate-400'" />
+            <span class="min-w-0 flex-1">
+              <span class="block font-bold text-slate-900 text-sm">去水印改名</span>
+              <span class="block text-xs text-slate-500 mt-1 leading-relaxed">去掉文件名里的公众号、微信号等</span>
             </span>
-          </div>
-          <div>
-            <div class="font-bold text-slate-900 text-base">✏️ 自动去掉别人水印重命名</div>
-            <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-              自动洗掉文件名里的【xx公众号】、加V:xxx、免费领取等难看前缀。
-            </p>
-          </div>
-        </button>
-      </div>
-
-      <!-- Visual Before/After Preview Strip when cleanRename is ON -->
-      <div
-        v-if="cleanRename"
-        class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] px-4 py-3 flex flex-wrap items-center gap-2 text-xs text-slate-600"
-      >
-        <span class="font-bold text-slate-700">改名效果示例：</span>
-        <span class="line-through text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md">【关注公众号免费领】沙丘2_4K蓝光.mkv</span>
-        <ArrowRight class="w-3.5 h-3.5 text-slate-400" />
-        <span class="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">沙丘2_4K蓝光.mkv</span>
+            <span
+              class="relative w-10 h-6 rounded-full transition-colors shrink-0"
+              :class="cleanRename ? 'bg-[#1769F5]' : 'bg-slate-300'"
+              aria-hidden="true"
+            >
+              <span class="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform" :class="cleanRename ? 'translate-x-4' : ''" />
+            </span>
+          </button>
+        </div>
       </div>
     </section>
 
@@ -678,7 +603,7 @@ onMounted(() => {
       <div class="flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex items-center gap-2.5">
           <span class="w-7 h-7 rounded-xl bg-blue-600 text-white text-sm font-extrabold flex items-center justify-center">3</span>
-          <h2 class="text-base sm:text-lg font-bold text-slate-900">存到哪个网盘？（自动记住你上次选的，不用每次重选）</h2>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900">存到哪里</h2>
         </div>
         <button
           type="button"
@@ -687,13 +612,13 @@ onMounted(() => {
           @click="showBindModal = true"
         >
           <QrCode class="w-3.5 h-3.5" />
-          + 扫码绑定我的真实网盘
+          绑定网盘
         </button>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
         <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">接收网盘账号</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">网盘账号</label>
           <select
             v-model="targetAccountId"
             data-testid="target-account-select"
@@ -706,7 +631,7 @@ onMounted(() => {
         </div>
 
         <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">保存文件夹（可视化选目录 / 逐级展开 / 新建）</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">保存目录</label>
           <DirectoryPicker
             v-model="targetDirPath"
             v-model:dir-id="targetDirId"
@@ -716,7 +641,7 @@ onMounted(() => {
         </div>
 
         <div class="md:col-span-2">
-          <label class="block text-xs font-bold text-slate-600 mb-1.5">新提取码（可选）</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1.5">提取码</label>
           <input
             v-model="sharePasscode"
             type="text"
@@ -729,7 +654,7 @@ onMounted(() => {
 
       <!-- Quick Folder Preset Chips -->
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <span class="text-slate-400">快捷目录：</span>
+        <span class="text-slate-400">常用</span>
         <button
           v-for="preset in folderPresets"
           :key="preset"
@@ -759,8 +684,8 @@ onMounted(() => {
           <Zap v-else class="w-6 h-6 text-amber-300" />
           {{
             running && runningMode === 'share'
-              ? '正在转存、清广告并生成新分享...'
-              : `转存并生成分享${parsedLinks.length ? `（共 ${parsedLinks.length} 条）` : ''}`
+              ? '正在处理...'
+              : `转存并生成分享${parsedLinks.length ? `（${parsedLinks.length} 条）` : ''}`
           }}
         </button>
 
@@ -768,27 +693,27 @@ onMounted(() => {
           type="button"
           data-testid="run-transfer-only-btn"
           :disabled="running"
-          class="md:col-span-5 py-4 sm:py-5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-base shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition active:scale-[0.99]"
+          class="md:col-span-5 py-4 sm:py-5 px-5 rounded-2xl bg-white hover:bg-slate-50 border border-[#DFDBD2] disabled:opacity-60 text-slate-700 font-bold text-base flex items-center justify-center gap-2 transition active:scale-[0.99]"
           @click="handleRunPipeline(false)"
         >
           <Loader2 v-if="running && runningMode === 'transfer_only'" class="w-5 h-5 animate-spin" />
-          <FolderOpen v-else class="w-5 h-5 text-emerald-100" />
+          <FolderOpen v-else class="w-5 h-5 text-slate-400" />
           {{
             running && runningMode === 'transfer_only'
-              ? '正在一键转存进网盘...'
-              : '仅一键转存（不生成分享）'
+              ? '正在转存...'
+              : '仅转存'
           }}
         </button>
       </div>
       <p class="text-[11px] text-slate-500 flex items-center gap-1.5">
         <ShieldCheck class="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-        支持混合夸克 + 百度链接自动按平台匹配已绑定账号；若建分享受限也会保留转存成功结果，绝不误报失败。
+        不同平台的链接会自动匹配已绑定的账号；分享失败时，已转存的文件会保留。
       </p>
 
       <!-- Live Progress Panel -->
       <div v-if="running" class="rounded-2xl bg-blue-50/70 border border-blue-200 p-5 space-y-3">
         <div class="flex items-center justify-between text-sm font-bold text-blue-900">
-          <span>正在自动执行流水线...</span>
+          <span>处理进度</span>
           <span>{{ Math.round(((activeStepIdx + 1) / progressLabels.length) * 100) }}%</span>
         </div>
         <div class="h-2.5 rounded-full bg-blue-100 overflow-hidden">
@@ -832,9 +757,9 @@ onMounted(() => {
               {{
                 result.totals.succeeded > 0
                   ? result.totals.sharesCreated > 0
-                    ? '全部搞定！你的纯净新链接已出炉'
-                    : '转存成功！资源已存入目标网盘目录'
-                  : '本次未能成功处理'
+                    ? '新链接已生成'
+                    : '转存完成'
+                  : '处理失败'
               }}
             </h3>
             <p class="text-sm text-slate-700 mt-1 leading-relaxed font-medium">
@@ -848,7 +773,7 @@ onMounted(() => {
           class="px-4 py-2 rounded-xl bg-white border border-emerald-200 text-emerald-800 font-bold text-xs hover:bg-emerald-100/60 transition shrink-0"
           @click="emit('goShares')"
         >
-          去“分享与防失效”查看 →
+          查看分享
         </button>
       </div>
 
@@ -861,34 +786,34 @@ onMounted(() => {
           @click="copyText(result.allLinksText, '全部新链接')"
         >
           <Copy class="w-4 h-4" />
-          一键复制全部新链接
+          复制全部链接
         </button>
         <button
           type="button"
           data-testid="copy-promo-post-btn"
-          class="flex-1 py-3.5 px-5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm sm:text-base shadow-md shadow-amber-500/20 flex items-center justify-center gap-2 transition"
+          class="flex-1 py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-bold text-sm flex items-center justify-center gap-2 transition"
           @click="copyText(result.promoPostText, '带推广话术的成品文案')"
         >
           <FileText class="w-4 h-4" />
-          一键复制带推广话术的成品文案
+          复制推广文案
         </button>
         <button
           type="button"
           data-testid="transfer-send-to-push-btn"
-          class="flex-1 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-extrabold text-sm sm:text-base shadow-md shadow-indigo-600/25 flex items-center justify-center gap-2 transition"
+          class="flex-1 py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-bold text-sm flex items-center justify-center gap-2 transition"
           @click="sendAllToPush"
         >
           <Send class="w-4 h-4" />
-          🚀 送去多平台发帖
+          去电脑发帖
         </button>
         <button
           type="button"
           data-testid="transfer-send-to-mobile-express-btn"
-          class="flex-1 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-sm sm:text-base shadow-md shadow-emerald-600/25 flex items-center justify-center gap-2 transition"
+          class="flex-1 py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-bold text-sm flex items-center justify-center gap-2 transition"
           @click="sendAllToMobileExpress"
         >
           <Smartphone class="w-4 h-4" />
-          📱 手机 2 步极速发
+          去手机发帖
         </button>
       </div>
 
@@ -915,13 +840,13 @@ onMounted(() => {
             </div>
             <div class="flex flex-wrap gap-1.5 text-xs">
               <span v-if="item.adsRemovedCount > 0" class="px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
-                🧹 清广告 {{ item.adsRemovedCount }} 个
+                清广告 {{ item.adsRemovedCount }} 个
               </span>
               <span v-if="item.promoInsertedName" class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-semibold">
-                📢 已插推广文件
+                已植入推广
               </span>
               <span v-if="item.renamedCount > 0" class="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold">
-                ✏️ 洗水印 {{ item.renamedCount }} 个
+                改名 {{ item.renamedCount }} 个
               </span>
             </div>
           </div>
@@ -942,21 +867,21 @@ onMounted(() => {
                 class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-extrabold inline-flex items-center gap-1"
                 @click="sendItemToMobileExpress(item)"
               >
-                <Smartphone class="w-3 h-3" /> 📱 手机 2 步极速发
+                <Smartphone class="w-3 h-3" /> 手机发帖
               </button>
               <button
                 type="button"
                 class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-extrabold inline-flex items-center gap-1"
                 @click="sendItemToPush(item)"
               >
-                <Send class="w-3 h-3" /> 🚀 送去多平台发帖
+                <Send class="w-3 h-3" /> 电脑发帖
               </button>
               <button
                 type="button"
                 class="text-xs font-bold text-blue-600 hover:underline shrink-0"
                 @click="copyText(`${item.title}\n${item.newShareUrl}${item.newPasscode ? ` 提取码：${item.newPasscode}` : ''}`, item.title)"
               >
-                复制这条
+                复制
               </button>
             </div>
           </div>

@@ -81,7 +81,7 @@ export const DRIVE_LIST: DriveMeta[] = [
     badgeText: 'text-orange-700',
     accentHex: '#EA580C',
     webUrl: 'https://drive.uc.cn/',
-    supportsRealFull: true,
+    supportsRealFull: false,
     cookieSteps: [
       '用电脑浏览器打开 UC 网盘网页版（drive.uc.cn）并扫码登录',
       '右键点「检查」→「网络（Network）」→ 刷新网页',
@@ -165,6 +165,10 @@ export const DRIVE_LIST: DriveMeta[] = [
   },
 ];
 
+export const CORE_DRIVE_LIST: DriveMeta[] = DRIVE_LIST.filter(
+  (d) => d.type === 'quark' || d.type === 'baidu'
+);
+
 export const DRIVE_MAP: Record<DriveType, DriveMeta> = Object.fromEntries(
   DRIVE_LIST.map((d) => [d.type, d])
 ) as Record<DriveType, DriveMeta>;
@@ -178,7 +182,7 @@ https://pan.quark.cn/s/demo88movie1 提取码：8866
 链接：https://pan.baidu.com/s/1DemoKaoyan2027 密码: ky27
 
 3. 2026 爆火 AI 效率工具与提示词大全
-https://www.alipan.com/s/demoAITools2026?pwd=ai88
+https://pan.quark.cn/s/demoAITools2026 提取码：ai88
 
 （注：上面有重复发一遍的夸克链接 https://pan.quark.cn/s/demo88movie1 系统会自动帮我去掉重复的！）`;
 

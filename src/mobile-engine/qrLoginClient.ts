@@ -36,6 +36,7 @@ interface MobileQrSession {
   cookieJar: Map<string, string>;
   quarkToken?: string;
   baiduSign?: string;
+  baiduGid?: string;
   account?: DriveAccount;
 }
 
@@ -64,6 +65,46 @@ function serializeJar(jar: Map<string, string>): string {
     .join('; ');
 }
 
+async function followNativeRedirectsWithJar(
+  startUrl: string,
+  jar: Map<string, string>,
+  headers: Record<string, string>,
+  maxHops = 8
+): Promise<{ status: number; data: string; finalUrl: string }> {
+  let currentUrl = startUrl;
+  let lastRes = { status: 0, data: '', finalUrl: startUrl };
+
+  for (let hop = 0; hop < maxHops; hop++) {
+    const cookieHeader = serializeJar(jar);
+    const res = await nativeHttpRequest({
+      url: currentUrl,
+      method: 'GET',
+      followRedirects: false,
+      timeoutMs: 12000,
+      headers: {
+        ...headers,
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      },
+    });
+    mergeSetCookies(jar, res.setCookies);
+    lastRes = { status: res.status, data: res.data || '', finalUrl: res.finalUrl || currentUrl };
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.location || '';
+      if (!loc) break;
+      try {
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      } catch {
+        break;
+      }
+    }
+    break;
+  }
+
+  return lastRes;
+}
+
 function randomUuid(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -80,12 +121,39 @@ function persistVerifiedMobileAccount(params: {
   totalBytes: number;
   statusMessage: string;
 }): DriveAccount {
-  if (countRealMobileAccounts() >= 1) {
-    assertMobileVip('多网盘不限账号');
-  }
   const store = getMobileStore();
   const now = new Date().toISOString();
   const label = params.provider === 'quark' ? '夸克网盘' : '百度网盘';
+  const resolvedNick = params.nickname || `${label}用户`;
+
+  const existing = store.accounts.find(
+    (a) =>
+      a.mode === 'real' &&
+      a.driveType === params.provider &&
+      ((params.nickname && a.nickname === params.nickname) ||
+        (countRealMobileAccounts() === 1 && a.status === 'expired'))
+  );
+  if (existing) {
+    if (params.alias.trim()) existing.name = params.alias.trim();
+    existing.cookie = params.cookie;
+    existing.status = 'online';
+    existing.statusMessage = params.statusMessage;
+    existing.nickname = resolvedNick;
+    existing.usedBytes = params.usedBytes;
+    existing.totalBytes = params.totalBytes;
+    existing.hasCookie = true;
+    existing.updatedAt = now;
+    if (store.settings.hideDemoDataPreference !== 'show') {
+      store.settings.hideDemoData = true;
+    }
+    store.settings.lastTargetAccountId = existing.id;
+    persistMobileStore();
+    return toPublicDriveAccount(existing);
+  }
+
+  if (countRealMobileAccounts() >= 1) {
+    assertMobileVip('多网盘不限账号');
+  }
   const rec: StoredAccountRecord = {
     id: genId('acc'),
     name: params.alias.trim() || (params.nickname ? `${label}·${params.nickname}` : `我的${label}`),
@@ -94,7 +162,7 @@ function persistVerifiedMobileAccount(params: {
     cookie: params.cookie,
     status: 'online',
     statusMessage: params.statusMessage,
-    nickname: params.nickname || `${label}用户`,
+    nickname: resolvedNick,
     usedBytes: params.usedBytes,
     totalBytes: params.totalBytes,
     hasCookie: true,
@@ -105,6 +173,7 @@ function persistVerifiedMobileAccount(params: {
   if (store.settings.hideDemoDataPreference !== 'show') {
     store.settings.hideDemoData = true;
   }
+  store.settings.lastTargetAccountId = rec.id;
   persistMobileStore();
   return toPublicDriveAccount(rec);
 }
@@ -129,7 +198,8 @@ export async function createMobileQrSession(
   provider: QrProvider,
   alias = ''
 ): Promise<QrSessionCreateResponse> {
-  if (countRealMobileAccounts() >= 1) {
+  const hasActiveReal = getMobileStore().accounts.some((a) => a.mode === 'real' && a.status === 'online');
+  if (countRealMobileAccounts() >= 1 && hasActiveReal) {
     assertMobileVip('多网盘不限账号');
   }
 
@@ -149,7 +219,10 @@ export async function createMobileQrSession(
     const token = String(data?.data?.members?.token || '');
     if (!token) throw new MobileFriendlyError('获取夸克登录二维码失败，建议使用「官方网页一键登录」', 502);
 
-    const qrText = `https://su.quark.cn/4_eMHBJ?token=${encodeURIComponent(token)}&client_id=532&ssb=weblogin`;
+    const qrText =
+      `https://su.quark.cn/4_eMHBJ?token=${encodeURIComponent(token)}` +
+      '&client_id=532&ssb=weblogin&uc_param_str=' +
+      '&uc_biz_str=S%3Acustom%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3ABACK_BTN_STYLE%400';
     const qrDataUrl = await QRCode.toDataURL(qrText, { width: 260, margin: 2 });
     const session: MobileQrSession = {
       sessionId: genId('qr'),
@@ -188,21 +261,55 @@ export async function createMobileQrSession(
   const sign = String(data?.sign || '');
   if (!sign) throw new MobileFriendlyError('获取百度登录二维码失败，建议使用「官方网页一键登录」', 502);
 
-  const fallbackQrUrl = `https://wappass.baidu.com/wp/?qrlogin&t=${Math.floor(Date.now() / 1000)}&error=0&sign=${encodeURIComponent(sign)}&cmd=login&lp=pc&qrloginfrom=pc`;
-  const qrDataUrl = await QRCode.toDataURL(fallbackQrUrl, { width: 260, margin: 2 });
+  const serverSec = Number(data?.time) > 0 ? Number(data.time) : Math.floor(Date.now() / 1000);
+  const fallbackQrUrl =
+    `https://wappass.baidu.com/wp/?qrlogin&t=${serverSec}` +
+    `&error=0&sign=${encodeURIComponent(sign)}&cmd=login&lp=pc&tpl=netdisk&adapter=3&qrloginfrom=pc`;
+
+  let qrDataUrl = '';
+  const rawImgUrl = String(data?.imgurl || '').trim();
+  if (rawImgUrl) {
+    const qrImgUrl = rawImgUrl.startsWith('http') ? rawImgUrl : `https://${rawImgUrl}`;
+    try {
+      const imgRes = await nativeHttpRequest({
+        url: qrImgUrl,
+        method: 'GET',
+        responseType: 'base64',
+        headers: {
+          'User-Agent': DEFAULT_UA,
+          Referer: 'https://pan.baidu.com/',
+          Accept: 'image/png,image/*,*/*',
+          ...(serializeJar(jar) ? { Cookie: serializeJar(jar) } : {}),
+        },
+        timeoutMs: 8000,
+      });
+      mergeSetCookies(jar, imgRes.setCookies);
+      const ct = String(imgRes.headers?.['content-type'] || 'image/png').split(';')[0].trim() || 'image/png';
+      if (imgRes.ok && imgRes.data && imgRes.data.length > 120) {
+        qrDataUrl = `data:${ct};base64,${imgRes.data}`;
+      }
+    } catch {
+      // Fallback to local QR rendering below
+    }
+  }
+  if (!qrDataUrl) {
+    qrDataUrl = await QRCode.toDataURL(fallbackQrUrl, { width: 260, margin: 2 });
+  }
+
   const session: MobileQrSession = {
     sessionId: genId('qr'),
     provider: 'baidu',
     alias,
     status: 'waiting',
-    message: '等待另一台手机百度网盘 App 扫码...',
+    message: '等待手机百度网盘 / 百度 App 扫码...',
     qrText: fallbackQrUrl,
     qrDataUrl,
-    tip: '单台手机建议切到「官方网页一键登录」直接登；双机可用百度网盘 App 扫此码',
+    tip: '单台手机建议用「一键拉起百度授权」直登；也可存码后用百度网盘 / 百度 App 扫一扫',
     expiresAtMs,
     expiresAt: new Date(expiresAtMs).toISOString(),
     cookieJar: jar,
     baiduSign: sign,
+    baiduGid: gid,
   };
   sessions.set(session.sessionId, session);
   return {
@@ -248,18 +355,24 @@ export async function getMobileQrStatus(
       session.message = '二维码已过期，请刷新重试';
     } else if (code === 2000000 && data?.data?.members?.service_ticket) {
       const st = String(data.data.members.service_ticket);
-      const r1 = await nativeHttpRequest({
-        url: `https://pan.quark.cn/account/info?st=${encodeURIComponent(st)}&lw=scan`,
-        method: 'GET',
-        headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.quark.cn/', Cookie: serializeJar(session.cookieJar) },
-      });
-      mergeSetCookies(session.cookieJar, r1.setCookies);
+      await followNativeRedirectsWithJar(
+        `https://pan.quark.cn/account/info?st=${encodeURIComponent(st)}&lw=scan`,
+        session.cookieJar,
+        { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.quark.cn/' },
+        6
+      );
       const r2 = await nativeHttpRequest({
         url: 'https://drive-pc.quark.cn/1/clouddrive/config?pr=ucpro&fr=pc&uc_param_str=',
         method: 'GET',
         headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.quark.cn/', Cookie: serializeJar(session.cookieJar) },
       });
       mergeSetCookies(session.cookieJar, r2.setCookies);
+      const r3 = await nativeHttpRequest({
+        url: 'https://drive-pc.quark.cn/1/clouddrive/member?pr=ucpro&fr=pc&fetch_subscribe=true&__ch=1&fetch_identity=true',
+        method: 'GET',
+        headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.quark.cn/', Cookie: serializeJar(session.cookieJar) },
+      });
+      mergeSetCookies(session.cookieJar, r3.setCookies);
 
       const finalCookie = serializeJar(session.cookieJar);
       const verified = await verifyQuarkAccount(finalCookie);
@@ -284,11 +397,12 @@ export async function getMobileQrStatus(
   }
 
   // Baidu poll once
+  const gidParam = session.baiduGid ? `&gid=${encodeURIComponent(session.baiduGid)}&_sdkFrom=1` : '';
   const pollRes = await nativeHttpRequest({
-    url: `https://passport.baidu.com/channel/unicast?channel_id=${encodeURIComponent(session.baiduSign || '')}&tpl=netdisk&apiver=v3&tt=${Date.now()}`,
+    url: `https://passport.baidu.com/channel/unicast?channel_id=${encodeURIComponent(session.baiduSign || '')}${gidParam}&tpl=netdisk&apiver=v3&tt=${Date.now()}`,
     method: 'GET',
     headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.baidu.com/', Cookie: serializeJar(session.cookieJar) },
-    timeoutMs: 6000,
+    timeoutMs: 12000,
   }).catch(() => null);
 
   if (pollRes?.data) {
@@ -300,15 +414,25 @@ export async function getMobileQrStatus(
         const cv = typeof data.channel_v === 'string' ? JSON.parse(data.channel_v) : data.channel_v;
         if (cv?.status === 1) {
           session.status = 'scanned';
-          session.message = '已扫码！请在百度网盘 App 点击确认';
+          session.message = '已扫码！请在百度网盘 / 百度 App 点击确认';
         } else if (cv?.status === 0 && cv?.v) {
           const nowMs = Date.now();
-          const loginRes = await nativeHttpRequest({
-            url: `https://passport.baidu.com/v3/login/main/qrbdusslogin?v=${nowMs}&bduss=${encodeURIComponent(cv.v)}&u=${encodeURIComponent('https://pan.baidu.com/disk/main')}&loginVersion=v4&qrcode=1&tpl=netdisk&apiver=v3&tt=${nowMs}`,
-            method: 'GET',
-            headers: { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.baidu.com/', Cookie: serializeJar(session.cookieJar) },
-          });
-          mergeSetCookies(session.cookieJar, loginRes.setCookies);
+          await followNativeRedirectsWithJar(
+            `https://passport.baidu.com/v3/login/main/qrbdusslogin?v=${nowMs}&bduss=${encodeURIComponent(cv.v)}&u=${encodeURIComponent('https://pan.baidu.com/disk/main')}&loginVersion=v4&qrcode=1&tpl=netdisk&apiver=v3&tt=${nowMs}&alg=v1&time=${Math.floor(nowMs / 1000)}`,
+            session.cookieJar,
+            { 'User-Agent': DEFAULT_UA, Referer: 'https://pan.baidu.com/' },
+            6
+          );
+          await followNativeRedirectsWithJar(
+            'https://pan.baidu.com/disk/main',
+            session.cookieJar,
+            {
+              'User-Agent': DEFAULT_UA,
+              Referer: 'https://pan.baidu.com/',
+              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            },
+            8
+          );
           const finalCookie = serializeJar(session.cookieJar);
           const verified = await verifyBaiduAccount(finalCookie);
           if (verified.ok) {

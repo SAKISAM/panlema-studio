@@ -49,6 +49,7 @@ import { aiAndSystemRouter } from './aiAndSystem.js';
 import { pushRouter } from './pushRoutes.js';
 import { pushQqAndBulkRouter } from './pushQqAndBulkRoutes.js';
 import { clientRoutesRouter } from './clientRoutes.js';
+import { mobileSimRoutesRouter } from './mobileSimRoutes.js';
 import { APP_VERSION } from '../utils/appVersion.js';
 
 export const apiRouter = Router();
@@ -229,7 +230,7 @@ apiRouter.post(
     const driveType = String(req.body?.driveType || 'quark') as DriveType;
     const mode = req.body?.mode === 'real' ? 'real' : 'sandbox';
     const customName = String(req.body?.name || '').trim();
-    const cookie = String(req.body?.cookie || '').trim();
+    let cookie = String(req.body?.cookie || '').trim();
 
     if (mode === 'sandbox') {
       const id = sandbox.createSandboxAccount(driveType, customName);
@@ -265,8 +266,10 @@ apiRouter.post(
         statusMessage = check.message;
       }
     } else if (driveType === 'baidu') {
+      baiduAdapter.clearDesktopBaiduCookieCache();
       const check = await baiduAdapter.verifyAccount(cookie);
       if (check.ok) {
+        cookie = baiduAdapter.resolveDesktopBaiduCookie(cookie) || cookie;
         nickname = check.nickname;
         usedBytes = check.usedBytes;
         totalBytes = check.totalBytes;
@@ -354,6 +357,10 @@ apiRouter.post(
       ok = r.ok;
       message = r.message;
       if (r.ok) {
+        const refreshed = baiduAdapter.resolveDesktopBaiduCookie(account.cookie);
+        if (refreshed && refreshed !== account.cookie) {
+          db.prepare('UPDATE accounts SET cookie = ?, updated_at = ? WHERE id = ?').run(refreshed, now, account.id);
+        }
         nickname = r.nickname;
         usedBytes = r.usedBytes;
         totalBytes = r.totalBytes;
@@ -416,7 +423,7 @@ apiRouter.get(
       files = await ucAdapter.listFiles(account.cookie, account.id, parentId, dirPath);
     } else {
       throw new FriendlyError(
-        `${DRIVE_NAMES[account.drive_type]}当前仅支持链接提取与测活，实时目录浏览请使用夸克、百度、UC 或体验沙盒账号`,
+        `${DRIVE_NAMES[account.drive_type]}暂不支持实时目录浏览，请使用夸克或百度网盘账号`,
         400
       );
     }
@@ -1143,6 +1150,9 @@ apiRouter.delete(
         if (account && account.mode === 'real' && account.drive_type === 'quark') {
           await quarkAdapter.deleteShares(account.cookie, [row.remote_share_id]);
           remoteCancelled = true;
+        } else if (account && account.mode === 'real' && account.drive_type === 'baidu') {
+          await baiduAdapter.cancelShares(account.cookie, [row.remote_share_id]);
+          remoteCancelled = true;
         }
       }
     }
@@ -1589,6 +1599,7 @@ apiRouter.use('/push', pushQqAndBulkRouter);
 
 // ── Mount Browser Extension & Client Distribution Routes ─────────────────────
 apiRouter.use(clientRoutesRouter);
+apiRouter.use(mobileSimRoutesRouter);
 
 // ── Global Friendly Error Middleware ─────────────────────────────────────────
 apiRouter.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

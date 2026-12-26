@@ -153,34 +153,28 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="transfer-batch-view">
     <PageGuideBanner
       page-key="transfer_batch"
-      purpose="大批量导入多条分享链接，可视化选择已有目录或按日期/分类路径模板一键直达转存（支持混合夸克+百度链接自动匹配账号），并管理全部历史明细。"
-      :steps="['粘贴多条网盘分享链接，点击「选目录」挑选网盘目录或输入路径模板', '确认清理与是否生成分享开关', '点击「立即开始批量转存」免弹窗一步直达执行']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">批量转存与路径模板</h1>
-        <p class="text-sm text-slate-500 mt-1">支持可视化目录选择、动态目录模板、点击即执行与完整历史记录。</p>
-      </div>
+      purpose="一次转存多条链接，可按日期或分类自动建目录。"
+      :steps="['粘贴多条分享链接', '选保存目录，或填写路径模板', '勾选处理方式后开始']"
+    >
       <button
         type="button"
         class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs shrink-0"
         @click="fillDemo"
       >
         <Sparkles class="w-4 h-4 text-amber-600" />
-        填入批量演示链接
+        试试示例
       </button>
-    </div>
+    </PageGuideBanner>
 
     <!-- Batch Import + Path Template Config -->
     <section class="studio-card p-5 sm:p-6 space-y-4">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div class="lg:col-span-7 space-y-2">
-          <label class="block text-xs font-bold text-slate-700">批量导入网盘链接（每行一条或整段粘贴）</label>
+          <label class="block text-xs font-bold text-slate-700">分享链接</label>
           <textarea
             v-model="rawText"
             rows="6"
-            placeholder="批量粘贴多条夸克、百度、阿里、迅雷等网盘分享链接..."
+            placeholder="每行一条夸克或百度分享链接，或整段粘贴"
             class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-3.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             @blur="parseInput"
           />
@@ -189,11 +183,11 @@ onMounted(() => {
         <div class="lg:col-span-5 rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-4 space-y-3">
           <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
             <Settings2 class="w-4 h-4 text-blue-600" />
-            保存路径模板（TransferPathConfig）
+            保存位置
           </div>
 
           <div>
-            <label class="block text-[11px] font-bold text-slate-500 mb-1">目标账号</label>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">网盘账号</label>
             <select v-model="targetAccountId" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-semibold">
               <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
                 {{ acc.name }}（{{ acc.mode === 'sandbox' ? '体验沙盒' : '真实' }}）
@@ -202,7 +196,7 @@ onMounted(() => {
           </div>
 
           <div>
-            <label class="block text-[11px] font-bold text-slate-500 mb-1">保存目录 / 路径模板（可选已有目录或填 {YYYY-MM}/{分类}）</label>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">目录，可用 {YYYY-MM}、{分类}</label>
             <DirectoryPicker
               v-model="pathTemplate"
               v-model:dir-id="targetDirId"
@@ -220,23 +214,23 @@ onMounted(() => {
               </select>
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-slate-500 mb-1">统一提取码</label>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">提取码</label>
               <input v-model="sharePasscode" type="text" maxlength="4" placeholder="自动随机" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
             </div>
           </div>
 
           <div class="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
-            预览目录：<strong class="font-mono">{{ resolvedPreviewPath }}</strong>
+            实际保存到：<strong class="font-mono">{{ resolvedPreviewPath }}</strong>
           </div>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#F0ECE4]">
         <div class="flex flex-wrap gap-4 text-xs font-bold text-slate-700">
-          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="cleanAds" type="checkbox" class="rounded text-blue-600" /> 转存后清广告</label>
-          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="insertPromo" type="checkbox" class="rounded text-blue-600" /> 植入推广文件</label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="cleanAds" type="checkbox" class="rounded text-blue-600" /> 清广告</label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="insertPromo" type="checkbox" class="rounded text-blue-600" /> 植入推广</label>
           <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="cleanRename" type="checkbox" class="rounded text-blue-600" /> 去水印改名</label>
-          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="createShare" type="checkbox" class="rounded text-blue-600" /> 自动创建新分享</label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="createShare" type="checkbox" class="rounded text-blue-600" /> 生成分享</label>
         </div>
 
         <button
@@ -248,7 +242,7 @@ onMounted(() => {
         >
           <Loader2 v-if="running" class="w-4 h-4 animate-spin" />
           <FolderInput v-else class="w-4 h-4" />
-          {{ running ? '正在批量转存...' : `立即开始批量转存${parsedLinks.length ? `（${parsedLinks.length} 条）` : ''}` }}
+          {{ running ? '正在转存...' : `开始转存${parsedLinks.length ? `（${parsedLinks.length} 条）` : ''}` }}
         </button>
       </div>
     </section>
@@ -265,14 +259,14 @@ onMounted(() => {
         :class="lastBatchItems.some((it) => it.status === 'failed') ? 'bg-rose-50/70 border-rose-100' : 'bg-emerald-50/70 border-emerald-100'"
       >
         <div class="text-xs sm:text-sm font-extrabold text-slate-900">
-          本次批量转存明细（共 {{ lastBatchItems.length }} 条 · 成功 {{ lastBatchItems.filter((i) => i.status === 'success').length }} 条 · 失败 {{ lastBatchItems.filter((i) => i.status === 'failed').length }} 条）
+          本次结果（成功 {{ lastBatchItems.filter((i) => i.status === 'success').length }} · 失败 {{ lastBatchItems.filter((i) => i.status === 'failed').length }}）
         </div>
         <button
           type="button"
           class="text-xs font-bold text-slate-500 hover:text-slate-800"
           @click="lastBatchItems = []"
         >
-          收起明细
+          收起
         </button>
       </div>
       <div class="divide-y divide-[#F0ECE4] bg-white">
@@ -311,7 +305,7 @@ onMounted(() => {
       <div class="px-5 py-4 border-b border-[#EAE6DF] bg-[#FAF9F6] flex flex-wrap items-center justify-between gap-3">
         <h2 class="font-extrabold text-slate-900 text-base flex items-center gap-2">
           <History class="w-4 h-4 text-blue-600" />
-          转存记录（TransferRecords · {{ records.length }}）
+          转存记录（{{ records.length }}）
         </h2>
         <div class="flex items-center gap-1.5 text-xs">
           <button

@@ -214,10 +214,10 @@ export async function listFiles(
   const allItems: DriveFileItem[] = [];
 
   for (let page = 1; page <= maxPages; page++) {
-    const url = `${QUARK_BASE}/file/sort?pr=ucpro&fr=pc&pdir_fid=${encodeURIComponent(targetFid)}&_page=${page}&_size=${pageSize}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc`;
+    const url = `${QUARK_BASE}/file/sort?pr=ucpro&fr=pc&pdir_fid=${encodeURIComponent(targetFid)}&_page=${page}&_size=${pageSize}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc&_t=${Date.now()}`;
     const res = await fetchJson(url, {
       method: 'GET',
-      headers: buildHeaders(cookie),
+      headers: buildHeaders(cookie, { 'Cache-Control': 'no-cache' }),
     });
 
     if (res.status === 401 || res.data?.code !== 0) {
@@ -380,9 +380,25 @@ export async function ensureFolderPath(
       currentFid = existing.id;
       currentPath = `${currentPath}/${seg}`;
     } else {
-      const created = await createFolder(cookie, currentFid, seg);
-      currentFid = created.fid;
-      currentPath = `${currentPath}/${seg}`;
+      try {
+        const created = await createFolder(cookie, currentFid, seg);
+        currentFid = created.fid;
+        currentPath = `${currentPath}/${seg}`;
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (!/同名|已存在|23008/i.test(msg)) throw err;
+        // Quark eventual consistency: freshly created folder can lag briefly in listFiles
+        let recovered: DriveFileItem | undefined;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          const refreshed = await listFiles(cookie, accountId, currentFid, currentPath || '/');
+          recovered = refreshed.find((f) => f.isDir && f.name === seg);
+          if (recovered) break;
+        }
+        if (!recovered) throw err;
+        currentFid = recovered.id;
+        currentPath = `${currentPath}/${seg}`;
+      }
     }
   }
 
@@ -964,9 +980,6 @@ export async function uploadFile(
   if (Buffer.isBuffer(source)) {
     rawBuffer = source;
     totalSize = source.length;
-    if (totalSize === 0) {
-      throw new FriendlyError('上传文件内容不能为空', 400);
-    }
     md5 = crypto.createHash('md5').update(source).digest('hex');
     sha1 = crypto.createHash('sha1').update(source).digest('hex');
   } else {
@@ -980,9 +993,6 @@ export async function uploadFile(
       md5 = source.md5 || hashes.md5;
       sha1 = source.sha1 || hashes.sha1;
       totalSize = source.sizeBytes ?? hashes.size;
-    }
-    if (totalSize === 0) {
-      throw new FriendlyError('上传文件内容不能为空', 400);
     }
   }
 
@@ -1017,7 +1027,7 @@ export async function uploadFile(
     1024 * 1024,
     Number(preRes.data?.metadata?.part_size || preData.part_size || 4 * 1024 * 1024)
   );
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / partSize));
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / partSize));
 
   const hashRes = await fetchJson(`${QUARK_BASE}/file/update/hash?pr=ucpro&fr=pc`, {
     method: 'POST',
@@ -1030,7 +1040,7 @@ export async function uploadFile(
     throw new FriendlyError(mapQuarkError(hashRes.data?.code, `校验「${fileName}」哈希失败`), 400);
   }
 
-  if (!hashRes.data?.data?.finish) {
+  if (!hashRes.data?.data?.finish && totalSize > 0) {
     const { obj_key, bucket, upload_id, upload_url, auth_info, callback } = preData;
     const ossHost = String(upload_url || 'https://pds.quark.cn').replace(/^https?:\/\//, '');
     const uploadedParts: Array<{ partNumber: number; etag: string }> = [];

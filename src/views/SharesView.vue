@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import type { DriveType, PushDraftPayload, ShareRecord } from '@shared/types';
 import { api } from '@/api/client';
-import { DRIVE_LIST, DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
+import { isAndroidNative, nativeShareContent } from '@/mobile-engine/nativeBridge';
+import { CORE_DRIVE_LIST, DRIVE_MAP, formatBytes, formatTimeAgo } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -124,6 +125,14 @@ async function handleBrowseShare(share: ShareRecord) {
 async function handleExport(format: 'csv' | 'txt') {
   try {
     const res = await api.exportShares(format, statusFilter.value);
+    if (isAndroidNative()) {
+      await nativeShareContent({
+        title: `导出 ${res.count} 条分享链接 (${format.toUpperCase()})`,
+        text: res.content,
+      });
+      toast.success(`已复制并拉起系统分享（共 ${res.count} 条 ${format.toUpperCase()}）！`);
+      return;
+    }
     const blob = new Blob([res.content], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -187,80 +196,64 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto">
     <PageGuideBanner
       page-key="shares"
-      purpose="统一管理你生成的全部分享链接，支持一键全量测活、在线浏览分享内目录结构、红灯失效一键补链与 CSV/文本批量导出。"
-      :steps="['点右上角「一键全量查链接挂了没」批量测活', '失效链接自动标红置顶，点右侧「一键补链」立刻生成新链', '点「浏览目录」可在线检查分享内容，点上方按钮可导出 CSV/TXT']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">分享管理与链接测活</h1>
-        <p class="text-sm text-slate-500 mt-1">
-          支持链接测活（LinkManage）、分享内目录浏览（ShareDirBrowse）、一键补链与 CSV/文本导出。
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap">
-        <button type="button" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="handleExport('csv')">
-          <FileSpreadsheet class="w-4 h-4 text-emerald-600" /> 导出 CSV
-        </button>
-        <button type="button" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="handleExport('txt')">
-          <FileText class="w-4 h-4 text-blue-600" /> 导出文本
-        </button>
-        <button
-          type="button"
-          data-testid="check-all-shares-btn"
-          :disabled="checkingAll"
-          class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-sm shadow-lg shadow-blue-600/20 transition shrink-0"
-          @click="handleCheckAll"
-        >
-          <Loader2 v-if="checkingAll" class="w-4 h-4 animate-spin" />
-          <SearchCheck v-else class="w-4 h-4" />
-          {{ checkingAll ? '正在逐条测活...' : '🔍 一键全量测活' }}
-        </button>
-      </div>
-    </div>
+      purpose="管理你的分享链接，检查是否失效并补链。"
+      :steps="['点击「全部测活」检查链接', '失效的链接点「补链」重新生成', '可浏览分享目录，或导出列表']"
+    >
+      <button type="button" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="handleExport('csv')">
+        <FileSpreadsheet class="w-4 h-4 text-emerald-600" /> CSV
+      </button>
+      <button type="button" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="handleExport('txt')">
+        <FileText class="w-4 h-4 text-blue-600" /> TXT
+      </button>
+      <button
+        type="button"
+        data-testid="check-all-shares-btn"
+        :disabled="checkingAll"
+        class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-extrabold text-sm shadow-lg shadow-blue-600/20 transition shrink-0"
+        @click="handleCheckAll"
+      >
+        <Loader2 v-if="checkingAll" class="w-4 h-4 animate-spin" />
+        <SearchCheck v-else class="w-4 h-4" />
+        {{ checkingAll ? '正在测活...' : '全部测活' }}
+      </button>
+    </PageGuideBanner>
 
     <!-- Summary Cards -->
     <div class="grid grid-cols-3 gap-3 sm:gap-4">
-      <div class="studio-card p-4 sm:p-5 cursor-pointer" @click="statusFilter = 'all'">
-        <div class="text-xs font-bold text-slate-500">全部链接</div>
+      <button type="button" class="text-left studio-card p-4 sm:p-5 cursor-pointer" :class="statusFilter === 'all' ? 'outline-2 outline-[#1769F5]' : ''" :aria-pressed="statusFilter === 'all'" @click="statusFilter = 'all'">
+        <div class="text-xs font-bold text-slate-500">全部</div>
         <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">{{ summary.total }}</div>
-      </div>
-      <div class="studio-card p-4 sm:p-5 border-emerald-200 bg-emerald-50/35 cursor-pointer" @click="statusFilter = 'valid'">
+      </button>
+      <button type="button" class="text-left studio-card p-4 sm:p-5 border-emerald-200 bg-emerald-50/35 cursor-pointer" :class="statusFilter === 'valid' ? 'outline-2 outline-[#1769F5]' : ''" :aria-pressed="statusFilter === 'valid'" @click="statusFilter = 'valid'">
         <div class="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500" /> 绿灯有效
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500" /> 有效
         </div>
         <div class="text-2xl sm:text-3xl font-extrabold text-emerald-700 mt-1">{{ summary.valid }}</div>
-      </div>
-      <div class="studio-card p-4 sm:p-5 cursor-pointer" :class="summary.expired > 0 ? 'border-rose-300 bg-rose-50/45' : ''" @click="statusFilter = 'expired'">
+      </button>
+      <button type="button" class="text-left studio-card p-4 sm:p-5 cursor-pointer" :class="[summary.expired > 0 ? 'border-rose-300 bg-rose-50/45' : '', statusFilter === 'expired' ? 'outline-2 outline-[#1769F5]' : '']" :aria-pressed="statusFilter === 'expired'" @click="statusFilter = 'expired'">
         <div class="text-xs font-bold flex items-center gap-1.5" :class="summary.expired > 0 ? 'text-rose-700' : 'text-slate-500'">
-          <span class="w-2.5 h-2.5 rounded-full" :class="summary.expired > 0 ? 'bg-rose-500 animate-pulse' : 'bg-slate-300'" /> 红灯失效（待补链）
+          <span class="w-2.5 h-2.5 rounded-full" :class="summary.expired > 0 ? 'bg-rose-500 animate-pulse' : 'bg-slate-300'" /> 失效
         </div>
         <div class="text-2xl sm:text-3xl font-extrabold mt-1" :class="summary.expired > 0 ? 'text-rose-600' : 'text-slate-900'">{{ summary.expired }}</div>
-      </div>
+      </button>
     </div>
 
     <!-- Filters Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex gap-1.5">
-        <button v-for="st in [{ id: 'all', l: '全部' }, { id: 'valid', l: '仅绿灯有效' }, { id: 'expired', l: '仅红灯失效' }]" :key="st.id" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="statusFilter === st.id ? 'bg-slate-900 text-white' : 'bg-white border border-[#EAE6DF] text-slate-600'" @click="statusFilter = st.id as any">
-          {{ st.l }}
-        </button>
-      </div>
+    <div class="flex justify-end">
       <select v-model="driveFilter" class="px-3 py-1.5 rounded-xl border border-[#EAE6DF] bg-white text-xs font-bold">
         <option value="all">全部网盘</option>
-        <option v-for="d in DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
+        <option v-for="d in CORE_DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
       </select>
     </div>
 
-    <div v-if="loading" class="studio-card p-12 text-center text-slate-400 text-sm">正在读取你的分享链接...</div>
+    <div v-if="loading" class="studio-card p-12 text-center text-slate-400 text-sm">正在读取...</div>
     <div v-else-if="filteredShares.length === 0" class="studio-card p-12 text-center space-y-2.5">
       <Link2 class="w-10 h-10 text-slate-300 mx-auto" />
       <div class="font-bold text-slate-700">
-        {{ hiddenDemoCount > 0 ? '当前真实账号还没有生成过分享链接' : '当前筛选下暂无分享记录' }}
+        {{ hiddenDemoCount > 0 ? '还没有分享链接' : '没有符合条件的分享' }}
       </div>
       <p v-if="hiddenDemoCount > 0" class="text-xs text-slate-500">
-        在「我的网盘」或「一键转链」生成真实分享后会自动出现在这里（已自动隐藏 {{ hiddenDemoCount }} 条体验沙盒演示分享）
+        在「一键转链」或「我的网盘」生成分享后会显示在这里。
       </p>
       <button
         v-if="hasRealAccounts && hiddenDemoCount > 0"
@@ -268,7 +261,7 @@ onMounted(() => {
         class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-xs font-bold text-slate-600"
         @click="toggleShowDemoSandbox"
       >
-        临时显示体验沙盒分享
+        查看示例
       </button>
     </div>
 
@@ -285,7 +278,7 @@ onMounted(() => {
               <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold" :class="share.status === 'expired' ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'">
                 <AlertTriangle v-if="share.status === 'expired'" class="w-3.5 h-3.5" />
                 <CheckCircle2 v-else class="w-3.5 h-3.5" />
-                {{ share.status === 'expired' ? '红灯已失效' : '绿灯有效' }}
+                {{ share.status === 'expired' ? '已失效' : '有效' }}
               </span>
               <span class="px-2.5 py-0.5 rounded-lg border text-xs font-bold" :class="[DRIVE_MAP[share.driveType]?.badgeBg, DRIVE_MAP[share.driveType]?.badgeText]">
                 {{ DRIVE_MAP[share.driveType]?.name || share.driveType }}
@@ -300,7 +293,7 @@ onMounted(() => {
 
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
               <span v-if="!share.isSandbox && share.driveType === 'quark'" class="flex items-center gap-1" title="夸克网盘官方后台仅统计转存次数，不统计普通浏览次数">
-                <Eye class="w-3.5 h-3.5" /> 浏览：夸克官方不统计
+                <Eye class="w-3.5 h-3.5" /> 浏览不统计
               </span>
               <span v-else class="flex items-center gap-1"><Eye class="w-3.5 h-3.5" /> 浏览 {{ share.viewsCount }}</span>
               <span class="flex items-center gap-1"><Download class="w-3.5 h-3.5" /> 转存 {{ share.savesCount }}</span>
@@ -312,13 +305,13 @@ onMounted(() => {
           <div class="flex items-center gap-2 shrink-0 flex-wrap">
             <button v-if="share.status === 'expired'" type="button" :data-testid="`repair-share-${share.id}`" :disabled="repairingId === share.id" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md shadow-rose-600/20" @click="handleRepair(share)">
               <Loader2 v-if="repairingId === share.id" class="w-4 h-4 animate-spin" />
-              <Bandage v-else class="w-4 h-4" /> 一键补链
+              <Bandage v-else class="w-4 h-4" /> 补链
             </button>
             <button type="button" :data-testid="`share-send-express-${share.id}`" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs shadow-xs" @click="sendShareToMobileExpress(share)">
-              <Smartphone class="w-3.5 h-3.5" /> 📱 手机 2 步极速发
+              <Smartphone class="w-3.5 h-3.5" /> 手机发帖
             </button>
             <button type="button" :data-testid="`share-send-push-${share.id}`" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-extrabold text-xs shadow-xs" @click="sendShareToPush(share)">
-              <Send class="w-3.5 h-3.5" /> 🚀 送去多平台发帖
+              <Send class="w-3.5 h-3.5" /> 电脑发帖
             </button>
             <button type="button" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs" @click="handleBrowseShare(share)">
               <FolderOpen class="w-3.5 h-3.5" /> 浏览目录
@@ -339,7 +332,7 @@ onMounted(() => {
       <div class="panlema-modal-panel bg-white rounded-3xl max-w-xl shadow-2xl border border-[#EAE6DF]">
         <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
           <div class="min-w-0 flex-1">
-            <h3 class="font-extrabold text-sm sm:text-base truncate">分享目录在线浏览</h3>
+            <h3 class="font-extrabold text-sm sm:text-base truncate">分享目录</h3>
             <p class="text-xs text-slate-300 truncate mt-0.5">{{ browseModal.title }} · {{ browseModal.targetDirPath }}</p>
           </div>
           <button

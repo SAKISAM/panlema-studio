@@ -16,6 +16,38 @@ const DEFAULT_UA =
 const BAIDU_APP_ID = '250528';
 const BAIDU_PCS_BLOCK_SIZE = 4 * 1024 * 1024; // 4 MB standard Baidu PCS slice
 
+const refreshedDesktopBaiduCookies = new Map<string, string>();
+let desktopBaiduRefreshListener: ((oldCookie: string, newCookie: string) => void) | null = null;
+
+export function setDesktopBaiduCookieRefreshListener(
+  listener: ((oldCookie: string, newCookie: string) => void) | null
+): void {
+  desktopBaiduRefreshListener = listener;
+}
+
+export function clearDesktopBaiduCookieCache(): void {
+  refreshedDesktopBaiduCookies.clear();
+}
+
+export function resolveDesktopBaiduCookie(cookie?: string): string {
+  const raw = (cookie || '').trim();
+  if (!raw) return '';
+  return refreshedDesktopBaiduCookies.get(raw) || raw;
+}
+
+function recordRefreshedDesktopBaiduCookie(oldCookie: string, newCookie: string): void {
+  const oldClean = (oldCookie || '').trim();
+  const newClean = (newCookie || '').trim();
+  if (!oldClean || !newClean || oldClean === newClean) return;
+  refreshedDesktopBaiduCookies.set(oldClean, newClean);
+  refreshedDesktopBaiduCookies.set(newClean, newClean);
+  try {
+    desktopBaiduRefreshListener?.(oldClean, newClean);
+  } catch {
+    // non-fatal
+  }
+}
+
 function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
     'User-Agent': DEFAULT_UA,
@@ -23,8 +55,9 @@ function buildBaiduHeaders(cookie?: string, extra?: Record<string, string>): Rec
     Accept: 'application/json, text/plain, */*',
     ...extra,
   };
-  if (cookie && cookie.trim()) {
-    headers.Cookie = cookie.trim();
+  const active = resolveDesktopBaiduCookie(cookie);
+  if (active) {
+    headers.Cookie = active;
   }
   return headers;
 }
@@ -161,6 +194,8 @@ function mapBaiduError(errno: number | undefined, fallback: string, rawMsg?: str
       return '百度网盘 PCS 节点鉴权/签名校验未通过（Cookie 缺少完整登录态或触发风控），请更新完整 Cookie 后重试';
     case 31326:
       return '百度网盘下载接口触发防盗链/客户端签名限制，请检查账号状态或稍后重试';
+    case 132:
+      return '百度网盘触发了删除操作安全验证（errno: 132），请先在百度网盘官网或 App 完成一次删除验证后再操作';
     default:
       if (rawMsg && /[\u4e00-\u9fa5]/.test(rawMsg) && rawMsg.length <= 80) {
         return `百度网盘返回：${rawMsg}`;
@@ -231,17 +266,140 @@ function generateBaiduPasscode(input = ''): string {
   return out;
 }
 
+function isDesktopCookieDeletion(sc: string, val: string): boolean {
+  if (!val || val === 'deleted' || val === '""') return true;
+  if (/;\s*max-age\s*=\s*0\b/i.test(sc)) return true;
+  if (/;\s*expires\s*=\s*[^;]*(?:1970|1969)/i.test(sc)) return true;
+  return false;
+}
+
+async function exchangeDesktopBaiduStoken(rawCookie: string, signal?: AbortSignal): Promise<string> {
+  const baseJar = new Map<string, string>();
+  for (const part of (rawCookie || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (!k || !v) continue;
+    if (k.toUpperCase() === 'STOKEN' || k.toUpperCase() === 'STOKEN_BFESS') continue;
+    baseJar.set(k, v);
+  }
+  if (!baseJar.get('BDUSS') && !baseJar.get('BDUSS_BFESS')) return rawCookie.trim();
+
+  const entryUrls = [
+    'https://passport.baidu.com/v3/login/api/auth?return_type=5&tpl=netdisk&u=' +
+      encodeURIComponent('https://pan.baidu.com/disk/main'),
+    'https://wappass.baidu.com/v3/login/api/auth?return_type=5&tpl=netdisk&u=' +
+      encodeURIComponent('https://pan.baidu.com/disk/main'),
+  ];
+
+  for (const entryUrl of entryUrls) {
+    const jar = new Map<string, string>(baseJar);
+    let panStoken = '';
+    let currentUrl = entryUrl;
+
+    for (let hop = 0; hop < 8; hop++) {
+      let host = '';
+      try {
+        host = new URL(currentUrl).hostname.toLowerCase();
+      } catch {
+        break;
+      }
+      const isPanHost = host === 'pan.baidu.com' || host === 'yun.baidu.com';
+      const pairs = Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`);
+      if (isPanHost && panStoken) pairs.push(`STOKEN=${panStoken}`);
+
+      const r = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal,
+        headers: {
+          'User-Agent': DEFAULT_UA,
+          Referer: 'https://pan.baidu.com/',
+          Cookie: pairs.join('; '),
+        },
+      }).catch(() => null);
+      if (!r) break;
+
+      const scs: string[] =
+        typeof (r.headers as any).getSetCookie === 'function'
+          ? (r.headers as any).getSetCookie()
+          : r.headers.get('set-cookie')
+            ? [r.headers.get('set-cookie')!]
+            : [];
+      for (const sc of scs) {
+        const rawSc = String(sc || '');
+        const first = rawSc.split(';', 1)[0] || '';
+        const eq = first.indexOf('=');
+        if (eq <= 0) continue;
+        const k = first.slice(0, eq).trim();
+        const v = first.slice(eq + 1).trim();
+        if (!k || isDesktopCookieDeletion(rawSc, v)) continue;
+        if (k.toUpperCase() === 'STOKEN') {
+          const dm = rawSc.match(/;\s*domain=([^;]+)/i)?.[1]?.trim().toLowerCase().replace(/^\./, '') || host;
+          if (
+            dm === 'pan.baidu.com' ||
+            dm === 'yun.baidu.com' ||
+            (isPanHost && dm !== 'passport.baidu.com' && dm !== 'wappass.baidu.com')
+          ) {
+            panStoken = v;
+          }
+        } else {
+          jar.set(k, v);
+        }
+      }
+
+      if (panStoken) {
+        await r.body?.cancel().catch(() => {});
+        const outPairs = Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`);
+        outPairs.push(`STOKEN=${panStoken}`);
+        return outPairs.join('; ');
+      }
+
+      const loc = r.headers.get('location');
+      await r.body?.cancel().catch(() => {});
+      if (r.status >= 300 && r.status < 400 && loc) {
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      break;
+    }
+  }
+
+  return rawCookie.trim();
+}
+
 export async function getBdstoken(cookie: string, signal?: AbortSignal): Promise<string> {
+  const activeCookie = resolveDesktopBaiduCookie(cookie);
   const varUrl = `https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22token%22%2C%22uk%22%5D&web=1&app_id=${BAIDU_APP_ID}`;
-  const res = await fetchBodyWithTimeout(
-    varUrl,
-    { method: 'GET', headers: buildBaiduHeaders(cookie), signal },
+  let res = await fetchBodyWithTimeout(
+    `${varUrl}&_=${Date.now()}`,
+    { method: 'GET', headers: buildBaiduHeaders(activeCookie), signal },
     8000
   );
-  const data = parseJsonSafe(res.text);
+  let data = parseJsonSafe(res.text);
   if (data?.errno === 0 && data?.result?.bdstoken) {
     return String(data.result.bdstoken);
   }
+
+  if (/BDUSS=/i.test(activeCookie)) {
+    const exchanged = await exchangeDesktopBaiduStoken(activeCookie, signal);
+    if (exchanged && exchanged !== activeCookie) {
+      const retryRes = await fetchBodyWithTimeout(
+        `${varUrl}&_=${Date.now()}`,
+        { method: 'GET', headers: buildBaiduHeaders(exchanged), signal },
+        8000
+      );
+      const retryData = parseJsonSafe(retryRes.text);
+      if (retryData?.errno === 0 && retryData?.result?.bdstoken) {
+        recordRefreshedDesktopBaiduCookie(cookie, exchanged);
+        recordRefreshedDesktopBaiduCookie(activeCookie, exchanged);
+        return String(retryData.result.bdstoken);
+      }
+      data = retryData;
+    }
+  }
+
   if (data?.errno === -6) {
     throw new FriendlyError(mapBaiduError(-6, '获取百度网盘 bdstoken 失败'), 400);
   }
@@ -263,6 +421,40 @@ export async function getBdstoken(cookie: string, signal?: AbortSignal): Promise
   );
 }
 
+export async function ensureDesktopBaiduWriteSession(
+  cookie: string,
+  signal?: AbortSignal
+): Promise<{ bdstoken: string; refreshedCookie: string }> {
+  const bdstoken = await getBdstoken(cookie, signal);
+  return {
+    bdstoken,
+    refreshedCookie: resolveDesktopBaiduCookie(cookie),
+  };
+}
+
+async function forceRefreshDesktopBaiduWriteSession(
+  cookie: string,
+  signal?: AbortSignal
+): Promise<{ bdstoken: string; cookie: string } | null> {
+  const activeCookie = resolveDesktopBaiduCookie(cookie);
+  if (!/BDUSS=/i.test(activeCookie)) return null;
+  const exchanged = await exchangeDesktopBaiduStoken(activeCookie, signal);
+  if (!exchanged || exchanged === activeCookie) return null;
+  const varUrl = `https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22token%22%2C%22uk%22%5D&web=1&app_id=${BAIDU_APP_ID}&_=${Date.now()}`;
+  const res = await fetchBodyWithTimeout(
+    varUrl,
+    { method: 'GET', headers: buildBaiduHeaders(exchanged), signal },
+    8000
+  );
+  const data = parseJsonSafe(res.text);
+  if (data?.errno === 0 && data?.result?.bdstoken) {
+    recordRefreshedDesktopBaiduCookie(cookie, exchanged);
+    recordRefreshedDesktopBaiduCookie(activeCookie, exchanged);
+    return { bdstoken: String(data.result.bdstoken), cookie: exchanged };
+  }
+  return null;
+}
+
 export async function verifyAccount(cookie: string): Promise<VerifyAccountResult> {
   if (!cookie || cookie.trim().length < 10) {
     return {
@@ -275,11 +467,28 @@ export async function verifyAccount(cookie: string): Promise<VerifyAccountResult
   }
 
   try {
+    let activeCookie = resolveDesktopBaiduCookie(cookie);
     const quotaRes = await fetchBodyWithTimeout(
       'https://pan.baidu.com/api/quota?checkfree=1&checkexpire=1',
-      { method: 'GET', headers: buildBaiduHeaders(cookie) }
+      { method: 'GET', headers: buildBaiduHeaders(activeCookie) }
     );
-    const quotaData = parseJsonSafe(quotaRes.text);
+    let quotaData = parseJsonSafe(quotaRes.text);
+
+    if ((!quotaData || quotaData.errno !== 0) && /BDUSS=/i.test(activeCookie)) {
+      const exchanged = await exchangeDesktopBaiduStoken(activeCookie);
+      if (exchanged && exchanged !== activeCookie) {
+        const retryQuotaRes = await fetchBodyWithTimeout(
+          'https://pan.baidu.com/api/quota?checkfree=1&checkexpire=1',
+          { method: 'GET', headers: buildBaiduHeaders(exchanged) }
+        );
+        const retryQuotaData = parseJsonSafe(retryQuotaRes.text);
+        if (retryQuotaData && retryQuotaData.errno === 0) {
+          activeCookie = exchanged;
+          quotaData = retryQuotaData;
+          recordRefreshedDesktopBaiduCookie(cookie, exchanged);
+        }
+      }
+    }
 
     if (!quotaData || quotaData.errno !== 0) {
       return {
@@ -287,7 +496,7 @@ export async function verifyAccount(cookie: string): Promise<VerifyAccountResult
         nickname: '',
         usedBytes: 0,
         totalBytes: 0,
-        message: '百度网盘 Cookie 已过期或缺少登录凭证（BDUSS），请按 3 步引导重新复制',
+        message: '百度网盘 Cookie 已过期或缺少登录凭证（BDUSS/STOKEN），请重新扫码或授权登录',
       };
     }
 
@@ -295,7 +504,7 @@ export async function verifyAccount(cookie: string): Promise<VerifyAccountResult
     try {
       const uinfoRes = await fetchBodyWithTimeout(
         'https://pan.baidu.com/rest/2.0/xpan/nas?method=uinfo',
-        { method: 'GET', headers: buildBaiduHeaders(cookie) },
+        { method: 'GET', headers: buildBaiduHeaders(activeCookie) },
         6000
       );
       const uinfo = parseJsonSafe(uinfoRes.text);
@@ -334,41 +543,51 @@ function normalizeBaiduDir(dir = '/'): string {
 export async function listFiles(
   cookie: string,
   accountId: string,
-  dir = '/'
+  dir = '/',
+  maxPages = 10
 ): Promise<DriveFileItem[]> {
   const targetDir = normalizeBaiduDir(dir);
-  const res = await fetchBodyWithTimeout(
-    `https://pan.baidu.com/api/list?dir=${encodeURIComponent(targetDir)}&order=name&desc=0&showempty=0&web=1&page=1&num=500`,
-    { method: 'GET', headers: buildBaiduHeaders(cookie) }
-  );
-  const data = parseJsonSafe(res.text);
+  const pageSize = 200;
+  const allItems: DriveFileItem[] = [];
 
-  if (!data || data.errno !== 0) {
-    throw new FriendlyError(
-      mapBaiduError(data?.errno, '读取百度网盘目录失败，请确认账号在线', data?.show_msg),
-      400
+  for (let page = 1; page <= maxPages; page++) {
+    const res = await fetchBodyWithTimeout(
+      `https://pan.baidu.com/api/list?dir=${encodeURIComponent(targetDir)}&order=time&desc=1&showempty=0&web=1&page=${page}&num=${pageSize}&_=${Date.now()}`,
+      { method: 'GET', headers: buildBaiduHeaders(cookie, { 'Cache-Control': 'no-cache' }) }
     );
+    const data = parseJsonSafe(res.text);
+
+    if (!data || data.errno !== 0) {
+      throw new FriendlyError(
+        mapBaiduError(data?.errno, '读取百度网盘目录失败，请确认账号在线', data?.show_msg),
+        400
+      );
+    }
+
+    const list: any[] = Array.isArray(data.list) ? data.list : [];
+    for (const item of list) {
+      const isDir = Number(item.isdir) === 1;
+      const name = String(item.server_filename || '未命名文件');
+      const fallbackPath = targetDir === '/' ? `/${name}` : `${targetDir}/${name}`;
+      allItems.push({
+        id: String(item.fs_id || item.path || fallbackPath),
+        accountId,
+        parentId: targetDir,
+        name,
+        path: String(item.path || fallbackPath),
+        isDir,
+        sizeBytes: Number(item.size || 0),
+        mimeType: isDir ? 'inode/directory' : 'application/octet-stream',
+        updatedAt: item.server_mtime
+          ? new Date(Number(item.server_mtime) * 1000).toISOString()
+          : new Date().toISOString(),
+      });
+    }
+
+    if (list.length < pageSize) break;
   }
 
-  const list: any[] = data.list || [];
-  return list.map((item) => {
-    const isDir = Number(item.isdir) === 1;
-    const name = String(item.server_filename || '未命名文件');
-    const fallbackPath = targetDir === '/' ? `/${name}` : `${targetDir}/${name}`;
-    return {
-      id: String(item.fs_id || item.path || fallbackPath),
-      accountId,
-      parentId: targetDir,
-      name,
-      path: String(item.path || fallbackPath),
-      isDir,
-      sizeBytes: Number(item.size || 0),
-      mimeType: isDir ? 'inode/directory' : 'application/octet-stream',
-      updatedAt: item.server_mtime
-        ? new Date(Number(item.server_mtime) * 1000).toISOString()
-        : new Date().toISOString(),
-    };
-  });
+  return allItems;
 }
 
 export async function listFilesRecursive(
@@ -408,7 +627,7 @@ export async function createDirectory(
   }
   const base = normalizeBaiduDir(parentPath);
   const fullPath = base === '/' ? `/${cleanName}` : `${base}/${cleanName}`;
-  const bdstoken = await getBdstoken(cookie, signal);
+  let bdstoken = await getBdstoken(cookie, signal);
 
   const body = new URLSearchParams({
     path: fullPath,
@@ -417,19 +636,31 @@ export async function createDirectory(
     block_list: '[]',
   }).toString();
 
-  const res = await fetchBodyWithTimeout(
-    `https://pan.baidu.com/api/create?a=commit&rtype=0&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
-    {
-      method: 'POST',
-      headers: buildBaiduHeaders(cookie, {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      }),
-      body,
-      signal,
-    }
-  );
+  const sendCreateDir = async (tok: string) =>
+    fetchBodyWithTimeout(
+      `https://pan.baidu.com/api/create?a=commit&rtype=0&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(tok)}&clienttype=0`,
+      {
+        method: 'POST',
+        headers: buildBaiduHeaders(cookie, {
+          Origin: 'https://pan.baidu.com',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        }),
+        body,
+        signal,
+      }
+    );
 
-  const data = parseJsonSafe(res.text);
+  let res = await sendCreateDir(bdstoken);
+  let data = parseJsonSafe(res.text);
+  if (data && (data.errno === -6 || data.errno === 110 || data.errno === 111)) {
+    const refreshed = await forceRefreshDesktopBaiduWriteSession(cookie, signal);
+    if (refreshed) {
+      bdstoken = refreshed.bdstoken;
+      res = await sendCreateDir(bdstoken);
+      data = parseJsonSafe(res.text);
+    }
+  }
   if (!data || (data.errno !== 0 && data.errno !== -8)) {
     throw new FriendlyError(
       mapBaiduError(data?.errno, `在百度网盘创建文件夹「${cleanName}」失败`, data?.show_msg),
@@ -1180,25 +1411,26 @@ export async function uploadFile(
     totalSize = source.sizeBytes ?? (await fs.promises.stat(filePath)).size;
   }
 
-  if (totalSize === 0) {
-    throw new FriendlyError('百度网盘上传文件内容不能为空', 400);
-  }
-
-  const bdstoken = await getBdstoken(cookie, opts.signal);
-  const chunksTotal = Math.max(1, Math.ceil(totalSize / BAIDU_PCS_BLOCK_SIZE));
+  let bdstoken = await getBdstoken(cookie, opts.signal);
+  const EMPTY_MD5 = 'd41d8cd98f00b204e9800998ecf8427e';
+  const chunksTotal = Math.max(1, Math.ceil(Math.max(1, totalSize) / BAIDU_PCS_BLOCK_SIZE));
   const blockMd5List: string[] = [];
 
-  // Compute MD5 per 4MB block
-  for (let i = 0; i < chunksTotal; i++) {
-    const start = i * BAIDU_PCS_BLOCK_SIZE;
-    const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
-    const chunk = rawBuffer
-      ? rawBuffer.subarray(start, start + len)
-      : await readChunkRange(filePath, start, len);
-    blockMd5List.push(crypto.createHash('md5').update(chunk).digest('hex'));
+  if (totalSize === 0) {
+    blockMd5List.push(EMPTY_MD5);
+  } else {
+    // Compute MD5 per 4MB block
+    for (let i = 0; i < chunksTotal; i++) {
+      const start = i * BAIDU_PCS_BLOCK_SIZE;
+      const len = Math.min(BAIDU_PCS_BLOCK_SIZE, totalSize - start);
+      const chunk = rawBuffer
+        ? rawBuffer.subarray(start, start + len)
+        : await readChunkRange(filePath, start, len);
+      blockMd5List.push(crypto.createHash('md5').update(chunk).digest('hex'));
+    }
   }
 
-  // 1. Precreate
+  // 1. Precreate (with 1-time automatic STOKEN self-heal retry on errno -6/110/111)
   const preBody = new URLSearchParams({
     path: fullPath,
     size: String(totalSize),
@@ -1208,18 +1440,31 @@ export async function uploadFile(
     block_list: JSON.stringify(blockMd5List),
   }).toString();
 
-  const preRes = await fetchBodyWithTimeout(
-    `https://pan.baidu.com/api/precreate?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
-    {
-      method: 'POST',
-      headers: buildBaiduHeaders(cookie, {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      }),
-      body: preBody,
-      signal: opts.signal,
+  const sendPrecreate = async (tok: string) =>
+    fetchBodyWithTimeout(
+      `https://pan.baidu.com/api/precreate?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(tok)}&clienttype=0`,
+      {
+        method: 'POST',
+        headers: buildBaiduHeaders(cookie, {
+          Origin: 'https://pan.baidu.com',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        }),
+        body: preBody,
+        signal: opts.signal,
+      }
+    );
+
+  let preRes = await sendPrecreate(bdstoken);
+  let preData = parseJsonSafe(preRes.text);
+  if (preData && (preData.errno === -6 || preData.errno === 110 || preData.errno === 111)) {
+    const refreshed = await forceRefreshDesktopBaiduWriteSession(cookie, opts.signal);
+    if (refreshed) {
+      bdstoken = refreshed.bdstoken;
+      preRes = await sendPrecreate(bdstoken);
+      preData = parseJsonSafe(preRes.text);
     }
-  );
-  const preData = parseJsonSafe(preRes.text);
+  }
   if (!preData || preData.errno !== 0) {
     throw new FriendlyError(
       mapBaiduError(preData?.errno, `百度网盘预上传「${fileName}」失败`, preData?.show_msg),
@@ -1230,8 +1475,8 @@ export async function uploadFile(
   const uploadId = String(preData.uploadid || '');
   const uploadedBlockMd5s: string[] = [...blockMd5List];
 
-  // 2. Superfile2 chunk uploads (unless rapid upload return_type === 2)
-  if (preData.return_type !== 2) {
+  // 2. Superfile2 chunk uploads (unless rapid upload return_type === 2 or 0-byte empty file)
+  if (preData.return_type !== 2 && totalSize > 0) {
     if (!uploadId) {
       throw new FriendlyError(
         `百度网盘预上传未返回 uploadid（可能受百度 PCS 网页上传风控/签名边界限制）`,
@@ -1277,22 +1522,33 @@ export async function uploadFile(
         ? rawBuffer.subarray(start, start + len)
         : await readChunkRange(filePath, start, len);
 
-      const formData = new FormData();
-      formData.append('file', new Blob([new Uint8Array(chunk)], { type: mimeType }), fileName);
+      const sendChunk = async (hostBase: string) => {
+        const formData = new FormData();
+        formData.append('file', new Blob([new Uint8Array(chunk)], { type: mimeType }), fileName);
+        const partUrl = `${hostBase}/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
+        return fetchBodyWithTimeout(
+          partUrl,
+          {
+            method: 'POST',
+            headers: buildBaiduHeaders(cookie),
+            body: formData,
+            signal: opts.signal,
+          },
+          30000
+        );
+      };
 
-      const partUrl = `${pcsHost}/rest/2.0/pcs/superfile2?method=upload&app_id=${BAIDU_APP_ID}&type=tmpfile&path=${encodeURIComponent(fullPath)}&uploadid=${encodeURIComponent(uploadId)}&partseq=${partSeq}`;
-      const partRes = await fetchBodyWithTimeout(
-        partUrl,
-        {
-          method: 'POST',
-          headers: buildBaiduHeaders(cookie),
-          body: formData,
-          signal: opts.signal,
-        },
-        30000
-      );
-
-      const partData = parseJsonSafe(partRes.text);
+      let partRes = await sendChunk(pcsHost);
+      let partData = parseJsonSafe(partRes.text);
+      if ((!partRes.ok || !partData?.md5) && !opts.signal?.aborted) {
+        const errCode = partData?.error_code ?? partData?.errno;
+        if (errCode === -6 || errCode === 110 || errCode === 111) {
+          await forceRefreshDesktopBaiduWriteSession(cookie, opts.signal);
+        }
+        const fallbackHost = pcsHost !== 'https://c3.pcs.baidu.com' ? 'https://c3.pcs.baidu.com' : pcsHost;
+        partRes = await sendChunk(fallbackHost);
+        partData = parseJsonSafe(partRes.text);
+      }
       if (!partRes.ok || !partData?.md5) {
         throw new FriendlyError(
           mapBaiduError(
@@ -1322,7 +1578,7 @@ export async function uploadFile(
     });
   }
 
-  // 3. Commit create
+  // 3. Commit create (with 1-time automatic STOKEN self-heal retry on errno -6/110/111)
   const createBody = new URLSearchParams({
     path: fullPath,
     size: String(totalSize),
@@ -1332,18 +1588,31 @@ export async function uploadFile(
     block_list: JSON.stringify(uploadedBlockMd5s),
   }).toString();
 
-  const createRes = await fetchBodyWithTimeout(
-    `https://pan.baidu.com/api/create?isdir=0&rtype=3&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
-    {
-      method: 'POST',
-      headers: buildBaiduHeaders(cookie, {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      }),
-      body: createBody,
-      signal: opts.signal,
+  const sendCreate = async (tok: string) =>
+    fetchBodyWithTimeout(
+      `https://pan.baidu.com/api/create?isdir=0&rtype=3&channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(tok)}&clienttype=0`,
+      {
+        method: 'POST',
+        headers: buildBaiduHeaders(cookie, {
+          Origin: 'https://pan.baidu.com',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        }),
+        body: createBody,
+        signal: opts.signal,
+      }
+    );
+
+  let createRes = await sendCreate(bdstoken);
+  let createData = parseJsonSafe(createRes.text);
+  if (createData && (createData.errno === -6 || createData.errno === 110 || createData.errno === 111)) {
+    const refreshed = await forceRefreshDesktopBaiduWriteSession(cookie, opts.signal);
+    if (refreshed) {
+      bdstoken = refreshed.bdstoken;
+      createRes = await sendCreate(bdstoken);
+      createData = parseJsonSafe(createRes.text);
     }
-  );
-  const createData = parseJsonSafe(createRes.text);
+  }
   if (!createData || createData.errno !== 0) {
     throw new FriendlyError(
       mapBaiduError(createData?.errno, `合并提交百度网盘文件「${fileName}」失败`, createData?.show_msg),
@@ -1507,4 +1776,38 @@ export function lookupBaiduShareStat(
     return statsMap.get(`surl:${surl}`)!;
   }
   return null;
+}
+
+export async function cancelShares(cookie: string, shareIds: string[]): Promise<number> {
+  const cleaned = shareIds.map((id) => String(id || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) return 0;
+
+  const bdstoken = await getBdstoken(cookie);
+  const parsedIds = cleaned.map((id) => {
+    const n = Number(id);
+    return Number.isSafeInteger(n) ? n : id;
+  });
+
+  const body = new URLSearchParams({
+    filelist: JSON.stringify(parsedIds),
+  }).toString();
+
+  const res = await fetchBodyWithTimeout(
+    `https://pan.baidu.com/share/cancel?channel=chunlei&web=1&app_id=${BAIDU_APP_ID}&bdstoken=${encodeURIComponent(bdstoken)}&clienttype=0`,
+    {
+      method: 'POST',
+      headers: buildBaiduHeaders(cookie, {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      }),
+      body,
+    }
+  );
+  const data = parseJsonSafe(res.text);
+  if (!data || data.errno !== 0) {
+    throw new FriendlyError(
+      mapBaiduError(data?.errno, '取消百度网盘分享链接失败', data?.show_msg),
+      400
+    );
+  }
+  return cleaned.length;
 }

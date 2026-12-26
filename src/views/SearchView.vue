@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import type { DriveType, ResourceCatalogItem } from '@shared/types';
 import { api } from '@/api/client';
-import { DRIVE_LIST, DRIVE_MAP } from '@/constants/drives';
+import { CORE_DRIVE_LIST, DRIVE_MAP } from '@/constants/drives';
 import { useToast } from '@/composables/useToast';
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode';
 import PageGuideBanner from '@/components/PageGuideBanner.vue';
@@ -212,14 +212,9 @@ onMounted(async () => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="search-view">
     <PageGuideBanner
       page-key="search"
-      purpose="全网盘搜默认已绑定两大真实精选资源站：📚 考试资料默认走「考试日历 (examcalenders.com)」，🎬 影视/短剧/软件/AI工具等其他分类默认走「KK小站 (pioz.cn)」，挑到链接一键送进转链！"
-      :steps="['点选顶部「📚 考试资料」或「🎬 影视/短剧/软件/综合其他」智能分流到对应真实数据源', '站内检索匹配结果，或一键直达原站挑资料（配合盘了嘛浏览器插件一键抓链）', '任意结果点「一键转链」，或把挑到的链接粘贴到快捷转链条立刻洗广告出新链']"
+      purpose="搜索网盘资源，找到后直接转存或转链。"
+      :steps="['选择资源类型，输入关键词', '也可以去原站查找，把链接粘贴回来', '点「转链」生成自己的分享']"
     />
-
-    <div>
-      <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">全网盘搜（双真实默认数据源）</h1>
-      <p class="text-sm text-slate-500 mt-1">考试类默认关联「考试日历」，综合影视/软件/AI工具默认关联「KK小站」，搜完即一键转链。</p>
-    </div>
 
     <!-- Smart Scene Routing Cards -->
     <section class="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="search-scene-cards">
@@ -237,18 +232,18 @@ onMounted(async () => {
         <div class="space-y-2">
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
-              <BookOpen class="w-3.5 h-3.5" /> 📚 考试资料专属源
+              <BookOpen class="w-3.5 h-3.5" /> 考试资料
             </span>
             <span
               class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full"
               :class="activeScene === 'exam' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'"
             >
-              {{ activeScene === 'exam' ? '当前已激活' : '点击切换' }}
+              {{ activeScene === 'exam' ? '当前' : '切换' }}
             </span>
           </div>
           <h2 class="font-extrabold text-base sm:text-lg text-slate-900">{{ defaultSources.exam.name }}</h2>
           <p class="text-xs text-slate-600 leading-relaxed">
-            覆盖 <strong>考研 / 考公 / 考证 / 教资 / 四六级</strong> 考试日历与配套真题讲义；支持站内检索匹配 + 一键直达打开考试日历挑资料，配合浏览器插件一键抓链送转链！
+            考研、考公、考证、教资、四六级
           </p>
           <div class="text-[11px] font-mono text-emerald-700 truncate">{{ defaultSources.exam.url }}</div>
         </div>
@@ -262,14 +257,14 @@ onMounted(async () => {
             class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm"
           >
             <ExternalLink class="w-3.5 h-3.5" />
-            一键直达打开考试日历挑资料
+            去原站
           </a>
           <button
             type="button"
             class="px-3 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs"
             @click="selectScene('exam')"
           >
-            查看站内考试资料
+            站内搜索
           </button>
         </div>
       </div>
@@ -288,18 +283,18 @@ onMounted(async () => {
         <div class="space-y-2">
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold bg-blue-100 text-blue-800">
-              <Film class="w-3.5 h-3.5" /> 🎬 影视 / 短剧 / 软件 / 综合其他
+              <Film class="w-3.5 h-3.5" /> 影视、软件与其他
             </span>
             <span
               class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full"
               :class="activeScene === 'general' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'"
             >
-              {{ activeScene === 'general' ? '当前已激活' : '点击切换' }}
+              {{ activeScene === 'general' ? '当前' : '切换' }}
             </span>
           </div>
           <h2 class="font-extrabold text-base sm:text-lg text-slate-900">{{ defaultSources.general.name }}</h2>
           <p class="text-xs text-slate-600 leading-relaxed">
-            覆盖 <strong>4K电影 / 短剧 / 动漫 / 软件 / AI工具 / 设计素材</strong> 等全部非考试资源；后台自动尝试实时解析公开结果，受限时自动提供带关键词直达入口 + 本地库匹配！
+            电影、短剧、动漫、软件、AI 工具、设计素材
           </p>
           <div class="text-[11px] font-mono text-blue-700 truncate">{{ defaultSources.general.url }}</div>
         </div>
@@ -313,39 +308,15 @@ onMounted(async () => {
             class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm"
           >
             <ExternalLink class="w-3.5 h-3.5" />
-            {{ searchQuery.trim() ? `去 KK 小站直搜「${searchQuery.trim()}」` : '一键直达 KK 小站搜综合资源' }}
+            {{ searchQuery.trim() ? `去原站搜「${searchQuery.trim()}」` : '去原站' }}
           </a>
           <button
             type="button"
             class="px-3 py-2 rounded-xl bg-white hover:bg-blue-50 border border-blue-200 text-blue-800 font-bold text-xs"
             @click="selectScene('general')"
           >
-            站内聚合检索
+            站内搜索
           </button>
-        </div>
-      </div>
-      <!-- Direct-save Target Account & Directory Bar -->
-      <div v-if="accounts.length > 0" class="rounded-2xl bg-emerald-50/50 border border-emerald-200/80 p-3 flex flex-col md:flex-row md:items-center gap-2.5">
-        <div class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 shrink-0">
-          <FolderInput class="w-4 h-4 text-emerald-600" />
-          一键直存目标：
-        </div>
-        <select
-          v-model="directAccountId"
-          class="px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold text-slate-800"
-        >
-          <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
-            {{ acc.name }}（{{ DRIVE_MAP[acc.driveType]?.shortName }} · {{ acc.mode === 'sandbox' ? '沙盒' : '真实' }}）
-          </option>
-        </select>
-        <div class="flex-1 min-w-[220px]">
-          <DirectoryPicker
-            v-model="directTargetDir"
-            v-model:dir-id="directTargetDirId"
-            :account="selectedDirectAccount"
-            placeholder="/来自：分享"
-            compact
-          />
         </div>
       </div>
     </section>
@@ -359,14 +330,14 @@ onMounted(async () => {
             v-model="searchQuery"
             data-testid="search-resource-input"
             type="text"
-            placeholder="搜关键词：如 考研真题、考公、沙丘4K、短剧、AI工具、ComfyUI、设计模板..."
+            placeholder="搜资源，如：考研真题、沙丘 4K"
             class="w-full pl-11 pr-4 py-3 rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25"
             @keyup.enter="doSearch()"
           />
         </div>
         <select v-model="selectedDrive" class="px-4 py-3 rounded-2xl border border-[#DFDBD2] bg-white text-sm font-bold" @change="doSearch()">
           <option value="all">全部网盘</option>
-          <option v-for="d in DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
+          <option v-for="d in CORE_DRIVE_LIST" :key="d.type" :value="d.type">{{ d.name }}</option>
         </select>
         <button
           type="button"
@@ -374,7 +345,7 @@ onMounted(async () => {
           class="px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md shadow-blue-600/20 shrink-0"
           @click="doSearch()"
         >
-          {{ searching ? '搜索中...' : '全网搜索' }}
+          {{ searching ? '搜索中...' : '搜索' }}
         </button>
       </div>
 
@@ -394,7 +365,7 @@ onMounted(async () => {
           "
           @click="handleSelectCategory(cat)"
         >
-          {{ cat === '考试资料' ? '📚 考试资料' : cat === '影视/短剧' ? '🎬 影视/短剧' : cat }}
+          {{ cat === '考试资料' ? '考试资料' : cat === '影视/短剧' ? '影视/短剧' : cat }}
         </button>
       </div>
 
@@ -402,12 +373,12 @@ onMounted(async () => {
       <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
         <div class="flex items-center gap-1.5 text-xs font-bold text-slate-700 shrink-0">
           <Sparkles class="w-4 h-4 text-amber-500" />
-          原站挑到链接直通转链：
+          已有链接
         </div>
         <input
           v-model="quickGrabLink"
           type="text"
-          placeholder="把在考试日历或 KK 小站找到的网盘链接粘贴进来，点右侧直接转成你的专属链..."
+          placeholder="粘贴在原站找到的网盘链接"
           class="flex-1 px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs"
           @keyup.enter="sendGrabbedLinkToTransfer"
         />
@@ -417,14 +388,14 @@ onMounted(async () => {
           @click="sendGrabbedLinkToTransfer"
         >
           <Zap class="w-3.5 h-3.5 text-amber-300" />
-          送去一键转链
+          转链
         </button>
       </div>
       <!-- Direct-save Target Account & Directory Bar -->
       <div v-if="accounts.length > 0" class="rounded-2xl bg-emerald-50/50 border border-emerald-200/80 p-3 flex flex-col md:flex-row md:items-center gap-2.5">
         <div class="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800 shrink-0">
           <FolderInput class="w-4 h-4 text-emerald-600" />
-          一键直存目标：
+          直存到
         </div>
         <select
           v-model="directAccountId"
@@ -454,7 +425,7 @@ onMounted(async () => {
         rel="noopener noreferrer"
         class="font-extrabold text-blue-700 hover:underline inline-flex items-center gap-1"
       >
-        打开源站查看全部 <ExternalLink class="w-3.5 h-3.5" />
+        去原站看全部 <ExternalLink class="w-3.5 h-3.5" />
       </a>
     </div>
 
@@ -498,7 +469,7 @@ onMounted(async () => {
             >
               <Loader2 v-if="directSavingId === item.id" class="w-3.5 h-3.5 animate-spin" />
               <FolderInput v-else class="w-3.5 h-3.5" />
-              一键直存
+              直存
             </button>
             <button
               type="button"
@@ -515,7 +486,7 @@ onMounted(async () => {
               @click="emit('sendToTransfer', formatSnippet(item))"
             >
               <Zap class="w-3.5 h-3.5 text-amber-300" />
-              一键转链
+              转链
             </button>
           </div>
         </div>

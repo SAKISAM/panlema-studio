@@ -96,14 +96,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-5xl mx-auto" data-testid="api-keys-view">
     <PageGuideBanner
       page-key="api_keys"
-      purpose="签发本机 OpenAPI Key，让微信群机器人、Telegram Bot、快捷指令或 Python 脚本远程调用本工作台执行测活与转存！"
-      :steps="['输入备注名一键生成 OpenAPI Key（可随时重置或停用）', '点「实测调用」直接验证 X-API-Key 鉴权接口是否跑通', '复制下方 cURL / Python 示例代码接入你的自动化脚本']"
+      purpose="让群机器人或脚本调用本工作台的测活与转存。"
+      :steps="['填写用途，生成 Key', '点击「测试」确认可用', '复制下方示例接入脚本']"
     />
-
-    <div>
-      <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">开放 API Key（ApiKeys）</h1>
-      <p class="text-sm text-slate-500 mt-1">标准 HTTP + <code class="text-blue-700 font-bold">X-API-Key</code> 鉴权接口，方便外部脚本与群机器人联动。</p>
-    </div>
 
     <!-- Create Key Bar -->
     <section class="studio-card p-5 flex flex-col sm:flex-row gap-3">
@@ -111,7 +106,7 @@ onMounted(() => {
         v-model="newKeyName"
         data-testid="new-apikey-name-input"
         type="text"
-        placeholder="输入密钥用途备注（如：微信群机器人 / 苹果快捷指令）"
+        placeholder="用途，如：微信群机器人"
         class="flex-1 px-4 py-2.5 rounded-xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white text-sm"
       />
       <button
@@ -121,7 +116,7 @@ onMounted(() => {
         @click="handleCreate"
       >
         <Plus class="w-4 h-4" />
-        生成新 API Key
+        生成 Key
       </button>
     </section>
 
@@ -147,7 +142,7 @@ onMounted(() => {
               </button>
             </div>
             <div class="text-xs text-slate-500">
-              累计调用：<strong>{{ k.callCount }}</strong> 次 · 最近调用：{{ formatTimeAgo(k.lastUsedAt) }}
+              调用 <strong>{{ k.callCount }}</strong> 次 · 最近{{ formatTimeAgo(k.lastUsedAt) }}
             </div>
           </div>
 
@@ -159,7 +154,7 @@ onMounted(() => {
               class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1"
               @click="handleLiveTest(k)"
             >
-              <Play class="w-3.5 h-3.5" /> 实测调用
+              <Play class="w-3.5 h-3.5" /> 测试
             </button>
             <button type="button" class="px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-bold text-slate-700 inline-flex items-center gap-1" @click="handleReset(k)">
               <RefreshCw class="w-3.5 h-3.5" /> 重置
@@ -179,7 +174,7 @@ onMounted(() => {
     <section v-if="testOutput" class="studio-card p-5 border-emerald-200 bg-emerald-50/30 space-y-2">
       <div class="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
         <CheckCircle2 class="w-4 h-4 text-emerald-600" />
-        实测接口返回结果 (GET /api/open/v1/status)
+        返回结果 (GET /api/open/v1/status)
       </div>
       <pre class="rounded-xl bg-slate-900 text-emerald-300 p-4 text-xs overflow-x-auto">{{ testOutput }}</pre>
     </section>
@@ -188,15 +183,15 @@ onMounted(() => {
     <section class="studio-card p-5 space-y-4">
       <h2 class="font-extrabold text-sm text-slate-900 flex items-center gap-2">
         <Terminal class="w-4 h-4 text-indigo-600" />
-        标准调用文档示例
+        调用示例
       </h2>
       <div class="space-y-3 text-xs">
         <div>
-          <div class="font-bold text-slate-700 mb-1">1. 查询工作台状态与账号统计（cURL）</div>
+          <div class="font-bold text-slate-700 mb-1">查询状态</div>
           <pre class="rounded-xl bg-slate-900 text-slate-100 p-3.5 overflow-x-auto">curl -H "X-API-Key: {{ sampleKey }}" {{ origin }}/api/open/v1/status</pre>
         </div>
         <div>
-          <div class="font-bold text-slate-700 mb-1">2. 远程调用网盘链接测活（cURL）</div>
+          <div class="font-bold text-slate-700 mb-1">链接测活</div>
           <pre class="rounded-xl bg-slate-900 text-slate-100 p-3.5 overflow-x-auto">curl -X POST {{ origin }}/api/open/v1/link-check \
   -H "Content-Type: application/json" \
   -H "X-API-Key: {{ sampleKey }}" \

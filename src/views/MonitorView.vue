@@ -144,15 +144,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="monitor-view">
     <PageGuideBanner
       page-key="monitor"
-      purpose="为你自己分享出去的核心推广链接建立重点监控：持续追踪链接存活状态与浏览/转存走势，一旦失效立刻告警提醒补链。"
-      :steps="['点「新建监控任务」选择你已创建的分享或贴入推广链接', '点击「立即巡检」检测最新存活状态与数据记录', '点「趋势详情」查看历史巡检记录与失效告警日志']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">分享数据监控（Monitor）</h1>
-        <p class="text-sm text-slate-500 mt-1">重点推广分享链接存活巡检、失效即时告警与数据记录中心。</p>
-      </div>
+      purpose="盯住重点分享链接，失效时提醒你补链。"
+      :steps="['新建监控，选择分享或填写链接', '系统按频率巡检，也可以手动巡检', '在详情里查看趋势和告警记录']"
+    >
       <button
         type="button"
         data-testid="open-create-monitor-btn"
@@ -160,27 +154,27 @@ onMounted(() => {
         @click="showCreateForm = !showCreateForm"
       >
         <Plus class="w-4 h-4" />
-        新建监控任务
+        新建监控
       </button>
-    </div>
+    </PageGuideBanner>
 
     <!-- MonitorCreate Form -->
     <section v-if="showCreateForm" class="studio-card p-5 space-y-4 border-blue-200 bg-blue-50/20">
-      <h2 class="font-extrabold text-sm text-slate-900">创建分享监控（MonitorCreate）</h2>
+      <h2 class="font-extrabold text-sm text-slate-900">新建监控</h2>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">从我的分享快速选择</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">选择分享</label>
           <select v-model="selectedShareId" class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-semibold">
-            <option value="">-- 或在右侧手填任意链接 --</option>
+            <option value="">不选，手动填写</option>
             <option v-for="s in shares" :key="s.id" :value="s.id">{{ s.title }}</option>
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">监控分享链接（选左侧自动带出，也可手填）</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">分享链接</label>
           <input v-model="shareUrl" type="text" placeholder="https://pan.quark.cn/s/..." class="w-full px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-mono" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-600 mb-1">监控标题 / 巡检频率(分钟)</label>
+          <label class="block text-xs font-bold text-slate-600 mb-1">名称 / 巡检间隔（分钟）</label>
           <div class="flex gap-2">
             <input v-model="title" type="text" placeholder="任务名称" class="flex-1 px-3 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs" />
             <input v-model.number="intervalMinutes" type="number" min="5" class="w-20 px-2.5 py-2 rounded-xl border border-[#DFDBD2] bg-white text-xs font-bold" />
@@ -189,10 +183,10 @@ onMounted(() => {
       </div>
       <div class="flex items-center justify-between flex-wrap gap-3">
         <div class="flex gap-4 text-xs font-bold text-slate-700">
-          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="alertOnExpire" type="checkbox" class="rounded text-blue-600" /> 失效立刻发通知告警</label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer"><input v-model="alertOnExpire" type="checkbox" class="rounded text-blue-600" /> 失效时通知我</label>
         </div>
         <button type="button" data-testid="submit-create-monitor-btn" class="px-5 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs" @click="handleCreate">
-          保存并开始监控
+          开始监控
         </button>
       </div>
     </section>
@@ -214,7 +208,7 @@ onMounted(() => {
               >
                 <AlertTriangle v-if="mon.latestStatus === 'expired'" class="w-3 h-3" />
                 <CheckCircle2 v-else class="w-3 h-3" />
-                {{ mon.latestStatus === 'expired' ? '失效告警' : '存活正常' }}
+                {{ mon.latestStatus === 'expired' ? '已失效' : '正常' }}
               </span>
               <span class="px-2 py-0.5 rounded border text-[11px] font-bold" :class="[DRIVE_MAP[mon.driveType]?.badgeBg, DRIVE_MAP[mon.driveType]?.badgeText]">
                 {{ DRIVE_MAP[mon.driveType]?.shortName }}
@@ -229,19 +223,19 @@ onMounted(() => {
 
         <div class="grid grid-cols-3 gap-2 rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3 text-center items-center">
           <div>
-            <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Eye class="w-3 h-3" /> 浏览量</div>
+            <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Eye class="w-3 h-3" /> 浏览</div>
             <template v-if="isQuarkNoOfficialViews(mon)">
-              <div class="text-xs font-bold text-slate-500 mt-1 leading-tight">官方不统计</div>
-              <div class="text-[10px] text-slate-400 leading-tight mt-0.5">夸克仅统计转存</div>
+              <div class="text-xs font-bold text-slate-500 mt-1 leading-tight">不统计</div>
+              <div class="text-[10px] text-slate-400 leading-tight mt-0.5">夸克不提供浏览数据</div>
             </template>
             <div v-else class="text-lg font-extrabold text-slate-900">{{ mon.latestViews }}</div>
           </div>
           <div>
-            <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Download class="w-3 h-3" /> 转存量</div>
+            <div class="text-[11px] text-slate-400 flex items-center justify-center gap-1"><Download class="w-3 h-3" /> 转存</div>
             <div class="text-lg font-extrabold text-blue-700">{{ mon.latestSaves }}</div>
           </div>
           <div>
-            <div class="text-[11px] text-slate-400">巡检次数</div>
+            <div class="text-[11px] text-slate-400">巡检</div>
             <div class="text-lg font-extrabold text-emerald-700">{{ mon.history.length }}</div>
           </div>
         </div>
@@ -266,7 +260,7 @@ onMounted(() => {
               @click="detailMonitor = mon"
             >
               <BarChart3 class="w-3.5 h-3.5" />
-              趋势详情
+              详情
             </button>
             <button type="button" class="p-1.5 rounded-xl border border-[#DFDBD2] text-slate-600" @click="toggleStatus(mon)">
               <Pause v-if="mon.status === 'active'" class="w-3.5 h-3.5" />
@@ -285,7 +279,7 @@ onMounted(() => {
       <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
         <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
           <div class="min-w-0 flex-1">
-            <h3 class="font-extrabold text-sm sm:text-base truncate">监控趋势与告警详情</h3>
+            <h3 class="font-extrabold text-sm sm:text-base truncate">监控详情</h3>
             <p class="text-xs text-slate-300 truncate mt-0.5">{{ detailMonitor.title }}</p>
           </div>
           <button
@@ -301,7 +295,7 @@ onMounted(() => {
         <div class="panlema-modal-body p-4 sm:p-6 space-y-5">
           <!-- Bar Trend Visualizer -->
           <div class="space-y-2">
-            <div class="text-xs font-extrabold text-slate-700">历史转存量与浏览量变化</div>
+            <div class="text-xs font-extrabold text-slate-700">趋势</div>
             <div class="rounded-2xl bg-[#FAF9F6] border border-[#EAE6DF] p-3.5 sm:p-4 space-y-2.5">
               <div v-for="(pt, idx) in detailMonitor.history" :key="idx" class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 text-xs">
                 <div class="flex items-center justify-between sm:contents">
@@ -326,7 +320,7 @@ onMounted(() => {
 
           <!-- Alerts Log -->
           <div class="space-y-2">
-            <div class="text-xs font-extrabold text-slate-700">告警与巡检日志（{{ detailMonitor.alerts.length }}）</div>
+            <div class="text-xs font-extrabold text-slate-700">巡检记录（{{ detailMonitor.alerts.length }}）</div>
             <div class="space-y-1.5">
               <div
                 v-for="al in detailMonitor.alerts"

@@ -38,6 +38,7 @@ import type {
 import { notifyVipRequired, VipRequiredError } from './vipError';
 import { isAndroidNative } from '@/mobile-engine/nativeBridge';
 import { handleMobileApiRequest } from '@/mobile-engine/router';
+import { cloneMobilePayload } from '@/mobile-engine/utils';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (isAndroidNative()) {
@@ -53,7 +54,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
       }
       throw new Error(mobileRes.data?.error || '刚才操作没成功，请稍后再试一次');
     }
-    return mobileRes.data as T;
+    return cloneMobilePayload(mobileRes.data) as T;
   }
 
   const res = await fetch(url, {
@@ -103,7 +104,7 @@ export const api = {
           error: mobileRes.data?.error || '激活码无效，请核对后重试，或扫码添加网盘指导老师企业微信获取 VIP 激活码',
         };
       }
-      return mobileRes.data as LicenseActivateResponse;
+      return cloneMobilePayload(mobileRes.data) as LicenseActivateResponse;
     }
 
     const res = await fetch('/api/license/activate', {
@@ -192,6 +193,13 @@ export const api = {
   verifyAccount(accountId: string) {
     return request<{ ok: boolean; account: DriveAccount; message: string }>(
       `/api/accounts/${accountId}/verify`,
+      { method: 'POST' }
+    );
+  },
+
+  openBaiduSecurityVerify(accountId: string) {
+    return request<{ ok: boolean; cancelled?: boolean; account?: DriveAccount; message: string }>(
+      `/api/accounts/${accountId}/baidu-security-verify`,
       { method: 'POST' }
     );
   },
@@ -295,7 +303,13 @@ export const api = {
     accountId: string;
     targetDirPath: string;
     targetDirId?: string;
-    files: Array<{ name: string; sizeBytes?: number; mimeType?: string; content?: string }>;
+    files: Array<{
+      name: string;
+      sizeBytes?: number;
+      mimeType?: string;
+      content?: string;
+      contentBase64?: string;
+    }>;
   }) {
     return request<{ records: UploadRecord[]; message: string }>('/api/uploads', {
       method: 'POST',

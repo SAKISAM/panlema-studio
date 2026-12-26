@@ -33,7 +33,6 @@ import {
   Sparkles,
   CheckCircle2,
   History,
-  Combine,
   X,
   Puzzle,
   Image as ImageIcon,
@@ -303,78 +302,55 @@ onMounted(() => {
       class="rounded-2xl bg-[#EEF4FF] border border-[#BFDBFE] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
       <div class="text-xs sm:text-sm text-[#1F2437] leading-relaxed">
-        <strong class="text-[#1254CC]">💻 电脑端配套功能说明：</strong>
-        浏览器插件一键多平台同步属于电脑桌面端（Chrome / Edge）配套能力；在安卓手机上，建议直接使用「极速发文」一键存高清海报到相册并拉起系统分享到微信/小红书/抖音/QQ！
+        <strong class="text-[#1254CC]">此功能需要电脑浏览器插件。</strong>
+        手机上请使用「手机发帖」。
       </div>
       <button
         type="button"
         class="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#1769F5] text-white text-xs font-extrabold shrink-0"
         @click="emit('navigate', 'push_mobile_express')"
       >
-        切到手机极速发文 →
+        去手机发帖
       </button>
     </div>
 
     <PageGuideBanner
       page-key="push_posts"
-      purpose="电脑端零配置一键发帖台：不用填任何接口密钥或复杂参数！写好或导入刚转链出的资源，点一下复制图文或打开「盘了嘛助手」浏览器插件，一键同步到 22 个主流内容平台（覆盖 20+ 图文/社媒/知识/技术平台）！"
-      :steps="['点「导入转链 / 素材库」自动带入标题、新网盘链接和配图', '按 4 大分类自由勾选要发布的 22 个主流内容平台', '点「一键复制全部图文」或直接点任意平台卡片直达创作页（装插件后可自动带入标题正文）']"
-    />
-
-    <!-- Hero Banner: Browser Extension Zero-Config Publishing -->
-    <section class="rounded-3xl bg-gradient-to-r from-[#1769F5] via-[#1254CC] to-[#1E3A8A] text-white p-5 sm:p-6 shadow-xl shadow-blue-600/20 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-      <div class="space-y-1.5">
-        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-bold">
-          <Puzzle class="w-3.5 h-3.5 text-amber-300" />
-          电脑端推荐 · 盘了嘛助手 Chrome / Edge 插件（覆盖 20+ 主流内容平台）
-        </div>
-        <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">💻 电脑端 · 22 个主流内容平台一键同步发帖</h1>
-        <p class="text-xs sm:text-sm text-blue-100">
-          零配置上手、安全 0 风控！写一次内容，直达 <strong>图文自媒体（7）/ 社媒种草（5）/ 知识社区（4）/ 技术博客（6）</strong> 全部 22 个主流平台。
-        </p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2 shrink-0">
-        <button
-          type="button"
-          data-testid="goto-download-extension-btn"
-          class="px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-md"
-          @click="emit('navigate', 'client_downloads')"
-        >
-          <Download class="w-4 h-4" />
-          下载 / 安装盘了嘛助手插件
-        </button>
-        <button
-          type="button"
-          class="px-4 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs inline-flex items-center gap-1.5"
-          @click="emit('navigate', 'push_materials')"
-        >
-          <Combine class="w-4 h-4" />
-          素材合集归并
-        </button>
-      </div>
-    </section>
+      purpose="写一次内容，用浏览器插件同步到多个平台。"
+      :steps="['导入分享，或自己填写内容', '勾选要发布的平台', '用插件同步，或逐个复制后去发布']"
+    >
+      <button
+        type="button"
+        data-testid="goto-download-extension-btn"
+        class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#DFDBD2] text-slate-700 font-semibold text-sm inline-flex items-center gap-1.5 transition"
+        @click="emit('navigate', 'client_downloads')"
+      >
+        <Download class="w-4 h-4" />
+        安装插件
+      </button>
+    </PageGuideBanner>
 
     <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
       <!-- Left: Simple Content Editor -->
       <section class="xl:col-span-5 studio-card p-5 space-y-4 xl:sticky xl:top-20">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-extrabold text-base text-slate-900">第 1 步 · 导入资源或编辑图文</h2>
+          <h2 class="font-extrabold text-base text-slate-900">1　内容</h2>
           <div class="flex flex-wrap gap-1.5">
             <button type="button" class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold inline-flex items-center gap-1" @click="importModalTab = 'shares'">
-              <Link2 class="w-3.5 h-3.5" /> 导入转链 ({{ shares.length }})
+              <Link2 class="w-3.5 h-3.5" /> 我的分享 ({{ shares.length }})
             </button>
             <button type="button" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold inline-flex items-center gap-1" @click="importModalTab = 'materials'">
-              <BookmarkCheck class="w-3.5 h-3.5" /> 素材库 ({{ materials.length }})
+              <BookmarkCheck class="w-3.5 h-3.5" /> 素材 ({{ materials.length }})
             </button>
             <button type="button" data-testid="push-fill-demo-btn" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1" @click="fillQuickDemo">
-              <Sparkles class="w-3.5 h-3.5" /> 填演示内容
+              <Sparkles class="w-3.5 h-3.5" /> 试试示例
             </button>
           </div>
         </div>
 
         <div class="space-y-3">
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">文章 / 笔记标题</label>
+            <label class="block text-xs font-bold text-slate-600 mb-1">标题</label>
             <input
               v-model="title"
               data-testid="push-post-title-input"
@@ -386,7 +362,7 @@ onMounted(() => {
 
           <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
             <div class="sm:col-span-8">
-              <label class="block text-xs font-bold text-slate-600 mb-1">专属网盘链接</label>
+              <label class="block text-xs font-bold text-slate-600 mb-1">网盘链接</label>
               <input
                 v-model="shareUrl"
                 data-testid="push-post-url-input"
@@ -408,12 +384,12 @@ onMounted(() => {
           </div>
 
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">发帖正文（支持图文与 Markdown 平台通用）</label>
+            <label class="block text-xs font-bold text-slate-600 mb-1">正文</label>
             <textarea
               v-model="content"
               data-testid="push-post-content-input"
               rows="7"
-              placeholder="点击上方「导入转链」自动生成高转化成品文案，或直接粘贴你的推广内容..."
+              placeholder="导入分享后自动生成，也可以自己写"
               class="w-full px-3.5 py-3 rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </div>
@@ -427,9 +403,9 @@ onMounted(() => {
             />
             <div class="text-xs min-w-0 flex-1">
               <div class="font-bold text-amber-900 flex items-center gap-1">
-                <ImageIcon class="w-3.5 h-3.5" /> 已关联你的推广配图：{{ imageTemplates[0].fileName }}
+                <ImageIcon class="w-3.5 h-3.5" /> 配图：{{ imageTemplates[0].fileName }}
               </div>
-              <div class="text-[11px] text-amber-800/80">发帖时可直接拖拽/上传这张引流二维码或海报图。</div>
+              <div class="text-[11px] text-amber-800/80">发帖时手动上传这张图。</div>
             </div>
           </div>
 
@@ -442,7 +418,7 @@ onMounted(() => {
               @click="copyToClipboard(fullCopyText, '全部图文内容')"
             >
               <Copy class="w-4 h-4" />
-              📋 复制全部图文直接粘贴
+              复制全文
             </button>
             <button
               type="button"
@@ -451,7 +427,7 @@ onMounted(() => {
               @click="handleBatchSyncGuide"
             >
               <Puzzle class="w-4 h-4 text-amber-600" />
-              🧩 用盘了嘛助手插件一键同步已选 {{ selectedPlatformIds.length }} 个平台
+              用插件同步到 {{ selectedPlatformIds.length }} 个平台
             </button>
           </div>
         </div>
@@ -462,10 +438,10 @@ onMounted(() => {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="font-extrabold text-base text-slate-900">
-              第 2 步 · 一键直达 22 个主流内容平台（4 大分类）
+              2　平台
             </h2>
             <p class="text-xs text-slate-500 mt-0.5">
-              已勾选 <strong class="text-blue-600">{{ selectedPlatformIds.length }}/{{ CONTENT_PLATFORMS.length }}</strong> 个平台 · 点任意卡片右侧「复制并去发」立刻直达发布页
+              已选 <strong class="text-blue-600">{{ selectedPlatformIds.length }}/{{ CONTENT_PLATFORMS.length }}</strong>，「复制去发」会打开该平台发布页
             </p>
           </div>
           <div class="flex flex-wrap gap-1.5">
@@ -475,7 +451,7 @@ onMounted(() => {
               class="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold"
               @click="selectPopularPlatforms"
             >
-              ⭐ 全选常用 ({{ POPULAR_CONTENT_PLATFORM_IDS.length }})
+              常用 ({{ POPULAR_CONTENT_PLATFORM_IDS.length }})
             </button>
             <button
               type="button"
@@ -483,7 +459,7 @@ onMounted(() => {
               class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
               @click="selectAllPlatforms"
             >
-              全选 22 个
+              全选
             </button>
             <button
               type="button"
@@ -525,7 +501,7 @@ onMounted(() => {
               v-model="platformSearch"
               data-testid="desktop-platform-search"
               type="search"
-              placeholder="搜索平台名、分类或编辑器类型（如：公众号、小红书、掘金、CSDN、Markdown）..."
+              placeholder="搜索平台"
               class="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </div>
@@ -534,7 +510,7 @@ onMounted(() => {
         <!-- 4 Grouped Platform Cards -->
         <div class="space-y-4" data-testid="desktop-platform-list">
           <div v-if="totalVisibleCount === 0" class="py-10 text-center text-xs text-slate-400">
-            没有匹配的平台，清空搜索词即可查看全部 22 个主流内容平台
+            没有匹配的平台
           </div>
 
           <div
@@ -619,13 +595,13 @@ onMounted(() => {
       >
         <div class="font-extrabold text-sm text-slate-900 flex items-center gap-2">
           <History class="w-4 h-4 text-blue-600" />
-          最近分发记录（{{ records.length }} 条）
+          发帖记录（{{ records.length }}）
         </div>
-        <span class="text-xs font-bold text-blue-600">{{ showHistory ? '收起' : '展开查看' }}</span>
+        <span class="text-xs font-bold text-blue-600">{{ showHistory ? '收起' : '展开' }}</span>
       </button>
 
       <div v-if="showHistory" class="divide-y divide-[#F0ECE4] max-h-72 overflow-y-auto pt-1">
-        <div v-if="records.length === 0" class="py-6 text-center text-xs text-slate-400">暂无分发记录，点击上方任意平台「复制去发」自动留痕</div>
+        <div v-if="records.length === 0" class="py-6 text-center text-xs text-slate-400">暂无记录</div>
         <div v-for="rec in records" :key="rec.id" class="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div class="flex items-center gap-2 min-w-0">
             <CheckCircle2 class="w-4 h-4 text-emerald-500 shrink-0" />
@@ -641,7 +617,7 @@ onMounted(() => {
     <div v-if="importModalTab" data-testid="push-quick-import-modal" class="panlema-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs" @click.self="importModalTab = null">
       <div class="panlema-modal-panel bg-white rounded-3xl max-w-2xl shadow-2xl border border-[#EAE6DF]">
         <div class="panlema-modal-header px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-900 text-white">
-          <div class="font-extrabold text-sm sm:text-base truncate min-w-0 flex-1">一键导入已转链好的资源</div>
+          <div class="font-extrabold text-sm sm:text-base truncate min-w-0 flex-1">导入资源</div>
           <button
             type="button"
             class="panlema-modal-close-btn bg-white/20 hover:bg-white/30 border border-white/30 text-white"
@@ -652,8 +628,8 @@ onMounted(() => {
           </button>
         </div>
         <div class="px-4 sm:px-6 pt-3 pb-3 flex flex-wrap gap-2 border-b border-[#EAE6DF] shrink-0">
-          <button type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="importModalTab === 'shares' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'" @click="importModalTab = 'shares'">最近转链分享 ({{ shares.length }})</button>
-          <button type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="importModalTab === 'materials' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'" @click="importModalTab = 'materials'">已测活素材库 ({{ materials.length }})</button>
+          <button type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="importModalTab === 'shares' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'" @click="importModalTab = 'shares'">我的分享 ({{ shares.length }})</button>
+          <button type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold" :class="importModalTab === 'materials' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'" @click="importModalTab = 'materials'">素材 ({{ materials.length }})</button>
         </div>
         <div class="panlema-modal-body p-4 sm:p-5 space-y-2.5">
           <template v-if="importModalTab === 'shares'">
@@ -663,7 +639,7 @@ onMounted(() => {
                 <div class="font-bold text-sm text-slate-900 truncate">{{ sh.title }}</div>
                 <div class="text-xs text-slate-500 font-mono truncate">{{ DRIVE_MAP[sh.driveType]?.shortName }} · {{ sh.shareUrl }}</div>
               </div>
-              <button type="button" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0" @click="importFromShare(sh)">导入发帖</button>
+              <button type="button" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0" @click="importFromShare(sh)">导入</button>
             </div>
           </template>
           <template v-else>
@@ -672,7 +648,7 @@ onMounted(() => {
                 <div class="font-bold text-sm text-slate-900 truncate">{{ m.title }}</div>
                 <div class="text-xs text-slate-500 font-mono truncate">{{ m.category }} · {{ m.shareUrl }}</div>
               </div>
-              <button type="button" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0" @click="importFromMaterial(m)">导入发帖</button>
+              <button type="button" class="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0" @click="importFromMaterial(m)">导入</button>
             </div>
           </template>
         </div>

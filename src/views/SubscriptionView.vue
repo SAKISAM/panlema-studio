@@ -70,16 +70,9 @@ onMounted(() => {
   <div class="space-y-6 max-w-6xl mx-auto" data-testid="subscription-view">
     <PageGuideBanner
       page-key="subscriptions"
-      purpose="一键订阅精选资源频道，或粘贴别人发给你的订阅码/共享资源库口令（如 SUB-AIKIT-2026 / PANLEMA-MOV-4K88）批量解析导入！"
-      :steps="['在「推荐订阅源」里一键订阅感兴趣的专题频道', '在「口令批量导入」粘贴订阅码或带链接的口令一键导入', '在「我的订阅」点一键送去转链批量收录到自己网盘']"
-    />
-
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-      <div>
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">订阅与口令导入（Subscriptions）</h1>
-        <p class="text-sm text-slate-500 mt-1">我的订阅（MySubscriptions）、推荐订阅源（RecommendedSubscriptions）与口令导入（PasswordImport）。</p>
-      </div>
-
+      purpose="订阅资源频道，或用口令批量导入。"
+      :steps="['在「推荐」里订阅频道', '有订阅码或口令时，用「口令导入」', '在「我的订阅」里整套送去转链']"
+    >
       <div class="inline-flex p-1 rounded-2xl bg-white border border-[#EAE6DF]">
         <button
           type="button"
@@ -97,7 +90,7 @@ onMounted(() => {
           :class="activeTab === 'recommended' ? 'bg-blue-600 text-white' : 'text-slate-600'"
           @click="activeTab = 'recommended'"
         >
-          推荐订阅源 ({{ recommended.length }})
+          推荐 ({{ recommended.length }})
         </button>
         <button
           type="button"
@@ -106,15 +99,15 @@ onMounted(() => {
           :class="activeTab === 'password' ? 'bg-blue-600 text-white' : 'text-slate-600'"
           @click="activeTab = 'password'"
         >
-          🔑 口令导入
+          口令导入
         </button>
       </div>
-    </div>
+    </PageGuideBanner>
 
     <!-- My Subscriptions -->
     <div v-if="activeTab === 'my'" class="space-y-4">
       <div v-if="mySubs.length === 0" class="studio-card p-10 text-center text-sm text-slate-400">
-        还没有订阅任何频道，切到「推荐订阅源」或「口令导入」添加吧！
+        还没有订阅，可从「推荐」或「口令导入」添加。
       </div>
       <div v-for="sub in mySubs" :key="sub.id" class="studio-card p-5 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -127,7 +120,7 @@ onMounted(() => {
               <span class="text-xs font-mono text-slate-500">{{ sub.subscribeCode }}</span>
             </div>
             <h3 class="font-extrabold text-base text-slate-900">{{ sub.name }}</h3>
-            <p class="text-xs text-slate-500">{{ sub.description }} · 作者：{{ sub.author }}</p>
+            <p class="text-xs text-slate-500">{{ sub.description }} · {{ sub.author }}</p>
           </div>
 
           <div class="flex items-center gap-2">
@@ -137,7 +130,7 @@ onMounted(() => {
               @click="sendSubToTransfer(sub)"
             >
               <Zap class="w-3.5 h-3.5 text-amber-300" />
-              全套送去转链 ({{ sub.itemCount }})
+              全部转链 ({{ sub.itemCount }})
             </button>
             <button type="button" class="px-3 py-2 rounded-xl border border-[#DFDBD2] text-xs font-bold text-slate-600" @click="handleToggle(sub)">
               取消订阅
@@ -169,7 +162,7 @@ onMounted(() => {
         </div>
 
         <div class="flex items-center justify-between pt-3 border-t border-[#F0ECE4]">
-          <span class="text-xs text-slate-500">含 {{ sub.itemCount }} 条精选资源 · {{ sub.author }}</span>
+          <span class="text-xs text-slate-500">{{ sub.itemCount }} 条资源 · {{ sub.author }}</span>
           <button
             type="button"
             class="px-4 py-2 rounded-xl font-bold text-xs inline-flex items-center gap-1 transition"
@@ -178,7 +171,7 @@ onMounted(() => {
           >
             <CheckCircle2 v-if="sub.isSubscribed" class="w-3.5 h-3.5" />
             <Plus v-else class="w-3.5 h-3.5" />
-            {{ sub.isSubscribed ? '已订阅' : '一键订阅' }}
+            {{ sub.isSubscribed ? '已订阅' : '订阅' }}
           </button>
         </div>
       </div>
@@ -189,7 +182,7 @@ onMounted(() => {
       <div class="flex items-center justify-between flex-wrap gap-2">
         <h2 class="font-extrabold text-base text-slate-900 flex items-center gap-2">
           <KeyRound class="w-5 h-5 text-blue-600" />
-          订阅码 / 资源口令一键导入（PasswordImport）
+          订阅码或口令
         </h2>
         <div class="flex gap-2">
           <button
@@ -197,14 +190,14 @@ onMounted(() => {
             class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold inline-flex items-center gap-1"
             @click="codeText = 'SUB-AIKIT-2026'"
           >
-            <Sparkles class="w-3.5 h-3.5" /> 填入测试订阅码
+            <Sparkles class="w-3.5 h-3.5" /> 示例订阅码
           </button>
           <button
             type="button"
             class="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold"
             @click="codeText = 'PANLEMA-MOV-4K88'"
           >
-            填入测试资源库口令
+            示例口令
           </button>
         </div>
       </div>
@@ -213,7 +206,7 @@ onMounted(() => {
         v-model="codeText"
         data-testid="password-import-input"
         rows="5"
-        placeholder="粘贴订阅码（如 SUB-AIKIT-2026）、共享资源库口令（如 PANLEMA-MOV-4K88），或直接粘贴多条网盘链接批量导入..."
+        placeholder="订阅码、资源库口令或多条网盘链接，如 SUB-AIKIT-2026"
         class="w-full rounded-2xl border border-[#DFDBD2] bg-[#FAF9F6] focus:bg-white p-4 text-sm font-mono"
       />
 
@@ -225,7 +218,7 @@ onMounted(() => {
           class="px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md shadow-blue-600/20"
           @click="handleImportPassword"
         >
-          {{ importing ? '正在解析导入...' : '一键解析并导入到我的订阅' }}
+          {{ importing ? '正在导入...' : '导入' }}
         </button>
       </div>
     </section>
