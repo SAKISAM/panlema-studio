@@ -1000,7 +1000,7 @@ async function runUnitTests() {
       const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
         version: string;
       };
-      assert.equal(pkg.version, '1.0.3');
+      assert.equal(pkg.version, '1.0.4');
       assert.equal(APP_VERSION, pkg.version);
 
       const healthRes = await callLocalApi('/api/health');
