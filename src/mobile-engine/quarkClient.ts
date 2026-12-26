@@ -275,9 +275,25 @@ export async function ensureQuarkFolderPath(
       currentFid = existing.id;
       currentPath = `${currentPath}/${seg}`;
     } else {
-      const created = await createQuarkFolder(cookie, currentFid, seg);
-      currentFid = created.fid;
-      currentPath = `${currentPath}/${seg}`;
+      try {
+        const created = await createQuarkFolder(cookie, currentFid, seg);
+        currentFid = created.fid;
+        currentPath = `${currentPath}/${seg}`;
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (!/同名|已存在|23008/i.test(msg)) throw err;
+        // Quark eventual consistency: freshly created folder can lag briefly in listQuarkFiles
+        let recovered: DriveFileItem | undefined;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          const refreshed = await listQuarkFiles(cookie, accountId, currentFid, currentPath || '/');
+          recovered = refreshed.find((f) => f.isDir && f.name === seg);
+          if (recovered) break;
+        }
+        if (!recovered) throw err;
+        currentFid = recovered.id;
+        currentPath = `${currentPath}/${seg}`;
+      }
     }
   }
 
