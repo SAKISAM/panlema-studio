@@ -15,15 +15,27 @@ process.env.PANLEMA_DB_PATH = path.join(TMP_DIR, 'unit.db');
 import { db, initDatabase } from '../server/db.js';
 import { parseLinksFromText } from '../server/utils/linkParser.js';
 import * as baiduAdapter from '../server/adapters/baidu.js';
+import * as quarkAdapter from '../server/adapters/quark.js';
 import * as ucAdapter from '../server/adapters/uc.js';
 import * as sandbox from '../server/adapters/sandbox.js';
+import {
+  setChunkRetryBaseDelayMsForTest,
+  withChunkRetry,
+} from '../server/adapters/chunkRetry.js';
 import { runFourInOnePipeline } from '../server/services/pipeline.js';
 import { resolvePathTemplate } from '../server/routes/transferExtra.js';
 import {
+  cleanupOrphanTempPartFiles,
   controlCrossTransferJob,
+  ensureSufficientTempDiskSpace,
+  getCrossTransferJobById,
+  getTempTransferDir,
+  setProgressPersistIntervalMsForTest,
+  setStatfsImplForTest,
   startCrossTransferJob,
+  TEMP_DISK_SAFETY_MARGIN_BYTES,
 } from '../server/services/crossTransferEngine.js';
-import { activateLicense } from '../server/services/license.js';
+import { activateLicense, deactivateLicense } from '../server/services/license.js';
 import { resolvePromoItemsToInsert } from '../server/services/promoAssets.js';
 import { DOCX_MIME_TYPE } from '../server/utils/docxBuilder.js';
 import { resolveMobilePromoItems } from '../src/mobile-engine/pipelineEngine.js';
@@ -3677,6 +3689,559 @@ async function runUnitTests() {
       assert.equal(delRes.status, 200);
       assert.equal(delRes.data.ok, true);
       clearBaiduCookieCache();
+    });
+
+    // ── Desktop Cross-Transfer Hardening 1: Throttled progress persistence + activeJobs live merge ──
+    await test('桌面跨盘加固1：进度节流落库与 activeJobs 内存实时态合并（下载/上传进度实时推进不卡 2%/50%）', async () => {
+      insertRealAccount('acc_h1_src_q', '加固1源夸克', 'quark', '__pus=h1_src_quark_cookie');
+      insertRealAccount('acc_h1_dst_u', '加固1目标UC', 'uc', '__pus=h1_dst_uc_cookie');
+
+      setProgressPersistIntervalMsForTest(60);
+      const totalPayloadBytes = 2 * 1024 * 1024; // 2 MB -> 2 chunks (1MB each)
+      let releaseSecondDlChunk!: () => void;
+      const secondDlGate = new Promise<void>((r) => {
+        releaseSecondDlChunk = r;
+      });
+      let firstDlChunkSent!: () => void;
+      const firstDlSentPromise = new Promise<void>((r) => {
+        firstDlChunkSent = r;
+      });
+      let releaseSecondPut!: () => void;
+      const secondPutGate = new Promise<void>((r) => {
+        releaseSecondPut = r;
+      });
+      let firstPutDone!: () => void;
+      const firstPutDonePromise = new Promise<void>((r) => {
+        firstPutDone = r;
+      });
+
+      let putCallIndex = 0;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+          return makeJsonResponse({
+            code: 0,
+            data: [
+              {
+                fid: 'q_h1_big',
+                file_name: 'large-movie.mkv',
+                size: totalPayloadBytes,
+                download_url: 'https://dl-quark.example/q_h1_big',
+              },
+            ],
+          });
+        }
+        if (url === 'https://dl-quark.example/q_h1_big') {
+          const half = new Uint8Array(totalPayloadBytes / 2).fill(0x55);
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              controller.enqueue(half);
+              firstDlChunkSent();
+              await secondDlGate;
+              controller.enqueue(half);
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(totalPayloadBytes),
+            },
+          });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/sort')) {
+          return makeJsonResponse({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+        }
+        if (method === 'POST' && url.includes('pc-api.uc.cn/1/clouddrive/file?')) {
+          return makeJsonResponse({ code: 0, data: { fid: 'uc_h1_dir' } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/pre')) {
+          return makeJsonResponse({
+            code: 0,
+            metadata: { part_size: 1024 * 1024 },
+            data: {
+              task_id: 'uc_h1_task',
+              obj_key: 'uc/h1/large-movie.mkv',
+              bucket: 'uc-pds',
+              upload_id: 'uc_h1_uid',
+              upload_url: 'https://pds.uc.cn',
+              auth_info: 'uc_h1_auth',
+              callback: { callbackUrl: 'https://cb.uc.cn' },
+            },
+          });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/update/hash')) {
+          return makeJsonResponse({ code: 0, data: { finish: false } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/auth')) {
+          return makeJsonResponse({ code: 0, data: { auth_key: 'OSS H1:sig' } });
+        }
+        if (method === 'PUT' && url.includes('uc-pds.pds.uc.cn')) {
+          putCallIndex++;
+          if (putCallIndex === 1) {
+            setTimeout(() => firstPutDone(), 10);
+            return new Response('', { status: 200, headers: { etag: '"etag-h1-1"' } });
+          }
+          await secondPutGate;
+          return new Response('', { status: 200, headers: { etag: '"etag-h1-2"' } });
+        }
+        if (method === 'POST' && url.includes('uc-pds.pds.uc.cn')) {
+          return new Response('<CompleteMultipartUploadResult/>', { status: 200 });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/finish')) {
+          return makeJsonResponse({
+            code: 0,
+            data: { fid: 'uc_h1_fin', file_name: 'large-movie.mkv', size: totalPayloadBytes },
+          });
+        }
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      try {
+        const started = await startCrossTransferJob({
+          sourceAccountId: 'acc_h1_src_q',
+          targetAccountId: 'acc_h1_dst_u',
+          targetDirPath: '/进度加固测试',
+          fileIds: ['q_h1_big'],
+          sourceItems: [
+            {
+              id: 'q_h1_big',
+              name: 'large-movie.mkv',
+              path: '/large-movie.mkv',
+              isDir: false,
+              sizeBytes: totalPayloadBytes,
+            },
+          ],
+          concurrency: 1,
+          waitForCompletion: false,
+        });
+
+        await firstDlSentPromise;
+        await new Promise((r) => setTimeout(r, 80));
+
+        const midDlSingle = await callLocalApi(`/api/cross-transfer-jobs/${started.job.id}`);
+        assert.equal(midDlSingle.status, 200);
+        assert.equal(midDlSingle.data.job.status, 'running');
+        assert.equal(midDlSingle.data.job.items[0].progress, 25, 'Download halfway should report 25%');
+        assert.ok(midDlSingle.data.job.transferredBytes > 0);
+
+        const midDlList = await callLocalApi('/api/cross-transfer-jobs');
+        const listHit = midDlList.data.jobs.find((j: any) => j.id === started.job.id);
+        assert.equal(listHit.items[0].progress, 25);
+
+        releaseSecondDlChunk();
+        await firstPutDonePromise;
+        await new Promise((r) => setTimeout(r, 90));
+
+        const midUpSingle = await callLocalApi(`/api/cross-transfer-jobs/${started.job.id}`);
+        assert.equal(midUpSingle.data.job.items[0].progress, 75, 'Upload 1/2 chunk should report 75%');
+        assert.equal(midUpSingle.data.job.items[0].chunksDone, 1);
+        assert.equal(midUpSingle.data.job.items[0].chunksTotal, 2);
+
+        const dbRow = db
+          .prepare('SELECT items_json, transferred_bytes FROM cross_transfer_jobs WHERE id = ?')
+          .get(started.job.id) as { items_json: string; transferred_bytes: number };
+        const persistedItems = JSON.parse(dbRow.items_json);
+        assert.ok(persistedItems[0].progress >= 50, 'Throttled DB snapshot must persist mid-transfer progress');
+        assert.ok(dbRow.transferred_bytes > 0);
+
+        releaseSecondPut();
+        for (let i = 0; i < 40; i++) {
+          const cur = getCrossTransferJobById(started.job.id);
+          if (cur && cur.status !== 'running') break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        const doneJob = getCrossTransferJobById(started.job.id)!;
+        assert.equal(doneJob.status, 'success');
+        assert.equal(doneJob.items[0].progress, 100);
+        assert.equal(doneJob.items[0].chunksDone, 2);
+      } finally {
+        setProgressPersistIntervalMsForTest(null);
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── Desktop Cross-Transfer Hardening 2: POST /api/cross-transfer async jobId + VIP & param guard ──
+    await test('桌面跨盘加固2：POST /api/cross-transfer 异步立即返回 jobId + VIP 权限与参数校验一致', async () => {
+      deactivateLicense();
+      try {
+        const freeBlock = await callLocalApi('/api/cross-transfer', {
+          method: 'POST',
+          body: JSON.stringify({
+            sourceAccountId: 'acc_sandbox_quark',
+            targetAccountId: 'acc_sandbox_baidu',
+            fileIds: ['dir_q_movies'],
+          }),
+        });
+        assert.equal(freeBlock.status, 403);
+        assert.equal(freeBlock.data.code, 'VIP_REQUIRED');
+      } finally {
+        await activateLicense(validVipCode);
+      }
+
+      const badParams = await callLocalApi('/api/cross-transfer', {
+        method: 'POST',
+        body: JSON.stringify({ sourceAccountId: 'acc_sandbox_quark', targetAccountId: 'acc_sandbox_baidu', fileIds: [] }),
+      });
+      assert.equal(badParams.status, 400);
+
+      insertRealAccount('acc_h2_q', '加固2异步夸克', 'quark', '__pus=h2_q_cookie');
+      insertRealAccount('acc_h2_u', '加固2异步UC', 'uc', '__pus=h2_u_cookie');
+
+      let releaseSlowDownload!: () => void;
+      const slowDlGate = new Promise<void>((r) => {
+        releaseSlowDownload = r;
+      });
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+        if (url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+          return makeJsonResponse({
+            code: 0,
+            data: [{ fid: 'q_h2_slow', file_name: 'slow.bin', size: 16, download_url: 'https://dl-quark.example/q_h2_slow' }],
+          });
+        }
+        if (url === 'https://dl-quark.example/q_h2_slow') {
+          await slowDlGate;
+          return makeBinaryResponse('async-payload-16');
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/sort')) {
+          return makeJsonResponse({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+        }
+        if (method === 'POST' && url.includes('pc-api.uc.cn/1/clouddrive/file?')) {
+          return makeJsonResponse({ code: 0, data: { fid: 'uc_h2_dir' } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/pre')) {
+          return makeJsonResponse({ code: 0, data: { task_id: 'ut_h2', obj_key: 'obj/slow.bin' } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/update/hash')) {
+          return makeJsonResponse({ code: 0, data: { finish: true } });
+        }
+        if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/finish')) {
+          return makeJsonResponse({ code: 0, data: { fid: 'uc_up_h2', file_name: 'slow.bin', size: 16 } });
+        }
+        return makeJsonResponse({ code: 0, data: {} });
+      }) as typeof fetch;
+
+      try {
+        const t0 = Date.now();
+        const res = await callLocalApi('/api/cross-transfer', {
+          method: 'POST',
+          body: JSON.stringify({
+            sourceAccountId: 'acc_h2_q',
+            targetAccountId: 'acc_h2_u',
+            targetDirPath: '/异步队列测试',
+            fileIds: ['q_h2_slow'],
+            sourceItems: [{ id: 'q_h2_slow', name: 'slow.bin', path: '/slow.bin', isDir: false, sizeBytes: 16 }],
+          }),
+        });
+        const elapsedMs = Date.now() - t0;
+        assert.equal(res.status, 200);
+        assert.ok(res.data.jobId && String(res.data.jobId).startsWith('ctj_'));
+        assert.equal(res.data.job.id, res.data.jobId);
+        assert.equal(res.data.status, 'running');
+        assert.ok(elapsedMs < 1500, `Async POST /api/cross-transfer took ${elapsedMs}ms`);
+
+        releaseSlowDownload();
+        for (let i = 0; i < 40; i++) {
+          const polled = await callLocalApi(`/api/cross-transfer-jobs/${res.data.jobId}`);
+          if (polled.data.job.status === 'success') break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        const finalPolled = await callLocalApi(`/api/cross-transfer-jobs/${res.data.jobId}`);
+        assert.equal(finalPolled.data.job.status, 'success');
+      } finally {
+        releaseSlowDownload();
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── Desktop Cross-Transfer Hardening 3: Chunk retry (Quark/UC/Baidu) + Baidu >4GB slices + 403/31360 ──
+    await test('桌面跨盘加固3：分片指数退避重试（Quark/UC/Baidu）+ 百度 >4GB 动态分片 + 403/31360 精细报错', async () => {
+      const GIB = 1024 * 1024 * 1024;
+      const MIB = 1024 * 1024;
+
+      assert.equal(baiduAdapter.selectBaiduBlockSize(1024), 4 * MIB);
+      assert.equal(baiduAdapter.selectBaiduBlockSize(4 * GIB), 4 * MIB);
+      assert.equal(baiduAdapter.selectBaiduBlockSize(4 * GIB + 1), 16 * MIB);
+      assert.equal(baiduAdapter.selectBaiduBlockSize(16 * GIB), 16 * MIB);
+      assert.equal(baiduAdapter.selectBaiduBlockSize(16 * GIB + 1), 32 * MIB);
+
+      const observedDelays: number[] = [];
+      let attempts = 0;
+      const retryResult = await withChunkRetry(
+        async () => {
+          attempts++;
+          if (attempts <= 3) {
+            throw Object.assign(new Error('fetch failed: ECONNRESET'), { code: 'ECONNRESET' });
+          }
+          return 'ok-on-4th';
+        },
+        {
+          maxRetries: 3,
+          baseDelayMs: 5,
+          onRetry: (_attempt, delayMs) => observedDelays.push(delayMs),
+        }
+      );
+      assert.equal(retryResult, 'ok-on-4th');
+      assert.equal(attempts, 4);
+      assert.deepEqual(observedDelays, [5, 10, 20]);
+
+      setChunkRetryBaseDelayMsForTest(5);
+      try {
+        // Quark chunk PUT retries on 429 & 503
+        let quarkPutAttempts = 0;
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method || 'GET').toUpperCase();
+          if (url.includes('drive-pc.quark.cn/1/clouddrive/file/upload/pre')) {
+            return makeJsonResponse({
+              code: 0,
+              metadata: { part_size: 1024 * 1024 },
+              data: {
+                task_id: 'q_rt_h3',
+                obj_key: 'q/rt.bin',
+                bucket: 'q-pds',
+                upload_id: 'q_uid_h3',
+                upload_url: 'https://pds.quark.cn',
+                auth_info: 'q_auth_h3',
+                callback: {},
+              },
+            });
+          }
+          if (url.includes('drive-pc.quark.cn/1/clouddrive/file/update/hash')) {
+            return makeJsonResponse({ code: 0, data: { finish: false } });
+          }
+          if (url.includes('drive-pc.quark.cn/1/clouddrive/file/upload/auth')) {
+            return makeJsonResponse({ code: 0, data: { auth_key: 'OSS Q:sig' } });
+          }
+          if (method === 'PUT' && url.includes('q-pds.pds.quark.cn')) {
+            quarkPutAttempts++;
+            if (quarkPutAttempts === 1) return new Response('Too Many Requests', { status: 429 });
+            if (quarkPutAttempts === 2) return new Response('Service Unavailable', { status: 503 });
+            return new Response('', { status: 200, headers: { etag: '"q-etag-h3"' } });
+          }
+          if (method === 'POST' && url.includes('q-pds.pds.quark.cn')) {
+            return new Response('<CompleteMultipartUploadResult/>', { status: 200 });
+          }
+          if (url.includes('drive-pc.quark.cn/1/clouddrive/file/upload/finish')) {
+            return makeJsonResponse({ code: 0, data: { fid: 'q_rt_fid_h3', file_name: 'rt.bin', size: 128 } });
+          }
+          return makeJsonResponse({ code: 0, data: {} });
+        }) as typeof fetch;
+
+        const qUploaded = await quarkAdapter.uploadFile('__pus=q_cookie_h3', '0', 'rt.bin', Buffer.alloc(128, 1));
+        assert.equal(qUploaded.id, 'q_rt_fid_h3');
+        assert.equal(quarkPutAttempts, 3);
+
+        // UC chunk PUT retries on 503
+        let ucPutAttempts = 0;
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method || 'GET').toUpperCase();
+          if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/pre')) {
+            return makeJsonResponse({
+              code: 0,
+              metadata: { part_size: 1024 * 1024 },
+              data: {
+                task_id: 'u_rt_h3',
+                obj_key: 'u/rt.bin',
+                bucket: 'u-pds',
+                upload_id: 'u_uid_h3',
+                upload_url: 'https://pds.uc.cn',
+                auth_info: 'u_auth_h3',
+                callback: {},
+              },
+            });
+          }
+          if (url.includes('pc-api.uc.cn/1/clouddrive/file/update/hash')) {
+            return makeJsonResponse({ code: 0, data: { finish: false } });
+          }
+          if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/auth')) {
+            return makeJsonResponse({ code: 0, data: { auth_key: 'OSS U:sig' } });
+          }
+          if (method === 'PUT' && url.includes('u-pds.pds.uc.cn')) {
+            ucPutAttempts++;
+            if (ucPutAttempts === 1) return new Response('Service Unavailable', { status: 503 });
+            return new Response('', { status: 200, headers: { etag: '"u-etag-h3"' } });
+          }
+          if (method === 'POST' && url.includes('u-pds.pds.uc.cn')) {
+            return new Response('<CompleteMultipartUploadResult/>', { status: 200 });
+          }
+          if (url.includes('pc-api.uc.cn/1/clouddrive/file/upload/finish')) {
+            return makeJsonResponse({ code: 0, data: { fid: 'u_rt_fid_h3', file_name: 'rt.bin', size: 128 } });
+          }
+          return makeJsonResponse({ code: 0, data: {} });
+        }) as typeof fetch;
+
+        const uUploaded = await ucAdapter.uploadFile('__pus=u_cookie_h3', '0', 'rt.bin', Buffer.alloc(128, 3));
+        assert.equal(uUploaded.id, 'u_rt_fid_h3');
+        assert.equal(ucPutAttempts, 2);
+
+        // Baidu superfile2 chunk POST retries on 502 & 429 (up to 3 retries)
+        let baiduPartAttempts = 0;
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes('pan.baidu.com/api/gettemplatevariable')) {
+            return makeJsonResponse({ errno: 0, result: { bdstoken: 'bds_rt_h3' } });
+          }
+          if (url.includes('pan.baidu.com/api/precreate')) {
+            return makeJsonResponse({ errno: 0, return_type: 1, uploadid: 'bd_up_h3', block_list: [0] });
+          }
+          if (url.includes('d.pcs.baidu.com/rest/2.0/pcs/file?method=locateupload')) {
+            return makeJsonResponse({ servers: [{ server: 'https://c2.pcs.baidu.com' }] });
+          }
+          if (url.includes('/rest/2.0/pcs/superfile2')) {
+            baiduPartAttempts++;
+            if (baiduPartAttempts === 1) return new Response('Bad Gateway', { status: 502 });
+            if (baiduPartAttempts === 2) return new Response('Too Many Requests', { status: 429 });
+            return makeJsonResponse({ md5: '0123456789abcdef0123456789abcdef' });
+          }
+          if (url.includes('pan.baidu.com/api/create')) {
+            return makeJsonResponse({ errno: 0, fs_id: 889911, path: '/测试/bd.bin', size: 128 });
+          }
+          return makeJsonResponse({ errno: 0 });
+        }) as typeof fetch;
+
+        const bUploaded = await baiduAdapter.uploadFile(
+          'BDUSS=bd_cookie_h3; STOKEN=bd_st_h3',
+          '/测试',
+          'bd.bin',
+          Buffer.alloc(128, 2)
+        );
+        assert.equal(bUploaded.id, '889911');
+        assert.equal(baiduPartAttempts, 3);
+
+        // Baidu 31360 & HTTP 403 download response inspection (clear Chinese message, never mentions 沙盒)
+        await assert.rejects(
+          () =>
+            baiduAdapter.inspectBaiduDownloadResponse(
+              makeJsonResponse({ error_code: 31360, error_msg: 'url expired' }, 403),
+              'movie.mkv'
+            ),
+          (err: any) => {
+            assert.equal(err.statusCode, 403);
+            assert.ok(err.message.includes('31360'));
+            assert.equal(err.message.includes('沙盒'), false, 'Baidu 31360 error must not mention 沙盒');
+            return true;
+          }
+        );
+
+        await assert.rejects(
+          () => baiduAdapter.inspectBaiduDownloadResponse(new Response('Forbidden', { status: 403 }), 'movie.mkv'),
+          (err: any) => {
+            assert.equal(err.statusCode, 403);
+            assert.ok(err.message.includes('403') || err.message.includes('风控'));
+            assert.equal(err.message.includes('沙盒'), false, 'Baidu 403 error must not mention 沙盒');
+            return true;
+          }
+        );
+      } finally {
+        setChunkRetryBaseDelayMsForTest(null);
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    // ── Desktop Cross-Transfer Hardening 4: Orphan .part cleanup + statfs disk pre-check ──
+    await test('桌面跨盘加固4：临时中转目录孤儿 .part 启动清理 + statfs 剩余空间预检（含 128MB 余量与降级）', async () => {
+      const customTempDir = fs.mkdtempSync(path.join(TMP_DIR, 'panlema-temp-h4-'));
+      const prevEnv = process.env.PANLEMA_TEMP_DIR;
+      process.env.PANLEMA_TEMP_DIR = customTempDir;
+
+      try {
+        assert.equal(getTempTransferDir(), path.resolve(customTempDir));
+
+        const orphan1 = path.join(customTempDir, '1700000_aaa.part');
+        const orphan2 = path.join(customTempDir, '1700001_bbb.part');
+        const keepFile = path.join(customTempDir, 'keep-me.txt');
+        fs.writeFileSync(orphan1, 'orphan1');
+        fs.writeFileSync(orphan2, 'orphan2');
+        fs.writeFileSync(keepFile, 'keep');
+
+        const cleaned = cleanupOrphanTempPartFiles();
+        assert.equal(cleaned.scanned, 2);
+        assert.equal(cleaned.removed, 2);
+        assert.equal(fs.existsSync(orphan1), false);
+        assert.equal(fs.existsSync(orphan2), false);
+        assert.equal(fs.existsSync(keepFile), true);
+
+        const lowDiskStatfs = (async () => ({
+          bavail: 100, // 100MB (< 50MB + 128MB)
+          bsize: 1024 * 1024,
+        })) as unknown as typeof fs.promises.statfs;
+        await assert.rejects(
+          () => ensureSufficientTempDiskSpace(50 * 1024 * 1024, customTempDir, lowDiskStatfs),
+          (err: any) => {
+            assert.equal(err.statusCode, 507);
+            assert.ok(err.message.includes('磁盘空间不足'));
+            assert.ok(err.message.includes('128 MB'));
+            return true;
+          }
+        );
+
+        const plentyDiskStatfs = (async () => ({
+          bavail: 1024, // 1GB (> 50MB + 128MB)
+          bsize: 1024 * 1024,
+        })) as unknown as typeof fs.promises.statfs;
+        const okCheck = await ensureSufficientTempDiskSpace(50 * 1024 * 1024, customTempDir, plentyDiskStatfs);
+        assert.equal(okCheck.checked, true);
+        assert.equal(okCheck.requiredBytes, 50 * 1024 * 1024 + TEMP_DISK_SAFETY_MARGIN_BYTES);
+
+        const unsupportedStatfs = (async () => {
+          throw Object.assign(new Error('ENOSYS'), { code: 'ENOSYS' });
+        }) as unknown as typeof fs.promises.statfs;
+        const degraded = await ensureSufficientTempDiskSpace(50 * 1024 * 1024, customTempDir, unsupportedStatfs);
+        assert.equal(degraded.checked, false);
+
+        // End-to-end pre-download space guard aborts before downloading when space is insufficient
+        setStatfsImplForTest(lowDiskStatfs);
+        insertRealAccount('acc_h4_q', '加固4低盘夸克', 'quark', '__pus=h4_q_cookie');
+        insertRealAccount('acc_h4_u', '加固4低盘UC', 'uc', '__pus=h4_u_cookie');
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method || 'GET').toUpperCase();
+          if (url.includes('drive-pc.quark.cn/1/clouddrive/file/download')) {
+            return makeJsonResponse({
+              code: 0,
+              data: [{ fid: 'q_h4_huge', file_name: 'huge.mkv', size: 200 * 1024 * 1024, download_url: 'https://dl-quark.example/q_h4_huge' }],
+            });
+          }
+          if (url.includes('pc-api.uc.cn/1/clouddrive/file/sort')) {
+            return makeJsonResponse({ code: 0, metadata: { _total: 0 }, data: { list: [] } });
+          }
+          if (method === 'POST' && url.includes('pc-api.uc.cn/1/clouddrive/file?')) {
+            return makeJsonResponse({ code: 0, data: { fid: 'uc_h4_dir' } });
+          }
+          throw new Error(`Should not start download when disk space is insufficient: ${url}`);
+        }) as typeof fetch;
+
+        const lowDiskJob = await startCrossTransferJob({
+          sourceAccountId: 'acc_h4_q',
+          targetAccountId: 'acc_h4_u',
+          targetDirPath: '/低空间测试',
+          fileIds: ['q_h4_huge'],
+          sourceItems: [
+            { id: 'q_h4_huge', name: 'huge.mkv', path: '/huge.mkv', isDir: false, sizeBytes: 200 * 1024 * 1024 },
+          ],
+          concurrency: 1,
+          waitForCompletion: true,
+        });
+        assert.equal(lowDiskJob.job.status, 'failed');
+        assert.ok(lowDiskJob.job.items[0].message.includes('磁盘空间不足'));
+      } finally {
+        setStatfsImplForTest(null);
+        globalThis.fetch = originalFetch;
+        if (prevEnv === undefined) {
+          delete process.env.PANLEMA_TEMP_DIR;
+        } else {
+          process.env.PANLEMA_TEMP_DIR = prevEnv;
+        }
+      }
     });
 
     console.log(`\n🎉 全部 ${passed} 项单元测试 100% PASS！\n`);
