@@ -789,6 +789,7 @@ onUnmounted(() => {
             v-else-if="activePage === 'drives'"
             :initial-open-target="pendingDriveOpenTarget"
             @consumed-target="pendingDriveOpenTarget = null"
+            @navigate="navigate"
           />
           <UploadView v-else-if="activePage === 'upload'" />
           <TransferBatchView v-else-if="activePage === 'transfer_batch'" />

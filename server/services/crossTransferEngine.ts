@@ -37,18 +37,115 @@ baiduAdapter.setDesktopBaiduCookieRefreshListener((oldCookie, newCookie) => {
   }
 });
 
+export const TEMP_DISK_SAFETY_MARGIN_BYTES = 128 * 1024 * 1024; // 128 MB safety margin
+export const DEFAULT_PROGRESS_PERSIST_INTERVAL_MS = 600; // 600ms throttle window
+
+let progressPersistIntervalMs = DEFAULT_PROGRESS_PERSIST_INTERVAL_MS;
+let customStatfsImpl: typeof fs.promises.statfs | null = null;
+
+export function setProgressPersistIntervalMsForTest(ms: number | null): void {
+  progressPersistIntervalMs = ms ?? DEFAULT_PROGRESS_PERSIST_INTERVAL_MS;
+}
+
+export function setStatfsImplForTest(impl: typeof fs.promises.statfs | null): void {
+  customStatfsImpl = impl;
+}
+
 interface ActiveJobRuntime {
   paused: boolean;
   controllers: Set<AbortController>;
   promise: Promise<void>;
+  status: CrossTransferJob['status'];
+  items: CrossTransferFileProgress[];
+  summary: string;
+  updatedAt: string;
+  lastPersistAt: number;
 }
 
 const activeJobs = new Map<string, ActiveJobRuntime>();
 
-function getTempTransferDir(): string {
-  const dir = path.join(os.tmpdir(), 'panlema-cross-transfer');
+export function getTempTransferDir(): string {
+  const customDir = String(process.env.PANLEMA_TEMP_DIR || '').trim();
+  const dir = customDir ? path.resolve(customDir) : path.join(os.tmpdir(), 'panlema-cross-transfer');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+export function cleanupOrphanTempPartFiles(tempDir = getTempTransferDir()): {
+  scanned: number;
+  removed: number;
+  removedFiles: string[];
+} {
+  if (!fs.existsSync(tempDir)) {
+    return { scanned: 0, removed: 0, removedFiles: [] };
+  }
+  const entries = fs.readdirSync(tempDir, { withFileTypes: true });
+  let scanned = 0;
+  const removedFiles: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.part')) continue;
+    scanned++;
+    const fullPath = path.join(tempDir, entry.name);
+    try {
+      fs.unlinkSync(fullPath);
+      removedFiles.push(entry.name);
+    } catch {
+      // Ignore locked/in-use files
+    }
+  }
+  return { scanned, removed: removedFiles.length, removedFiles };
+}
+
+function formatHumanBytes(bytes: number): string {
+  const safe = Math.max(0, Number(bytes || 0));
+  if (safe >= 1024 * 1024 * 1024) {
+    return `${(safe / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (safe >= 1024 * 1024) {
+    return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (safe >= 1024) {
+    return `${(safe / 1024).toFixed(1)} KB`;
+  }
+  return `${Math.round(safe)} B`;
+}
+
+export async function ensureSufficientTempDiskSpace(
+  requiredFileBytes: number,
+  tempDir = getTempTransferDir(),
+  statfsOverride?: typeof fs.promises.statfs
+): Promise<{ checked: boolean; availableBytes?: number; requiredBytes: number }> {
+  const safeFileBytes = Math.max(0, Number(requiredFileBytes || 0));
+  const requiredBytes = safeFileBytes + TEMP_DISK_SAFETY_MARGIN_BYTES;
+  const statfsFn =
+    statfsOverride ??
+    customStatfsImpl ??
+    (typeof fs.promises.statfs === 'function' ? fs.promises.statfs : undefined);
+
+  if (!statfsFn) {
+    return { checked: false, requiredBytes };
+  }
+
+  try {
+    const stats = await statfsFn(tempDir);
+    const bavail = Number((stats as any)?.bavail ?? (stats as any)?.bfree ?? NaN);
+    const bsize = Number((stats as any)?.bsize ?? (stats as any)?.frsize ?? NaN);
+    if (!Number.isFinite(bavail) || !Number.isFinite(bsize) || bavail < 0 || bsize <= 0) {
+      return { checked: false, requiredBytes };
+    }
+    const availableBytes = bavail * bsize;
+    if (availableBytes < requiredBytes) {
+      throw new FriendlyError(
+        `临时中转目录（${tempDir}）剩余可用磁盘空间不足：当前剩余 ${formatHumanBytes(availableBytes)}，搬运该文件至少需要 ${formatHumanBytes(requiredBytes)}（含 128 MB 安全余量）。请清理磁盘空间或通过环境变量 PANLEMA_TEMP_DIR 切换到剩余空间更大的目录。`,
+        507
+      );
+    }
+    return { checked: true, availableBytes, requiredBytes };
+  } catch (err: any) {
+    if (err instanceof FriendlyError) throw err;
+    // Graceful degradation on environments/filesystems without statfs support
+    return { checked: false, requiredBytes };
+  }
 }
 
 function getAccountMap() {
@@ -91,18 +188,54 @@ export function rowToCrossJob(row: any, accMap = getAccountMap()): CrossTransfer
   };
 }
 
+function calculateJobTotals(items: CrossTransferFileProgress[]) {
+  const completedFiles = items.filter((i) => i.status === 'done').length;
+  const totalBytes = items.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+  const transferredBytes = items.reduce((s, it) => {
+    if (it.status === 'done') return s + Number(it.sizeBytes || 0);
+    if (it.status === 'transferring') {
+      return s + Math.round((Number(it.sizeBytes || 0) * Number(it.progress || 0)) / 100);
+    }
+    return s;
+  }, 0);
+  return {
+    totalFiles: items.length,
+    completedFiles,
+    totalBytes,
+    transferredBytes,
+  };
+}
+
+function mergeActiveRuntime(job: CrossTransferJob): CrossTransferJob {
+  const active = activeJobs.get(job.id);
+  if (!active) return job;
+  const liveItems = active.items.map((it) => ({ ...it }));
+  const totals = calculateJobTotals(liveItems);
+  return {
+    ...job,
+    status: active.paused ? 'paused' : active.status,
+    totalFiles: totals.totalFiles,
+    completedFiles: totals.completedFiles,
+    totalBytes: totals.totalBytes,
+    transferredBytes: totals.transferredBytes,
+    items: liveItems,
+    summary: active.summary || job.summary,
+    updatedAt: active.updatedAt || job.updatedAt,
+  };
+}
+
 export function listCrossTransferJobs(): CrossTransferJob[] {
   const accMap = getAccountMap();
   const rows = db
     .prepare('SELECT * FROM cross_transfer_jobs ORDER BY created_at DESC LIMIT 60')
     .all() as Array<any>;
-  return rows.map((r) => rowToCrossJob(r, accMap));
+  return rows.map((r) => mergeActiveRuntime(rowToCrossJob(r, accMap)));
 }
 
 export function getCrossTransferJobById(jobId: string): CrossTransferJob | null {
   const row = db.prepare('SELECT * FROM cross_transfer_jobs WHERE id = ?').get(jobId) as any;
   if (!row) return null;
-  return rowToCrossJob(row);
+  return mergeActiveRuntime(rowToCrossJob(row));
 }
 
 function assertAccountCrossTransferSupported(account: AccountRow, role: '来源' | '目标'): void {
@@ -521,8 +654,9 @@ async function downloadSourceToTempFile(
   signal: AbortSignal,
   onDownloadProgress: (downloadedBytes: number, totalBytes: number) => void
 ): Promise<{ tempPath: string; sizeBytes: number; md5: string; sha1: string }> {
+  const tempDir = getTempTransferDir();
   const tempPath = path.join(
-    getTempTransferDir(),
+    tempDir,
     `${Date.now()}_${crypto.randomBytes(6).toString('hex')}.part`
   );
 
@@ -541,6 +675,9 @@ async function downloadSourceToTempFile(
   const sourcePath = item.sourcePath || `/${item.fileName}`;
 
   let dlInfo = await resolveDriveDownloadInfo(src, sourceId, sourcePath, signal);
+  const expectedInitialSize = Math.max(Number(item.sizeBytes || 0), Number(dlInfo.sizeBytes || 0));
+  await ensureSufficientTempDiskSpace(expectedInitialSize, tempDir);
+
   let res = await fetchDownloadWithAuthRedirects(
     dlInfo.downloadUrl,
     dlInfo.headers,
@@ -560,7 +697,9 @@ async function downloadSourceToTempFile(
     );
   }
 
-  if (!res.ok) {
+  if (src.drive_type === 'baidu') {
+    res = await baiduAdapter.inspectBaiduDownloadResponse(res, item.fileName);
+  } else if (!res.ok) {
     res.body?.cancel().catch(() => {});
     throw new FriendlyError(
       `从「${DRIVE_NAMES[src.drive_type]}」下载文件「${item.fileName}」失败 (HTTP ${res.status}，可能受网盘直链鉴权/防盗链限制)`,
@@ -569,6 +708,14 @@ async function downloadSourceToTempFile(
   }
 
   const contentLength = Number(res.headers.get('content-length') || item.sizeBytes || dlInfo.sizeBytes || 0);
+  if (contentLength > expectedInitialSize) {
+    try {
+      await ensureSufficientTempDiskSpace(contentLength, tempDir);
+    } catch (spaceErr) {
+      res.body?.cancel().catch(() => {});
+      throw spaceErr;
+    }
+  }
   const md5Hash = crypto.createHash('md5');
   const sha1Hash = crypto.createHash('sha1');
   let downloaded = 0;
@@ -698,15 +845,7 @@ function persistJobSnapshot(
   items: CrossTransferFileProgress[],
   summary: string
 ): void {
-  const completedFiles = items.filter((i) => i.status === 'done').length;
-  const totalBytes = items.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
-  const transferredBytes = items.reduce((s, it) => {
-    if (it.status === 'done') return s + Number(it.sizeBytes || 0);
-    if (it.status === 'transferring') {
-      return s + Math.round((Number(it.sizeBytes || 0) * Number(it.progress || 0)) / 100);
-    }
-    return s;
-  }, 0);
+  const { totalFiles, completedFiles, totalBytes, transferredBytes } = calculateJobTotals(items);
   const now = new Date().toISOString();
 
   db.prepare(
@@ -716,7 +855,7 @@ function persistJobSnapshot(
      WHERE id = ?`
   ).run(
     status,
-    items.length,
+    totalFiles,
     completedFiles,
     totalBytes,
     transferredBytes,
@@ -737,11 +876,32 @@ function launchRealJobExecution(
   dirCache: TargetDirCache,
   relativeDirs: string[] = []
 ): ActiveJobRuntime {
+  const initialSummary = `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`;
   const runtime: ActiveJobRuntime = {
     paused: false,
     controllers: new Set<AbortController>(),
     promise: Promise.resolve(),
+    status: 'running',
+    items,
+    summary: initialSummary,
+    updatedAt: new Date().toISOString(),
+    lastPersistAt: Date.now(),
   };
+
+  function syncRuntimeSnapshot(
+    status: CrossTransferJob['status'],
+    summary: string,
+    forcePersist: boolean
+  ) {
+    runtime.status = status;
+    runtime.summary = summary;
+    runtime.updatedAt = new Date().toISOString();
+    const nowMs = Date.now();
+    if (forcePersist || nowMs - runtime.lastPersistAt >= progressPersistIntervalMs) {
+      runtime.lastPersistAt = nowMs;
+      persistJobSnapshot(jobId, status, items, summary);
+    }
+  }
 
   const run = async () => {
     const queueIndices = items
@@ -762,11 +922,10 @@ function launchRealJobExecution(
         item.status = 'transferring';
         item.progress = 2;
         item.message = `正在从「${DRIVE_NAMES[src.drive_type]}」流式拉取...`;
-        persistJobSnapshot(
-          jobId,
+        syncRuntimeSnapshot(
           'running',
-          items,
-          `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`
+          `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`,
+          true
         );
 
         let tempPath = '';
@@ -776,21 +935,29 @@ function launchRealJobExecution(
             item,
             controller.signal,
             (dlBytes, total) => {
-              const pct = total > 0 ? Math.min(50, Math.max(5, Math.round((dlBytes / total) * 50))) : 25;
+              const effectiveTotal = Math.max(item.sizeBytes, total, dlBytes);
+              const pct =
+                effectiveTotal > 0
+                  ? Math.min(50, Math.max(2, Math.round((dlBytes / effectiveTotal) * 50)))
+                  : 25;
               item.progress = pct;
-              item.sizeBytes = Math.max(item.sizeBytes, total);
-              item.message = `正在拉取源盘数据 (${pct}%)...`;
+              item.sizeBytes = effectiveTotal;
+              item.message = `正在拉取源盘数据 (${pct}% · ${formatHumanBytes(dlBytes)}/${formatHumanBytes(effectiveTotal)})...`;
+              syncRuntimeSnapshot(
+                'running',
+                `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`,
+                false
+              );
             }
           );
           tempPath = downloaded.tempPath;
           item.sizeBytes = Math.max(item.sizeBytes, downloaded.sizeBytes);
           item.progress = 50;
           item.message = `拉取完成，正在分片直传至「${DRIVE_NAMES[dst.drive_type]}」...`;
-          persistJobSnapshot(
-            jobId,
+          syncRuntimeSnapshot(
             'running',
-            items,
-            `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`
+            `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`,
+            true
           );
 
           if (runtime.paused || controller.signal.aborted) {
@@ -810,11 +977,18 @@ function launchRealJobExecution(
             downloaded,
             controller.signal,
             (upBytes, total, chunksDone, chunksTotal) => {
-              const upPct = total > 0 ? Math.round((upBytes / total) * 50) : 50;
+              const effectiveTotal = Math.max(item.sizeBytes, total, upBytes);
+              const upPct = effectiveTotal > 0 ? Math.round((upBytes / effectiveTotal) * 50) : 50;
               item.progress = Math.min(99, 50 + upPct);
+              item.sizeBytes = effectiveTotal;
               item.chunksTotal = Math.max(1, chunksTotal);
-              item.chunksDone = chunksDone;
-              item.message = `正在分片直传至「${DRIVE_NAMES[dst.drive_type]}」(${chunksDone}/${chunksTotal})...`;
+              item.chunksDone = Math.min(item.chunksTotal, Math.max(0, chunksDone));
+              item.message = `正在分片直传至「${DRIVE_NAMES[dst.drive_type]}」(${item.chunksDone}/${item.chunksTotal} · ${item.progress}%)...`;
+              syncRuntimeSnapshot(
+                'running',
+                `正在搬运 ${items.filter((x) => x.status === 'done').length}/${items.length} 项（并发 ${concurrency}）...`,
+                false
+              );
             }
           );
 
@@ -847,11 +1021,10 @@ function launchRealJobExecution(
           if (tempPath) {
             await fs.promises.unlink(tempPath).catch(() => {});
           }
-          persistJobSnapshot(
-            jobId,
+          syncRuntimeSnapshot(
             runtime.paused ? 'paused' : 'running',
-            items,
-            `已处理 ${items.filter((x) => x.status === 'done' || x.status === 'failed').length}/${items.length} 项`
+            `已处理 ${items.filter((x) => x.status === 'done' || x.status === 'failed').length}/${items.length} 项`,
+            true
           );
         }
       }
@@ -893,7 +1066,7 @@ function launchRealJobExecution(
       finalSummary = `跨盘搬运失败：0/${items.length} 项成功（${firstErr}）`;
     }
 
-    persistJobSnapshot(jobId, finalStatus, items, finalSummary);
+    syncRuntimeSnapshot(finalStatus, finalSummary, true);
 
     if (finalStatus !== 'paused') {
       const now = new Date().toISOString();
@@ -1070,7 +1243,9 @@ export async function startCrossTransferJob(params: {
   const id = genId('ctj');
   const now = new Date().toISOString();
   const items: CrossTransferFileProgress[] = tree.files.map((f) => {
-    const chunks = Math.max(1, Math.ceil(Math.max(1, f.sizeBytes) / (4 * 1024 * 1024)));
+    const estimatedChunkSize =
+      dst.drive_type === 'baidu' ? baiduAdapter.selectBaiduBlockSize(f.sizeBytes) : 4 * 1024 * 1024;
+    const chunks = Math.max(1, Math.ceil(Math.max(1, f.sizeBytes) / estimatedChunkSize));
     return {
       fileId: f.sourceFileId,
       sourceFileId: f.sourceFileId,
